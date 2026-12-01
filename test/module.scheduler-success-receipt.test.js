@@ -415,44 +415,42 @@ describe('Scheduler reservation snapshot propagation', function() {
 		});
 	}
 
-	it('preserves legacy index and unresolved destination snapshots', function() {
-		const rules = [ { sid: 1 }, { sid: 2, recordedDirId: 'missing' } ];
-		const directory = writeFixture('success', multiProgramFixtureOptions(rules));
-		try {
-			const result = runUpdate(directory);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			assertSnapshots(directory, {
-				[(1001001).toString(36)]: { ruleId: 0, ruleIdSource: 'index', ruleUid: undefined, recordedDirId: undefined, recordedDir: undefined },
-				[(1002001).toString(36)]: { ruleId: 1, ruleIdSource: 'index', ruleUid: undefined, recordedDirId: 'missing', recordedDir: undefined }
-			});
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(directory, 'rules.json'), 'utf8')), rules);
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it('preserves numeric ID zero and the last matching rule metadata', function() {
-		const rules = [
-			{ id: 0, sid: 1 },
-			{ sid: 2, recordedDirId: 'recorded-a' },
-			{ id: 'rule-recorded', ruleUid: 'uid-recorded-b', sid: 2, recordedDirId: ' recorded-b ', recorded_format: '<title>/<id>.m2ts' }
+	it('preserves legacy and explicit rule identities and the last matching destination', function() {
+		const scenarios = [
+			{
+				rules: [{ sid: 1 }, { sid: 2, recordedDirId: 'missing' }],
+				first: { ruleId: 0, ruleIdSource: 'index' },
+				second: { ruleId: 1, ruleIdSource: 'index', recordedDirId: 'missing' }
+			},
+			{
+				rules: [
+					{ id: 0, sid: 1 },
+					{ sid: 2, recordedDirId: 'recorded-a' },
+					{ id: 'rule-recorded', ruleUid: 'uid-recorded-b', sid: 2, recordedDirId: ' recorded-b ', recorded_format: '<title>/<id>.m2ts' }
+				],
+				first: { ruleId: 0, ruleIdSource: 'id' },
+				second: { ruleId: 'rule-recorded', ruleIdSource: 'id', ruleUid: 'uid-recorded-b',
+					recordedDirId: 'recorded-b', recordedFormat: '<title>/<id>.m2ts' }
+			}
 		];
-		const directory = writeFixture('success', multiProgramFixtureOptions(rules));
-		try {
-			const result = runUpdate(directory);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			assertSnapshots(directory, {
-				[(1001001).toString(36)]: { ruleId: 0, ruleIdSource: 'id', ruleUid: undefined, recordedDirId: undefined, recordedDir: undefined },
-				[(1002001).toString(36)]: {
-					ruleId: 'rule-recorded', ruleIdSource: 'id', ruleUid: 'uid-recorded-b',
-					recordedDirId: 'recorded-b', recordedDir: path.join(directory, 'recorded-b') + '/',
-					recordedFormat: '<title>/<id>.m2ts'
+		const empty = { ruleUid: undefined, recordedDirId: undefined, recordedDir: undefined };
+		for (const { rules, first, second } of scenarios) {
+			const directory = writeFixture('success', multiProgramFixtureOptions(rules));
+			try {
+				const result = runUpdate(directory);
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				const recordedDir = second.ruleUid ? path.join(directory, 'recorded-b') + '/' : undefined;
+				assertSnapshots(directory, {
+					[(1001001).toString(36)]: { ...empty, ...first },
+					[(1002001).toString(36)]: { ...empty, ...second, recordedDir }
+				});
+				assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(directory, 'rules.json'), 'utf8')), rules);
+				for (const name of ['recorded-a', 'recorded-b', 'recorded']) {
+					assert.strictEqual(fs.existsSync(path.join(directory, name)), false);
 				}
-			});
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(directory, 'rules.json'), 'utf8')), rules);
-			['recorded-a', 'recorded-b', 'recorded'].forEach(name => assert.strictEqual(fs.existsSync(path.join(directory, name)), false));
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
 		}
 	});
 });

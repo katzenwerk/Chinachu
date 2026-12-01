@@ -384,38 +384,6 @@ it('manual DELETE records its reason only when it actually removes the recording
 	}
 });
 
-it('does not update deletion history when file removal fails', async () => {
-	for (const targetScript of [script, recordedProgramScript]) {
-		const trace = { writes: {}, unlinked: [] };
-		const failed = await deleteRecorded(targetScript, true, { unlinkFailure: true, trace });
-		assert.equal(failed.status, 500);
-		assert.equal(failed.body.code, 'file-delete-failed');
-		assert.equal(failed.body.fileDeleted, false);
-		assert.deepEqual(trace.unlinked, ['/fixture.m2ts']);
-		assert.equal(trace.writes['/match.json'], undefined);
-	}
-});
-
-it('stops DELETE before unlink when no corresponding match history entry exists', async () => {
-	const unrelated = [{
-		schemaVersion: 2,
-		key: 'channel-other|1760194800000|1800',
-		status: 'RECORDED',
-		start: 1760194800000,
-		end: 1760196600000,
-		fullTitle: 'Other',
-		recording: { recordedId: 'other', path: '/other.m2ts' },
-		deletion: null
-	}];
-	for (const targetScript of [script, recordedProgramScript]) {
-		const deleted = await deleteRecorded(targetScript, true, { match: unrelated });
-		assert.equal(deleted.status, 409);
-		assert.deepEqual(deleted.unlinked, []);
-		assert.equal(deleted.writes['/match.json'], undefined);
-		assert.equal(deleted.body.code, 'target-not-found');
-	}
-});
-
 it('manual DELETE updates only the matching v2 entry and preserves recorded history fields', async () => {
 	const start = 1760194800000;
 	const target = {
@@ -456,43 +424,48 @@ it('manual DELETE updates only the matching v2 entry and preserves recorded hist
 		}
 });
 
-it('reports a match history save failure after deletion without claiming history success', async () => {
+it('reports unlink and match-save failures according to whether the file was removed', async () => {
 	for (const targetScript of [script, recordedProgramScript]) {
-		const failed = await deleteRecorded(targetScript, true, { saveFailure: true });
-		assert.equal(failed.status, 500);
-		assert.deepEqual(failed.unlinked, ['/fixture.m2ts']);
-		assert.equal(failed.writes['/match.json'], undefined);
-		assert.equal(failed.body.status, 'partial');
-		assert.equal(failed.body.fileDeleted, true);
-		assert.equal(failed.body.matchUpdated, false);
-		assert.equal(failed.body.recordedUpdated, false);
+		for (const [failure, fileDeleted] of [['unlinkFailure', false], ['saveFailure', true]]) {
+			const failed = await deleteRecorded(targetScript, true, { [failure]: true });
+			assert.equal(failed.status, 500, failure);
+			assert.equal(failed.body.fileDeleted, fileDeleted, failure);
+			assert.deepEqual(failed.unlinked, ['/fixture.m2ts']);
+			assert.equal(failed.writes['/match.json'], undefined, failure);
+			if (fileDeleted) {
+				assert.equal(failed.body.status, 'partial');
+				assert.equal(failed.body.matchUpdated, false);
+				assert.equal(failed.body.recordedUpdated, false);
+			} else {
+				assert.equal(failed.body.code, 'file-delete-failed');
+			}
+		}
 	}
 });
 
-it('stops ambiguous and active targets before deleting the recording file', async () => {
-	const duplicate = [{
+it('rejects missing, ambiguous, active and locked targets before deleting the file', async () => {
+	const entry = {
 		key: 'channel-a|1760194800000|1800', program: { id: 'fixture', recorded: '/fixture.m2ts' },
 		recordingResult: { id: 'fixture', recorded: '/fixture.m2ts' }
-	}, {
-		key: 'channel-a|1760194800000|1800', program: { id: 'fixture', recorded: '/fixture.m2ts' },
-		recordingResult: { id: 'fixture', recorded: '/fixture.m2ts' }
-	}];
+	};
+	const unrelated = { schemaVersion: 2, key: 'channel-other|1760194800000|1800', status: 'RECORDED',
+		start: 1760194800000, end: 1760196600000,
+		recording: { recordedId: 'other' }, deletion: null };
+	const cases = [
+		[{ match: [unrelated] }, 409, 'target-not-found'],
+		[{ match: [entry, { ...entry }] }, 409, 'ambiguous-target'],
+		[{ recording: [{ id: 'fixture', recorded: '/fixture.m2ts' }] }, 409, 'recording-active'],
+		[{ lockTimeout: true }, 503, 'RESERVATION_LOCK_TIMEOUT']
+	];
 	for (const targetScript of [script, recordedProgramScript]) {
-		const ambiguous = await deleteRecorded(targetScript, true, { match: duplicate });
-		assert.equal(ambiguous.status, 409);
-		assert.equal(ambiguous.body.code, 'ambiguous-target');
-		assert.deepEqual(ambiguous.unlinked, []);
-		const active = await deleteRecorded(targetScript, true, { recording: [{ id: 'fixture', recorded: '/fixture.m2ts' }] });
-		assert.equal(active.status, 409);
-		assert.equal(active.body.code, 'recording-active');
-		assert.deepEqual(active.unlinked, []);
-
-		const locked = await deleteRecorded(targetScript, true, { lockTimeout: true });
-		assert.equal(locked.status, 503);
-		assert.equal(locked.body.code, 'RESERVATION_LOCK_TIMEOUT');
-		assert.equal(locked.body.status, 'failed');
-		assert.deepEqual(locked.unlinked, []);
-		assert.deepEqual(locked.writes, {});
+		for (const [options, status, code] of cases) {
+			const result = await deleteRecorded(targetScript, true, options);
+			assert.equal(result.status, status, code);
+			assert.equal(result.body.code, code);
+			assert.deepEqual(result.unlinked, [], code);
+			assert.deepEqual(result.writes, {}, code);
+			if (options.lockTimeout) assert.equal(result.body.status, 'failed');
+		}
 	}
 });
 

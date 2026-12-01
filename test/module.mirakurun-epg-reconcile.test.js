@@ -127,24 +127,17 @@ describe('Mirakurun EPG reconciliation', function() {
 		}
 	});
 
-	it('does not mark a request applied before scheduler success and recovers it after restart', async function() {
+	it('retries an unapplied cycle after restart and skips it after Scheduler success', async function() {
 		const store = memoryState();
-		const first = integrationFixture({ store: store });
-		await first.reconciler.check();
+		await integrationFixture({ store }).reconciler.check();
 		assert.strictEqual(store.read().lastSchedulerSuccessAt, 0);
 
-		const restarted = integrationFixture({ store: store });
-		await restarted.reconciler.check();
-		assert.strictEqual(restarted.runtime.starts, 1);
-	});
+		const retry = integrationFixture({ store });
+		await retry.reconciler.check();
+		assert.strictEqual(retry.runtime.starts, 1);
+		completeScheduler(retry, 3000, 3900, 4000);
 
-	it('persists recovery success and skips the same parent after restart', async function() {
-		const store = memoryState();
-		const first = integrationFixture({ store: store });
-		await first.reconciler.check();
-		completeScheduler(first, 3000, 3900, 4000);
-
-		const restarted = integrationFixture({ store: store });
+		const restarted = integrationFixture({ store });
 		await restarted.reconciler.check();
 		assert.strictEqual(restarted.runtime.starts, 0);
 		assert.strictEqual(store.read().lastAppliedParentId, 'parent-latest');

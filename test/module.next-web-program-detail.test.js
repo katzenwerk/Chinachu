@@ -431,14 +431,6 @@ async function checkMaintenanceState() {
 	assert.strictEqual(seriesRecordingIndicator(seriesRecordingStatuses(rendered[1], { ts: 'waiting' }, true)), 'warning');
 }
 
-async function programDetailModel() {
-	const dependencySource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8');
-	const dependencyUrl = 'data:text/javascript;base64,' + Buffer.from(dependencySource).toString('base64');
-	const source = fs.readFileSync(path.join(__dirname, '../next-web/services/program-detail-model.js'), 'utf8')
-		.replace("'./recorded-result-warnings.js'", JSON.stringify(dependencyUrl));
-	return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-}
-
 function detail(overrides = {}) {
 	const start = Date.now() + 3600000;
 	return {
@@ -455,21 +447,38 @@ function detail(overrides = {}) {
 	};
 }
 
-test('common programme detail maps reservation, rule and recorded actions without merging phase/file/history state', async function () {
-	const { buildProgramDetailModel, seriesCorrectionActions } = await programDetailModel();
+test('common programme detail maps reservation, rule and recorded actions without merging phase/file/history state', async function (t) {
+	const { buildProgramDetailModel, seriesCorrectionActions } = await import('../next-web/services/program-detail-model.js');
 	const localActions = seriesCorrectionActions({ event: { key: 'local-fixture' }, seriesId: 'local:' + 'a'.repeat(24), manual: true, tidConfirmed: false });
 	assert.deepStrictEqual(localActions.map(item => item.action), ['series-change', 'series-remove']);
 	assert.ok(seriesCorrectionActions({ event: { key: 'tid-fixture' }, seriesId: 'syobocal:1', tidConfirmed: true }).some(item => item.action === 'series-episode'));
-	// The WUI must not override a resolved history with a recording whose ID or key conflicts.
-	const clientSource = fs.readFileSync(path.join(__dirname, '../next-web/services/program-detail-client.js'), 'utf8');
-	const identityCode = clientSource.slice(clientSource.indexOf('function validText('), clientSource.indexOf('function selectCurrentProgram('));
-	const context = vm.createContext({});
-	vm.runInContext(identityCode + '\nthis.selectByIdentity = findProgramByIdentity;', context);
+	// A conflicting live candidate must not override resolved history.
+	const { loadProgramDetail } = await import('../next-web/services/program-detail-client.js');
+	const { invalidateResources } = await import('../next-web/services/api-client.js');
 	const candidate = { id: 'current-id', channel: { id: 'channel' }, start: 1000, seconds: 60 };
-	const key = 'channel|1000|60';
-	assert.strictEqual(context.selectByIdentity([candidate], 'old-id', key), null);
-	assert.strictEqual(context.selectByIdentity([candidate], 'current-id', 'different|1000|60'), null);
-	assert.strictEqual(context.selectByIdentity([candidate], 'current-id', key)?.id, 'current-id');
+	const history = { match: { status: 'RECORDED' }, program: { id: 'history' }, resolution: { source: 'match' } };
+	invalidateResources(['recording', 'reserves', 'rules']);
+	const fetch = t.mock.method(globalThis, 'fetch', async url => {
+		const route = new URL(url, 'http://fixture.invalid').pathname;
+		if (route === '/api/match.json') return Response.json(history);
+		if (route === '/api/recording.json') return Response.json([candidate]);
+		if (route === '/api/reserves.json' || route === '/api/rules.json') return Response.json([]);
+		if (route.startsWith('/api/program/')) return new Response(null, { status: 404 });
+		assert.fail(`Unexpected request: ${url}`);
+	});
+	try {
+		for (const [id, key, expected] of [
+			['old-id', 'channel|1000|60', history.program],
+			['current-id', 'different|1000|60', history.program],
+			['current-id', 'channel|1000|60', candidate]
+		]) {
+			const result = await loadProgramDetail({ id, key });
+			assert.deepStrictEqual(result.program, expected);
+		}
+	} finally {
+		fetch.mock.restore();
+		invalidateResources(['recording', 'reserves', 'rules']);
+	}
 	const future = buildProgramDetailModel(detail());
 	assert.strictEqual(future.phase.key, 'program');
 	assert.strictEqual(future.actions.reservation, 'reserve');

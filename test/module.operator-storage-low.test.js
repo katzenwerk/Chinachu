@@ -421,14 +421,30 @@ describe('Operator low-storage handling', function() {
 			vm.runInContext(enqueueSource, thumbnailContext);
 			assert.strictEqual(queuedThumbnails - queuedBefore, enabled === false ? 0 : 1);
 		}
-		const doRecord = source.slice(source.indexOf('function doRecord(program, stream)'));
-		const forcedCheck = doRecord.indexOf("ensureRecordingDestinationHealthy(program, false, { force: true, recordingEvent: 'recording-start' })");
-		const outputCreation = doRecord.indexOf("fs.createWriteStream(recPath, { flags: 'a' })");
-		assert.ok(forcedCheck !== -1);
-		assert.ok(outputCreation !== -1);
-		assert.ok(forcedCheck < outputCreation);
-		assert.ok(source.includes('handleStorageGroup(health, options.recordingEvent)'));
-		assert.ok(source.includes("handleStorageGroup(group, 'recording-end')"));
+		const pending = { id: 'blocked', end: 100 };
+		const stream = {};
+		const actions = [];
+		const recording = vm.createContext({
+			shutdownStarted: false, isRecording: () => true, clock: 50,
+			getRecordedPath: () => '/fixture/blocked.ts',
+			ensureRecordingDestinationHealthy(program, wakeup, options) {
+				assert.strictEqual(program, pending);
+				assert.strictEqual(wakeup, false);
+				assert.strictEqual(options.force, true);
+				assert.strictEqual(options.recordingEvent, 'recording-start');
+				actions.push('check');
+				return false;
+			},
+			operatorLog() {}, printProgram: program => program.id,
+			safeAbortStream(input) { assert.strictEqual(input, stream); actions.push('abort'); },
+			removeRecording(id) { assert.strictEqual(id, pending.id); actions.push('remove'); },
+			fs: { createWriteStream() { assert.fail('Unsafe recording opened an output file'); } }
+		});
+		const doRecordSource = source.slice(source.indexOf('function doRecord('),
+			source.indexOf('function stopRecording('));
+		vm.runInContext(doRecordSource, recording);
+		recording.doRecord(pending, stream);
+		assert.deepStrictEqual(actions, ['check', 'abort', 'remove']);
 
 		const logs = [];
 		let notifications = 0;
@@ -507,7 +523,10 @@ describe('Operator low-storage handling', function() {
 			source.indexOf('function buildMirakurunDropSnapshot(')) +
 			source.slice(source.indexOf('function queueRecordedLedgerUpdate('), source.indexOf('function finishPendingRecording(')) +
 			source.slice(source.indexOf('function saveCompletedRecording('), source.indexOf('function discardRecordingAfterManualRemoval(')), metadata);
-		const startHook = doRecord.slice(doRecord.indexOf('\tstream.pipe(recFile);'), doRecord.indexOf('\tif (tsDropAnalyzer) {', doRecord.indexOf('\tstream.pipe(recFile);')));
+		const pipeStart = doRecordSource.indexOf('\tstream.pipe(recFile);');
+		const dropAnalysisStart = doRecordSource.indexOf('\tif (tsDropAnalyzer) {', pipeStart);
+		assert.ok(pipeStart >= 0 && dropAnalysisStart > pipeStart);
+		const startHook = doRecordSource.slice(pipeStart, dropAnalysisStart);
 		for (const program of [manual, ruled]) {
 			metadata.program = program;
 			metadata.stream = { headers: program === manual ? { 'x-mirakurun-tuner-user-id': 'own' } : {}, pipe() { pipeCalls++; } };
@@ -907,37 +926,24 @@ describe('Operator low-storage handling', function() {
 		await first;
 	});
 
-	it('returns an explicit unavailable error when manual refresh cannot reach Operator', async function() {
-		const socketPath = path.join(os.tmpdir(), 'chinachu-missing-storage-' + process.pid + '.sock');
-		await assert.rejects(storageRefreshIpc.request({ socketPath: socketPath, timeoutMs: 100 }, { all: true }), error => {
-			assert.strictEqual(error.code, 'operator_unavailable');
-			assert.strictEqual(error.statusCode, 503);
-			return true;
+	it('reports an unavailable Operator when manual refresh cannot reach its socket', async function(t) {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-storage-unavailable-'));
+		t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+		const source = fs.readFileSync(path.join(__dirname, '..', 'api', 'script-storage.vm.js'), 'utf8');
+		const result = await new Promise(resolve => {
+			let status;
+			vm.runInNewContext(source, {
+				request: { method: 'POST', query: { all: true } },
+				response: {
+					head(value) { status = value; },
+					end(value) { resolve({ status, body: JSON.parse(value) }); }
+				},
+				storageRefreshIpc,
+				define: { STORAGE_REFRESH_SOCKET: path.join(root, 'missing.sock') }
+			});
 		});
-	});
-
-	it('maps an unavailable Operator to a Storage refresh API error without probing storage', async function() {
-		const script = fs.readFileSync(path.join(__dirname, '..', 'api', 'script-storage.vm.js'), 'utf8');
-		let status = null;
-		let body = null;
-		const unavailable = new Error('unavailable');
-		unavailable.code = 'operator_unavailable';
-		unavailable.statusCode = 503;
-		unavailable.publicMessage = 'Operatorが停止しているため更新できません。';
-		vm.runInNewContext(script, {
-			request: { method: 'POST', query: { all: true } },
-			response: {
-				head: function (value) { status = value; },
-				end: function (value) { body = value; }
-			},
-			storageRefreshIpc: {
-				request: function () { return Promise.reject(unavailable); }
-			},
-			define: { STORAGE_REFRESH_SOCKET: '/runtime/storage-refresh.sock' }
-		});
-		await new Promise(resolve => setImmediate(resolve));
-		assert.strictEqual(status, 503);
-		assert.strictEqual(JSON.parse(body).error, 'operator_unavailable');
+		assert.strictEqual(result.status, 503);
+		assert.strictEqual(result.body.error, 'operator_unavailable');
 	});
 
 	it('enables Warning only above the effective Low threshold while preserving Low handling', function() {
@@ -1085,21 +1091,7 @@ describe('Operator low-storage handling', function() {
 		}
 	});
 
-	it('does not infer a match deletion without a recorded ledger entry', function() {
-		const item = {
-			status: 'RECORDED',
-			program: { id: 'program-id', recorded: '/recorded/orphan.m2ts' },
-			recordingResult: { id: 'recorded-id', recorded: '/recorded/orphan.m2ts' }
-		};
-
-		assert.strictEqual(
-			storageLow.markMatchRecordingDeleted([ item ], [], '/recorded/orphan.m2ts', 1, 'storage-low'),
-			false
-		);
-		assert.strictEqual(item.recordingResult.cleanupState, undefined);
-	});
-
-	it('records low-storage deletion only in the matching v2 deletion field', function() {
+	it('updates low-storage deletion history only for a unique recorded target', function() {
 		const deletedAt = 1760281200000;
 		const target = {
 			schemaVersion: 2,
@@ -1122,12 +1114,21 @@ describe('Operator low-storage handling', function() {
 			deletion: null
 		};
 
+		const recorded = { id: 'recorded-a', recorded: '/recorded/target.m2ts', start: 1760194800000,
+			seconds: 1800, channel: { id: 'channel-a' } };
+		const legacy = { status: 'RECORDED', program: { id: recorded.id, recorded: recorded.recorded },
+			recordingResult: { id: recorded.id, recorded: recorded.recorded } };
+		for (const [items, ledger] of [
+			[[target], []],
+			[[legacy], []],
+			[[target, { ...target, fullTitle: 'Duplicate' }], [recorded]]
+		]) {
+			const original = structuredClone(items);
+			assert.strictEqual(storageLow.markMatchRecordingDeleted(items, ledger, recorded.recorded, deletedAt, 'storage-low'), false);
+			assert.deepStrictEqual(items, original);
+		}
 		assert.strictEqual(storageLow.markMatchRecordingDeleted(
-			[target, other],
-			[{ id: 'recorded-a', recorded: '/recorded/target.m2ts', start: 1760194800000, seconds: 1800, channel: { id: 'channel-a' } }],
-			'/recorded/target.m2ts',
-			deletedAt,
-			'storage-low'
+			[target, other], [recorded], recorded.recorded, deletedAt, 'storage-low'
 		), true);
 		assert.strictEqual(target.status, 'RECORDED');
 		assert.deepStrictEqual(target.recording, {
@@ -1138,27 +1139,5 @@ describe('Operator low-storage handling', function() {
 		assert.strictEqual(target.program, undefined);
 		assert.strictEqual(target.recordingResult, undefined);
 		assert.strictEqual(other.deletion, null);
-	});
-
-	it('does not update ambiguous deletion history targets', function() {
-		const entries = [0, 1].map(index => ({
-			schemaVersion: 2,
-			key: 'channel-a|1760194800000|1800',
-			status: 'RECORDED',
-			start: 1760194800000,
-			end: 1760196600000,
-			fullTitle: `Duplicate ${index}`,
-			recording: { recordedId: 'recorded-a', path: '/recorded/target.m2ts' },
-			deletion: null
-		}));
-
-		assert.strictEqual(storageLow.markMatchRecordingDeleted(
-			entries,
-			[{ id: 'recorded-a', recorded: '/recorded/target.m2ts', start: 1760194800000, seconds: 1800, channel: { id: 'channel-a' } }],
-			'/recorded/target.m2ts',
-			1760281200000,
-			'storage-low'
-		), false);
-		assert.deepStrictEqual(entries.map(entry => entry.deletion), [null, null]);
 	});
 });

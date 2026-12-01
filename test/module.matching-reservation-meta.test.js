@@ -21,22 +21,17 @@ function ledger(options = {}) {
 
 
 describe('Matching v2 reservation identity', function() {
-	it('retains ruleUid after reservation removal without retaining v1 metadata', function() {
-		const original = ledger({ recordedList: [recorded], reserves2List: [reservation] });
-		const before = JSON.stringify(original);
-		assert.strictEqual(original[0].ruleUid, reservation.ruleUid);
-		const rebuilt = ledger({ oldResults: original, recordedList: [recorded] });
-		assert.strictEqual(rebuilt[0].ruleUid, reservation.ruleUid);
-		assert.strictEqual(rebuilt[0].status, 'RECORDED');
-		assert.strictEqual(rebuilt[0].recording.recordedId, recorded.id);
-		assert.strictEqual(rebuilt[0].reservationMeta, undefined);
-		assert.strictEqual(rebuilt[0].sources, undefined);
-		assert.strictEqual(rebuilt[0].recd_flg, undefined);
-		assert.strictEqual(JSON.stringify(original), before);
-	});
-
-	it('uses matching current rule identity and preserves recorded history without match paths', function() {
+	it('preserves recording identity as reservations and matching rules change', function() {
 		const old = ledger({ recordedList: [recorded], reserves2List: [reservation] });
+		const before = JSON.stringify(old);
+		const withoutReservation = ledger({ oldResults: old, recordedList: [recorded] })[0];
+		assert.strictEqual(withoutReservation.ruleUid, reservation.ruleUid);
+		assert.strictEqual(withoutReservation.status, 'RECORDED');
+		assert.deepStrictEqual(withoutReservation.recording, { recordedId: recorded.id });
+		for (const key of ['reservationMeta', 'sources', 'recd_flg']) {
+			assert.strictEqual(withoutReservation[key], undefined);
+		}
+		assert.strictEqual(JSON.stringify(old), before);
 		const current = { ...program, ruleUid: 'current-rule', recordedDir: '/fixture/other/' };
 		const updated = ledger({ oldResults: old, recordedList: [recorded], reserves2List: [current] })[0];
 		assert.strictEqual(updated.ruleUid, 'current-rule');

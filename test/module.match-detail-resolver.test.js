@@ -42,7 +42,7 @@ function v2(overrides = {}) {
 }
 
 describe('Match detail resolver', function() {
-	it('uses one external source according to status priority without mixing fields', function() {
+	it('selects one detail source in priority order and falls back to minimal history', function() {
 		const recorded = program({ id: 'recorded-a', fullTitle: 'Recorded title', detail: 'Recorded detail' });
 		const reserve = program({ fullTitle: 'Reserve title', detail: 'Reserve detail' });
 		const result = resolver.resolveMatchDetail(v2(), { recorded: [recorded], reserves2: [reserve] });
@@ -52,34 +52,27 @@ describe('Match detail resolver', function() {
 		assert.strictEqual(result.program.fullTitle, 'Recorded title');
 		assert.strictEqual(result.program.detail, 'Recorded detail');
 		assert.strictEqual(result.match.status, 'RECORDED');
-	});
 
-	it('falls through recorded, reserves2, and schedule without changing match status', function() {
 		const missed = v2({ status: 'MISSED', recording: null });
-		const fromReserve = resolver.resolveMatchDetail(missed, {
-			reserves2: [program({ fullTitle: 'Reserve history' })]
-		});
-		assert.strictEqual(fromReserve.resolution.source, 'reserves2');
-		assert.strictEqual(fromReserve.program.fullTitle, 'Reserve history');
-
-		const fromSchedule = resolver.resolveMatchDetail(missed, {
-			schedule: [{ id: 'channel-a', name: 'Channel A', type: 'GR', programs: [
+		for (const [inputs, source, title] of [
+			[{ reserves2: [program({ fullTitle: 'Reserve history' })] }, 'reserves2', 'Reserve history'],
+			[{ schedule: [{ id: 'channel-a', name: 'Channel A', type: 'GR', programs: [
 				program({ channel: undefined, fullTitle: 'Schedule title' })
-			] }]
-		});
-		assert.strictEqual(fromSchedule.resolution.source, 'schedule');
-		assert.strictEqual(fromSchedule.program.fullTitle, 'Schedule title');
-		assert.strictEqual(fromSchedule.match.status, 'MISSED');
-	});
+			] }] }, 'schedule', 'Schedule title']
+		]) {
+			const detail = resolver.resolveMatchDetail(missed, inputs);
+			assert.strictEqual(detail.resolution.source, source);
+			assert.strictEqual(detail.program.fullTitle, title);
+			assert.strictEqual(detail.match.status, 'MISSED');
+		}
 
-	it('returns minimal match detail when every external source is unavailable', function() {
-		const result = resolver.resolveMatchDetail(v2({ status: 'RECORDED_UNTRACKED' }), {});
+		const minimal = resolver.resolveMatchDetail(v2({ status: 'RECORDED_UNTRACKED' }), {});
 
-		assert.strictEqual(result.resolution.source, 'match');
-		assert.strictEqual(result.resolution.matchedBy, 'minimal-match');
-		assert.deepStrictEqual(result.program.channel, { id: 'channel-a' });
-		assert.strictEqual(result.program.fullTitle, 'Match title');
-		assert.strictEqual(result.program.recorded, undefined);
+		assert.strictEqual(minimal.resolution.source, 'match');
+		assert.strictEqual(minimal.resolution.matchedBy, 'minimal-match');
+		assert.deepStrictEqual(minimal.program.channel, { id: 'channel-a' });
+		assert.strictEqual(minimal.program.fullTitle, 'Match title');
+		assert.strictEqual(minimal.program.recorded, undefined);
 	});
 
 	it('rejects a conflicting recorded ID even when another recording has the same canonical key', function() {
@@ -206,53 +199,6 @@ describe('Match detail resolver', function() {
 			channelId: 'channel|with|pipe', start, seconds, end: start + seconds * 1000
 		});
 		assert.strictEqual(resolver.parseCanonicalKey('channel-a|bad|1800'), null);
-	});
-
-	it('exposes the resolver through the opt-in match item API without changing the default item shape', function() {
-		const item = v2();
-		const recorded = program({ id: 'recorded-a', fullTitle: 'API recorded title' });
-		const script = fs.readFileSync(path.resolve(__dirname, '../api/script-match.vm.js'), 'utf8');
-		let statusCode = null;
-		let body = null;
-		const response = {
-			head(code) { statusCode = code; },
-			end(value) { body = value; },
-			error(code) { throw new Error(`unexpected API error ${code}`); }
-		};
-		const context = {
-			request: { query: { mode: 'item', key, resolve: '1' } },
-			response,
-			fs: {
-				existsSync() { return true; },
-				readFileSync(file) {
-					return file === '/fixture/reserves2.json' ? '[]' : JSON.stringify([item]);
-				}
-			},
-			define: { RESERVES2_DATA_FILE: '/fixture/reserves2.json' },
-			data: { recorded: [recorded], reserves: [], schedule: [] },
-			matchCache: { getItems() { return [item]; } },
-			matchDetailResolver: resolver,
-			Date,
-			JSON,
-			String,
-			Number,
-			isFinite,
-			decodeURIComponent
-		};
-
-		vm.runInNewContext(script, context, { filename: 'api/script-match.vm.js' });
-		const output = JSON.parse(body);
-		assert.strictEqual(statusCode, 200);
-		assert.strictEqual(output.resolution.source, 'recorded');
-		assert.strictEqual(output.program.fullTitle, 'API recorded title');
-		assert.strictEqual(output.match.status, 'RECORDED');
-
-		statusCode = null;
-		body = null;
-		context.request.query = { mode: 'item', key };
-		vm.runInNewContext(script, context, { filename: 'api/script-match.vm.js' });
-		assert.strictEqual(statusCode, 200);
-		assert.deepStrictEqual(JSON.parse(body), item);
 	});
 
 	it('builds compatible list DTOs from legacy and v2 entries without dropping minimal history', function() {
@@ -597,7 +543,7 @@ describe('Match detail resolver', function() {
 		const entries = [v2(), v2({ status: 'MISSED', recording: null }), v2({ status: 'RESERVED', recording: null })];
 		const script = fs.readFileSync(path.resolve(__dirname, '../api/script-match.vm.js'), 'utf8');
 
-		function invoke(query, sourceItems = entries) {
+		function invoke(query, sourceItems = entries, recorded = []) {
 			let body = null;
 			let code = null;
 			vm.runInNewContext(script, {
@@ -609,7 +555,7 @@ describe('Match detail resolver', function() {
 				},
 				fs: { existsSync() { return true; }, readFileSync() { return '[]'; } },
 				define: { RESERVES2_DATA_FILE: '/fixture/reserves2.json' },
-				data: { recorded: [], reserves: [], schedule: [] },
+				data: { recorded, reserves: [], schedule: [] },
 				matchCache: { getItems() { return sourceItems; } },
 				matchDetailResolver: resolver,
 				Date: { now() { return now; } },
@@ -643,6 +589,14 @@ describe('Match detail resolver', function() {
 		const item = invoke({ mode: 'item', id: 'recorded-a', resolve: '1', strict: '1' });
 		assert.strictEqual(item.code, 200);
 		assert.strictEqual(item.body.match.key, key);
+		const resolved = invoke({ mode: 'item', key, resolve: '1' }, entries, [
+			program({ id: 'recorded-a', fullTitle: 'API recorded title' })
+		]);
+		assert.strictEqual(resolved.code, 200);
+		assert.strictEqual(resolved.body.resolution.source, 'recorded');
+		assert.strictEqual(resolved.body.program.fullTitle, 'API recorded title');
+		assert.strictEqual(resolved.body.match.status, 'RECORDED');
+		assert.deepStrictEqual(invoke({ mode: 'item', key }), { code: 200, body: entries[0] });
 		const duplicate = v2({
 			key: `channel-z|${start + 3600000}|${seconds}`,
 			start: start + 3600000,
@@ -658,48 +612,28 @@ describe('Match detail resolver', function() {
 		assert.ok(Object.hasOwn(invoke({ mode: 'summary' }).body, 'counts'));
 	});
 
-	it('does not turn match-only metadata into a recorded API file target', function() {
-		const match = v2();
-		const fromReserve = program({ id: 'reserve-a', fullTitle: 'Reserve metadata', recorded: undefined });
-		const fallback = resolver.resolveRecordedProgram('recorded-a', [match], {
-			recorded: [],
-			reserves2: [fromReserve]
-		});
-
-		assert.strictEqual(fallback.source, null);
-		assert.strictEqual(fallback.program, null);
-		assert.strictEqual(fallback.resolution.error, 'recorded-not-found');
-
-		const wrongRecorded = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
-		const conflicted = resolver.resolveRecordedProgram('recorded-a', [match], { recorded: [wrongRecorded] });
-		assert.strictEqual(conflicted.source, 'recorded');
-		assert.strictEqual(conflicted.program.start, start + 60000);
-	});
-
-	it('does not select an ambiguous match entry for a recorded API fallback', function() {
-		const duplicate = v2({
-			key: `channel-b|${start + 60000}|${seconds}`,
-			start: start + 60000,
-			end: start + 60000 + seconds * 1000,
-			fullTitle: 'Different programme with the same recorded ID'
-		});
-		const result = resolver.resolveRecordedProgram('recorded-a', [v2(), duplicate], {});
-
-		assert.strictEqual(result.program, null);
-		assert.strictEqual(result.source, null);
-		assert.strictEqual(result.resolution.error, 'ambiguous-match-id');
-	});
-
-	it('prefers an exact recorded ID and rejects a duplicated legacy alias', function() {
+	it('resolves recordings by current ID and rejects ambiguous or history-only file targets', function() {
 		const exact = program({ id: 'recorded-exact', origId: 'shared-id', fullTitle: 'Exact' });
-		const other = program({ id: 'recorded-other', origId: 'shared-id', fullTitle: 'Other' });
-		assert.strictEqual(
-			resolver.resolveRecordedProgram('recorded-exact', [], { recorded: [other, exact] }).program.fullTitle,
-			'Exact'
-		);
-		const ambiguous = resolver.resolveRecordedProgram('shared-id', [], { recorded: [other, exact] });
-		assert.strictEqual(ambiguous.program, null);
-		assert.strictEqual(ambiguous.resolution.error, 'ambiguous-recorded-id');
+		const other = program({ id: 'recorded-other', origId: 'shared-id' });
+		const wrongByHistory = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
+		const duplicateMatch = v2({ key: `channel-b|${start + 60000}|${seconds}` });
+		const match = v2();
+
+		const sources = { recorded: [other, exact] };
+		assert.strictEqual(resolver.resolveRecordedProgram(exact.id, [], sources).program.fullTitle, 'Exact');
+		const direct = resolver.resolveRecordedProgram('recorded-a', [match], { recorded: [wrongByHistory] });
+		assert.strictEqual(direct.source, 'recorded');
+		assert.strictEqual(direct.program.start, wrongByHistory.start);
+		for (const [id, entries, inputs, code] of [
+			['shared-id', [], sources, 'ambiguous-recorded-id'],
+			['recorded-a', [match], { reserves2: [program({ recorded: undefined })] }, 'recorded-not-found'],
+			['recorded-a', [match, duplicateMatch], {}, 'ambiguous-match-id']
+		]) {
+			const result = resolver.resolveRecordedProgram(id, entries, inputs);
+			assert.strictEqual(result.source, null, code);
+			assert.strictEqual(result.program, null, code);
+			assert.strictEqual(result.resolution.error, code);
+		}
 	});
 
 	it('rejects match-only preview history before probing its former recording path', function() {

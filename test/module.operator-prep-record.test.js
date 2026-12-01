@@ -167,12 +167,9 @@ async function createOperatorFixture(programs, onStream, options) {
 			'fs.appendFileSync(process.env.CHINACHU_TEST_MATCHING_LOG, JSON.stringify(state) + "\\n");'
 		].join('\n') + '\n');
 	}
-	if (options.ffprobeScript) {
-		const ffprobeCommand = path.join(temporaryDir, 'ffprobe-test.js');
-		fs.writeFileSync(ffprobeCommand, '#!/usr/bin/env node\n' + options.ffprobeScript + '\n');
-		fs.chmodSync(ffprobeCommand, 0o755);
-		options.config = Object.assign({}, options.config, { ffprobeCommand: ffprobeCommand });
-	}
+	const ffprobeCommand = path.join(temporaryDir, 'ffprobe-test.js');
+	fs.writeFileSync(ffprobeCommand, '#!' + process.execPath + '\n' +
+		(options.ffprobeScript || 'process.exitCode = 1;') + '\n', { mode: 0o755 });
 	fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify(Object.assign({
 		mirakurunPath: 'http://127.0.0.1:' + server.address().port + '/',
 		recordedDir: recordedDir,
@@ -181,8 +178,9 @@ async function createOperatorFixture(programs, onStream, options) {
 		operatorReserveCheckIntervalSec: 1,
 		operatorPrepReserveCheckIntervalSec: 1,
 		mirakurunDropCheckIntervalSec: 0,
-		storageLowSpaceAction: 'none'
-	}, options.config || {})));
+		storageLowSpaceAction: 'none',
+		recordedThumbnailAutoEnabled: false
+	}, options.config, { ffprobeCommand })));
 	fs.writeFileSync(path.join(dataDir, 'reserves.json'), JSON.stringify(programs));
 	const initialRecorded = typeof options.initialRecorded === 'function' ?
 		options.initialRecorded(recordedDir) : options.initialRecorded || [];

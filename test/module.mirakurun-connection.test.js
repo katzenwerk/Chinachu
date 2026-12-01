@@ -5,15 +5,8 @@ const assert = require('node:assert/strict');
 
 const mirakurunConnection = require('../lib/mirakurun-connection');
 
-function configure(endpoint, initialBasePath) {
-	const client = { basePath: initialBasePath || '/api' };
-	const selectedPath = mirakurunConnection.configureClient(client, { mirakurunPath: endpoint });
-
-	return { client: client, selectedPath: selectedPath };
-}
-
 describe('Mirakurun connection configuration', function() {
-	it('resolves supported TCP and Unix endpoint formats to the expected transport and API path', function() {
+	it('resolves the selected TCP or Unix endpoint to the expected transport and API path', function() {
 		const cases = [
 			{
 				endpoint: undefined,
@@ -40,28 +33,25 @@ describe('Mirakurun connection configuration', function() {
 			{
 				endpoint: 'http://unix:/var/run/mirakurun.sock:/reverse-proxy/',
 				client: { basePath: '/reverse-proxy/api', socketPath: '/var/run/mirakurun.sock' }
-			}
+			},
+			...[
+				{ endpoint: 'http://primary.example.test:40772/', legacy: true, host: 'primary.example.test' },
+				{ legacy: true, host: 'legacy.example.test' },
+				{ endpoint: '', legacy: true, host: 'legacy.example.test' }
+			].map(entry => ({
+				...entry, selectedPath: `http://${entry.host}:40772/`,
+				client: { basePath: '/api', host: entry.host, port: '40772' }
+			}))
 		];
 
 		for (const entry of cases) {
-			const result = configure(entry.endpoint);
-			if (entry.selectedPath) assert.strictEqual(result.selectedPath, entry.selectedPath);
-			assert.deepStrictEqual(result.client, entry.client, String(entry.endpoint));
+			const client = { basePath: '/api' };
+			const selectedPath = mirakurunConnection.configureClient(client, {
+				mirakurunPath: entry.endpoint,
+				schedulerMirakurunPath: entry.legacy ? 'http://legacy.example.test:40772/' : undefined
+			});
+			if (entry.selectedPath) assert.strictEqual(selectedPath, entry.selectedPath);
+			assert.deepStrictEqual(client, entry.client, entry.selectedPath || entry.endpoint);
 		}
-	});
-
-	it('keeps mirakurunPath, schedulerMirakurunPath, and default selection order', function() {
-		assert.strictEqual(mirakurunConnection.resolvePath({
-			mirakurunPath: 'http://primary.example.test:40772/',
-			schedulerMirakurunPath: 'http://legacy.example.test:40772/'
-		}), 'http://primary.example.test:40772/');
-		assert.strictEqual(mirakurunConnection.resolvePath({
-			schedulerMirakurunPath: 'http://legacy.example.test:40772/'
-		}), 'http://legacy.example.test:40772/');
-		assert.strictEqual(mirakurunConnection.resolvePath({
-			mirakurunPath: '',
-			schedulerMirakurunPath: 'http://legacy.example.test:40772/'
-		}), 'http://legacy.example.test:40772/');
-		assert.strictEqual(mirakurunConnection.resolvePath({}), mirakurunConnection.DEFAULT_PATH);
 	});
 });

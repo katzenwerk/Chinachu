@@ -9,34 +9,22 @@ var it = test.it;
 var chinachu = require("chinachu-common");
 var dateFormat = require("dateformat").default;
 
-function formatInTimezone(timezone, date, masks) {
-	var previousTimezone = process.env.TZ;
-
-	process.env.TZ = timezone;
-
-	try {
-		date = new Date(date);
-		return masks.map(function(mask) {
-			return dateFormat(date, mask);
-		});
-	} finally {
-		if (typeof previousTimezone === "undefined") {
-			delete process.env.TZ;
-		} else {
-			process.env.TZ = previousTimezone;
-		}
-	}
-}
-
 describe("dateformat compatibility", function() {
-	it("preserves date masks, timezone boundaries, and recorded filename formatting", function() {
-		assert.deepStrictEqual(formatInTimezone("Asia/Tokyo", "2025-12-31T15:00:00.000Z", [
+	it("preserves date masks, timezone boundaries, and recorded filename formatting", function(t) {
+		const previousTimezone = process.env.TZ;
+		process.env.TZ = "Asia/Tokyo";
+		t.after(() => {
+			if (previousTimezone === undefined) delete process.env.TZ;
+			else process.env.TZ = previousTimezone;
+		});
+		const yearBoundary = new Date("2025-12-31T15:00:00.000Z");
+		assert.deepStrictEqual([
 			"isoDateTime",
 			"dd HH:MM",
 			"yy/mm/dd HH:MM",
 			"yymmdd-HHMM",
 			"UTC:yymmdd-HHMM"
-		]), [
+		].map(mask => dateFormat(yearBoundary, mask)), [
 			"2026-01-01T00:00:00+0900",
 			"01 00:00",
 			"26/01/01 00:00",
@@ -46,7 +34,7 @@ describe("dateformat compatibility", function() {
 
 		var program = {
 			id: "test",
-			start: new Date(2026, 0, 3, 0, 4, 5, 678).getTime(),
+			start: Date.parse("2026-01-03T00:04:05.678+09:00"),
 			channel: {
 				type: "GR",
 				channel: "27",

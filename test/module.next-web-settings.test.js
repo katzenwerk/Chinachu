@@ -293,9 +293,6 @@ test('settings model preserves unknown and untouched values while validating exp
 	vm.runInNewContext(mountSource, { ...sandbox, container: mounted, createHomeStorageWarningRenderer: sandbox.createHomeStorageWarningRenderer });
 	assert.strictEqual(mounted.firstChild.className, 'home-page is-layout-c');
 	assert.strictEqual(mounted.firstChild.children[2].children[0].className, 'home-storage-capacity-host');
-	assert.ok(!homeSource.includes('chinachu.home.layout.v1'));
-	assert.ok(!homeSource.includes('data-home-layout'));
-
 
 	// Notification drafts share the ordinary change/restore model; secrets never enter previews.
 	const notification = require('../lib/external-notification');

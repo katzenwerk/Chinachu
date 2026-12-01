@@ -355,8 +355,17 @@ describe('WUI access model', function() {
 		let child = null;
 		let socket = null;
 		let pollingSocket = null;
+		const mirakurunSocket = path.join(temporaryDir, 'mirakurun.sock');
+		const mirakurun = http.createServer((request, response) => {
+			response.writeHead(request.url === '/api/status' ? 200 : 404, { 'Content-Type': 'application/json' });
+			response.end(JSON.stringify({ version: 'fixture-mirakurun' }));
+		});
 
 		try {
+			await new Promise((resolve, reject) => {
+				mirakurun.once('error', reject);
+				mirakurun.listen(mirakurunSocket, resolve);
+			});
 			fs.mkdirSync(dataDir);
 			fs.mkdirSync(logDir);
 			fs.symlinkSync(path.join(repositoryRoot, 'api'), path.join(temporaryDir, 'api'), 'dir');
@@ -377,7 +386,7 @@ describe('WUI access model', function() {
 			]));
 			fs.writeFileSync(path.join(dataDir, 'match.json'), '[]');
 			fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify({
-				mirakurunPath: 'http://127.0.0.1:9/',
+				mirakurunPath: `http+unix://${encodeURIComponent(mirakurunSocket)}/`,
 				seriesUseSyobocal: false,
 				wuiOpenServer: true,
 				wuiOpenHost: '127.0.0.1',
@@ -557,6 +566,7 @@ describe('WUI access model', function() {
 			if (child) {
 				await waitForExit(child);
 			}
+			if (mirakurun.listening) await new Promise(resolve => mirakurun.close(resolve));
 			fs.rmSync(temporaryDir, { recursive: true, force: true });
 		}
 	});

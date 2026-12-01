@@ -148,10 +148,14 @@ describe('Operator recorded ID collisions', function() {
 				mirakurunServer.listen(0, '127.0.0.1', resolve);
 			});
 
+			const ffprobe = path.join(temporaryDir, 'ffprobe-fixture');
+			fs.writeFileSync(ffprobe, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 			const config = {
 				mirakurunPath: 'http://127.0.0.1:' + mirakurunServer.address().port + '/',
 				recordedDir: recordedDirs[0],
 				recordedFormat: '<id>.m2ts',
+				ffprobeCommand: ffprobe,
+				recordedThumbnailAutoEnabled: false,
 				handoffPrepSeconds: 20,
 				operatorReserveCheckIntervalSec: 1,
 				operatorPrepReserveCheckIntervalSec: 1,
