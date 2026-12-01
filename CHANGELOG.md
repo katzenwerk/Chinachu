@@ -1,3 +1,32 @@
+# Chinachu 0.10.7-thorn.45
+
+## Installing and Updating Chinachu
+
+Fixed PM2 management issues introduced in thorn.34-44 with the move to Node.js 26.
+
+**If you are already running Chinachu with PM2, we recommend re-registering the services after updating, even if everything appears to be working normally.**
+
+When no recordings are in progress or about to start:
+
+1. Run `./chinachu installer 6`.
+2. Select **3. Remove / Cleanup**.
+3. Select **1. Setup / Repair**.
+
+If prompted to run `./chinachu installer full`, follow the instructions and then return to Setup / Repair.
+
+Your existing settings, recordings, and logs will be preserved.
+
+Chinachu now uses an externally installed PM2 instead of maintaining its own internal PM2 installation.
+
+## Series Management
+
+- Japanese Wikipedia dictionary updates now work without Python. Existing dictionary data, downloads, and update progress are kept.
+
+## Tests
+
+- Update Installer and Upgrade tests for external PM2 and remove tests for the retired runtime diagnostics.
+- Combine overlapping tests for programme details, reservation matching, Mirakurun, and recording deletion. Remove two checks for obsolete Home layout identifiers.
+
 # Chinachu 0.10.7-thorn.44
 
 ## Series Management

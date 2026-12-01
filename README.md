@@ -2,7 +2,7 @@
 
 `thorn` is an unofficial maintenance branch of Chinachu `gamma`, updated for modern Linux environments with a focus on stability and long-term maintainability.
 
-See [CHANGELOG.md](CHANGELOG.md) for features and release history. Some features are experimental.
+See [CHANGELOG.md](CHANGELOG.md) for release history. Some features are experimental.
 
 ## Requirements
 
@@ -11,7 +11,7 @@ See [CHANGELOG.md](CHANGELOG.md) for features and release history. Some features
 - FFmpeg / ffprobe
 - `libatomic` runtime library (package name varies by Linux distribution)
 
-For Chinachu itself, Node.js and npm do not need to be installed separately. Chinachu internally uses Node.js 26.13.0, automatically managed through Nave without modifying the system-wide Node.js installation.
+The Installer provides the Node.js and npm used by Chinachu.
 
 ## Installation
 
@@ -28,11 +28,11 @@ The defaults use the local Mirakurun socket at `/var/run/mirakurun.sock` and rec
 ./chinachu installer full
 ```
 
-Full prepares Chinachu’s dedicated Node.js, npm, dependencies, configuration and runtime data, and verifies the installation. It does not install PM2 or register services. Existing configuration and recording data are preserved.
+Full installs Chinachu and verifies the installation. Existing configuration and recording data are preserved. Set up PM2 separately if you want Chinachu to start automatically.
 
-To register Operator and WUI, open `./chinachu installer` and select option 6 (PM2 service management), then choose Setup / Repair. Service registration is optional. Make a compatible external Node.js and npm available in the PM2 account’s Bash environment. Setup / Repair reuses external PM2 or installs it with `npm install --global --prefix "$HOME/.local" pm2` for Local PM2 when needed. Open a new terminal afterward so it picks up `~/.local/bin`.
+To register Operator and WUI, make Node.js and npm available in the PM2 account’s Bash environment, run `./chinachu installer 6`, and choose **Setup / Repair**. For Local PM2, setup can install PM2 under `~/.local` if needed. Open a new terminal afterward to pick up `~/.local/bin`.
 
-Operator and WUI use `processes.json` and run with `.nave/node`. For a dedicated PM2 account, setup saves the registrations and enables boot restoration with PM2’s standard startup command. Root PM2 is also supported and uses the root account’s external PM2; it requires a non-root `uid` and a valid `gid` in `config.json`. [PM2 startup documentation](https://pm2.keymetrics.io/docs/usage/startup/)
+For Root PM2, set a non-root `uid` and a valid `gid` in `config.json` before setup. On a shared PM2 account, ask its administrator to manage automatic startup. [PM2 startup documentation](https://pm2.keymetrics.io/docs/usage/startup/)
 
 ### Managing services
 
@@ -45,13 +45,13 @@ pm2 restart chinachu-operator
 pm2 logs chinachu-operator
 ```
 
-Installer option 6 (`./chinachu installer service` or `./chinachu installer pm2`) offers **Setup / Repair**, **Status**, **Remove / Cleanup**, and optional log rotation. Status uses standard `pm2 status`. Repairs preserve intentionally stopped services and restart errored registrations. For Root PM2, use `sudo -i pm2 status` or `./chinachu installer service root`. Local PM2 also supports status and protected restart from the WUI.
+Use `./chinachu installer 6` for setup, repair, cleanup, or optional log rotation. For Root PM2 status, run `sudo -i pm2 status`.
 
-Use `./chinachu installer service cleanup` to remove only Chinachu from PM2. For a dedicated legacy account, it also removes Chinachu from the saved list, stops the old daemon, removes its startup configuration, and cleans up the internal package. On a shared account, cleanup can remove live-only Chinachu registrations. If Chinachu is in the shared saved list or its fallback, the administrator must review the account before changing its boot list. Shared PM2 managers require the administrator to manage the saved list and startup policy. Cleanup checks for remaining Chinachu registrations and legacy files and reports the result. External PM2, its current startup configuration, recording files, settings, ledgers, logs, and logrotate configuration are kept.
+To remove Chinachu’s PM2 registrations, choose **Remove / Cleanup**. Recordings, settings, and logs are kept. If Chinachu is in a shared account’s saved app list, ask the PM2 administrator to review that list before cleanup.
 
 #### Moving an existing PM2 daemon off `.nave`
 
-For an old internal PM2 installation or a failed migration, use Installer option 6 **Remove / Cleanup**, then Full, then option 6 **Setup / Repair**. Do this during a gap between recordings. The Installer requests confirmation before stopping a legacy setup and checks for recordings, pending resumes and imminent reservations. This procedure recreates Chinachu’s PM2 registrations from `processes.json`; review any custom PM2 settings before cleanup. Old Node.js versions are kept while the current runtime is not ready or another process or startup configuration still references them. Full switches the current runtime; the next Setup / Repair removes unused old versions.
+During a gap between recordings, run `./chinachu installer 6`. Choose **3. Remove / Cleanup**, then **1. Setup / Repair** in the same menu. If the Installer asks for `./chinachu installer full`, exit the menu, run that command, and return to option 6 to complete **Setup / Repair**. Review any custom Chinachu PM2 settings before cleanup, since setup recreates the registrations from `processes.json`.
 
 If the Installer reports a shared account, a custom startup configuration or an unverified legacy reference, have the PM2 administrator review that environment before switching it. Review the active and saved app lists, including stopped and saved-only apps, and confirm any planned downtime with the other owners. Standard PM2 startup commands apply to the account’s whole process list. [PM2 startup documentation](https://pm2.keymetrics.io/docs/usage/startup/)
 
@@ -63,7 +63,7 @@ If the Installer reports a shared account, a custom startup configuration or an 
 ./chinachu upgrade
 ```
 
-Upgrade prepares the target runtime before any required service stop, preserves local Git changes and untracked files, and applies a fast-forward update. It asks before stopping running Chinachu services and restores those that were online after verifying the updated runtime. Documentation-only updates leave running services in place. Upgrade uses the current external Local or Root PM2, and an unregistered checkout stays unregistered. If the daemon or startup configuration still points to the old internal PM2, use the cleanup, Full and Setup / Repair procedure above before retrying.
+If Upgrade asks to stop Chinachu services, check active recordings and upcoming reservations before confirming. If Upgrade reports an old PM2 setup, follow the [PM2 migration procedure](#moving-an-existing-pm2-daemon-off-nave) before retrying.
 
 If an incomplete update leaves services stopped, verify the checkout and run `./chinachu installer full` to repair the runtime and verify its configuration. Then resume each service listed by Upgrade that should be online.
 
