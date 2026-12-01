@@ -73,6 +73,7 @@ const notification = require('./lib/notification');
 const recordingHistoryCsv = require('./lib/recording-history-csv');
 const externalNotifier = require('./lib/external-notification').createNotifier(__dirname, operatorLog);
 const recordingAttempt = require('./lib/recording-attempt');
+const reservedSeriesName = require('./lib/reserved-series-name');
 const storageLow = require('./lib/storage-low');
 const storageHealth = require('./lib/storage-health');
 const { StorageMonitor } = require('./lib/storage-monitor');
@@ -1912,20 +1913,17 @@ function getRecordedDir(program) {
 const RECORDING_FILENAME_PREFIX = '【録画中】';
 
 // 録画保存先パスを取得する
-function getRecordedPath(program, useRecordingPrefix = true) {
-	let recordedName = chinachu.formatRecordedName(program, program.recordedFormat || config.recordedFormat, {
+function getRecordedPath(program, useRecordingPrefix = true, options = {}) {
+	const format = options.format || program.recordedFormat || config.recordedFormat;
+	const recordedName = chinachu.formatRecordedName(program, format, {
+		series: options.series,
+		requireCompleteName: options.requireCompleteName,
+		filenamePrefix: useRecordingPrefix && config.recordingFilenamePrefixEnabled === true ? RECORDING_FILENAME_PREFIX : '',
 		replaceEnclosingCharacters: config.recordedNameReplaceEnclosingCharacters === true ||
 			config.needToReplaceEnclosingCharacters === true,
 		enclosingCharacterMap: config.recordedNameEnclosingCharacterMap || null
 	});
-
-	if (useRecordingPrefix && config.recordingFilenamePrefixEnabled === true) {
-		const name = path.basename(recordedName);
-		if (!name.startsWith(RECORDING_FILENAME_PREFIX)) {
-			recordedName = recordedName.slice(0, -name.length) + RECORDING_FILENAME_PREFIX + name;
-		}
-	}
-	return joinRecordedPath(getRecordedDir(program), recordedName);
+	return recordedName === null ? null : joinRecordedPath(getRecordedDir(program), recordedName);
 }
 
 // ファイル名確定は、その予定をrecording.jsonに記録してから行う。
@@ -3370,10 +3368,7 @@ function doRecord(program, stream) {
 		safeAbortStream(stream, 'drop record');
 		return;
 	}
-	// 保存先パスの算出自体はfilesystemへ触れない。shutdown後の再開時だけ、
-	// 暫定recordedに保存した同一pathを使う。
 	const isResumedRecording = typeof program._operatorResumeRecordedPath === 'string';
-	const recPath = isResumedRecording ? program._operatorResumeRecordedPath : getRecordedPath(program);
 	// stream取得後、録画ファイルを作成する直前にfilesystem identityを必ず再確認する。
 	// 直前のprepareやStorage snapshotを録画許可の根拠にはしない。
 	if (!ensureRecordingDestinationHealthy(program, false, { force: true, recordingEvent: 'recording-start' })) {
@@ -3382,6 +3377,29 @@ function doRecord(program, stream) {
 		removeRecording(program.id, 'STORAGE HEALTH BLOCK');
 		return;
 	}
+
+	const series = !isResumedRecording && reservedSeriesName.usesSeriesFormat(config, program) ?
+		reservedSeriesName.readSeries(reservedSeriesName.snapshotPath(__dirname), program) : null;
+	let recPath = program._operatorResumeRecordedPath;
+	let nameOptions;
+	if (series) {
+		const candidate = { format: config.recordedFormat.replaceAll('<fulltitle2>', '<fulltitle3>'),
+			series, requireCompleteName: true };
+		const candidatePath = getRecordedPath(program, true, candidate);
+		if (candidatePath === null) {
+			nameOptions = { format: config.recordedFormat.replace(/<fulltitle[23]>/g, '<fulltitle>') };
+		} else {
+			const finalPath = getRecordedPath(program, false, candidate);
+			if (![candidatePath, finalPath].some(filename => fs.existsSync(filename) ||
+				recording.some(other => other !== program && other.recorded === filename))) {
+				nameOptions = candidate;
+				recPath = candidatePath;
+			}
+		}
+	}
+	recPath ??= getRecordedPath(program, true, nameOptions);
+	const prefixApplied = !isResumedRecording && config.recordingFilenamePrefixEnabled === true &&
+		recPath !== getRecordedPath(program, false, nameOptions);
 
 	lastRecordingTransitionAt = Date.now();
 	operatorLog('RECORD: ' + printProgram(program));
@@ -3405,8 +3423,7 @@ function doRecord(program, stream) {
 		operatorLog('WARNING: RESUME RECORDING FILE NOT FOUND, recreate at same path: ' + recPath);
 	}
 	program.recorded = recPath;
-	if (!isResumedRecording && config.recordingFilenamePrefixEnabled === true &&
-		recPath !== getRecordedPath(program, false)) {
+	if (prefixApplied) {
 		program._operatorFilenamePrefixApplied = true;
 	}
 	if (isResumedRecording) {

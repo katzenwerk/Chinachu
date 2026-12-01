@@ -98,6 +98,7 @@ const savedTsAnalysis = require('./lib/saved-ts-analysis');
 const recordingHistoryCsv = require('./lib/recording-history-csv');
 const matchDetailResolver = require('./lib/match-detail-resolver');
 const seriesServiceModule = require('./lib/series-background-service');
+const reservedSeriesName = require('./lib/reserved-series-name');
 const dictionaryManagerModule = require('./lib/syobocal-dictionary-manager');
 const { DEFAULT_PATH: DRAMA_DICTIONARY_FILE, settings: dramaDictionarySettings, validateSettings: validateDramaDictionarySettings } = require('./lib/drama-dictionary');
 const { createDramaDictionaryManager } = require('./lib/drama-dictionary-manager');
@@ -266,13 +267,21 @@ const seriesService = seriesServiceModule.createSeriesService({
 	useSyobocal: seriesUseSyobocal,
 	dramaSources: { bangumi: dramaSettings.bangumiEnabled, wikipedia: dramaSettings.wikipediaEnabled },
 	recordedFolderOrganizeEnabled: config.recordedFolderOrganizeEnabled === true,
+	recordedSeriesTitleEnabled: config.recordedSeriesTitleEnabled === true,
 	dictionaryPath: SERIES_DICTIONARY_FILE,
 	dramaPath: DRAMA_DICTIONARY_FILE,
 	getDictionaryStatus: () => dictionaryManager && dictionaryManager.getStatus(),
 	channelMapPath: SERIES_CHANNEL_MAP_FILE,
 	progLookupPath: SERIES_PROGLOOKUP_CACHE_FILE,
 	schedulePath: SCHEDULE_DATA_FILE,
-	onPublished: (generation, identities) => {
+	onPublished: (generation, identities, reservedSeriesNames) => {
+		if (reservedSeriesNames) {
+			try {
+				wuiConfigStore.writeAtomic(reservedSeriesName.snapshotPath(__dirname), reservedSeriesNames);
+			} catch (error) {
+				util.log('WARNING: reserved series filename snapshot: ' + error.message);
+			}
+		}
 		ios.emit('notify-series', { generation });
 		if (seriesUseSyobocal) {
 			recordedFolderSeries = { generation, entries: identities };
@@ -379,6 +388,7 @@ const recordedFolderJobs = require('./lib/recorded-folder-service').createServic
 		return !snapshot.building && !snapshot.manualPending && recordedFolderSeries?.generation === snapshot.generation ? recordedFolderSeries : null;
 	},
 	getSeriesDetail: id => seriesService.getCurrentSeries(id),
+	getRenameCandidates: () => seriesService.getCurrentRenameCandidates(),
 	cleanerBusy: () => ledgerCleanerJobs.get()?.status === 'running',
 	onChanged: () => { seriesService.invalidate({ retain: true }); ios.emit('notify-recorded'); ios.emit('notify-match'); }
 });

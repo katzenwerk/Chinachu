@@ -496,14 +496,32 @@ exports.formatRecordedName = function (program, name, options) {
 	var info = typeof options.originalExtension === 'string' ?
 		{ dir: '', name: exports.stripFilename(name).replace(/[\u0000-\u001f\u007f]/gu, ' ').trim(), ext: options.originalExtension } :
 		path.parse(name);
-	var limit = 255 - Buffer.byteLength(info.ext);
-	var basename = info.name;
-	while (Buffer.byteLength(basename) > limit) {
-		basename = basename.slice(0, -1);
-	}
-	name = path.join(info.dir, basename + info.ext);
+	var prefix = options.filenamePrefix || '';
+	if ((info.name + info.ext).startsWith(prefix)) prefix = '';
+	var limit = 255 - Buffer.byteLength(prefix);
+	if (options.requireCompleteName && (
+		Buffer.byteLength(info.name + info.ext) > limit ||
+		info.dir.split(path.sep).some(component => Buffer.byteLength(component) > 255)
+	)) return null;
 
-	return name;
+	var basename = info.name;
+	var extension = info.ext;
+	var available = limit - Buffer.byteLength(extension);
+	if (available < 0) {
+		basename += extension;
+		extension = '';
+		available = limit;
+	}
+	if (Buffer.byteLength(basename) > available) {
+		var fitting = '';
+		for (var character of basename) {
+			available -= Buffer.byteLength(character);
+			if (available < 0) break;
+			fitting += character;
+		}
+		basename = fitting;
+	}
+	return path.join(info.dir, prefix + basename + extension);
 };
 
 // strip

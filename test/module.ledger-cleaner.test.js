@@ -665,6 +665,67 @@ test('write failures restore cleanup ledgers and leave folder moves recoverable 
 	}
 });
 
+test('bulk series rename previews the whole library and applies only current eligible names', async function (t) {
+	const fixture = createFixture();
+	t.after(() => fixture.close());
+	const { createJobs } = require('../lib/recorded-folder-jobs');
+	const { createService } = require('../lib/recorded-folder-service');
+	const unchanged = fixture.programs[0];
+	const eligible = program('short', path.join(fixture.recordings, 'short.m2ts'));
+	const changed = program('changed', path.join(fixture.recordings, 'changed.m2ts'));
+	fs.writeFileSync(eligible.recorded, 'short fixture');
+	fs.writeFileSync(changed.recorded, 'changed fixture');
+	const recordings = [unchanged, eligible, changed];
+	writeJson(fixture.files.recorded, recordings);
+	writeJson(fixture.files.match, recordings.map(match));
+	writeJson(path.join(fixture.root, 'config.json'), {
+		recordedDir: fixture.recordings, seriesRenameFormat: '<fulltitle3> <id>'
+	});
+
+	const entry = (value, subtitle) => ({
+		id: value.id, key: cleaner.canonicalKey(value), title: '作品', episodes: [{ number: 2, subtitle }]
+	});
+	let candidates = [entry(unchanged, '長'.repeat(100)), entry(eligible, '副題'), entry(changed, '旧副題')];
+	let cleanerBusy = true;
+	const operator = createJobs({ root: fixture.root, compact: true });
+	const service = createService({
+		root: fixture.root, getRenameCandidates: () => candidates,
+		getSeriesDetail: id => ({ id, title: '作品', episodes: [{ key: 'ep:2', confirmed: true, number: 2,
+			dictionarySubtitle: '副題', events: [{ key: cleaner.canonicalKey(eligible),
+				recordings: [{ recordedId: eligible.id, current: true }] }] }] }),
+		cleanerBusy: () => cleanerBusy, onChanged() {},
+		operatorRequest: async input => input.action === 'state' ?
+			{ version: 1, seriesRename: true, job: operator.get(), busy: operator.isBusy(), pending: operator.pending() } :
+			{ version: 1, job: operator.start(input.action, { requestId: input.requestId }) }
+	});
+	await assert.rejects(service.request({ action: 'rename-preview', scope: 'all' }), /処理中/);
+	cleanerBusy = false;
+	const single = await service.request({ action: 'rename-preview', seriesId: 'syobocal:1' });
+	assert.deepStrictEqual(single.rows.map(row => row.before), ['short.m2ts']);
+	const preview = await service.request({ action: 'rename-preview', scope: 'all' });
+	assert.strictEqual(preview.count, 2);
+	assert.strictEqual(preview.rows[0].status, 'excluded');
+	assert.match(preview.rows[0].reason, /255バイト/);
+	assert.strictEqual(preview.rows[0].after, undefined);
+	const expected = path.join(fixture.recordings, '作品 #02「副題」 short.m2ts');
+	assert.strictEqual(preview.rows[1].status, 'ready');
+	assert.strictEqual(preview.rows[1].after, path.basename(expected));
+	assert.strictEqual(fs.existsSync(expected), false);
+
+	candidates = [candidates[0], candidates[1], entry(changed, '新副題')];
+	const started = await service.request({ action: 'rename-run', scope: 'all', token: preview.token });
+	const completed = await waitForJob(operator, 5000);
+	assert.strictEqual(completed.status, 'complete', completed.error?.message);
+	const state = await service.request({ action: 'rename-state', jobId: started.job.id });
+	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed']);
+	assert.strictEqual(fs.readFileSync(unchanged.recorded, 'utf8'), 'fixture');
+	assert.strictEqual(fs.readFileSync(changed.recorded, 'utf8'), 'changed fixture');
+	assert.strictEqual(fs.existsSync(eligible.recorded), false);
+	assert.strictEqual(fs.readFileSync(expected, 'utf8'), 'short fixture');
+	assert.deepStrictEqual(reservationStore.readArray(fixture.files.recorded).map(row => row.recorded),
+		[unchanged.recorded, expected, changed.recorded]);
+});
+
 test('worker jobs keep cleanup and one-click folder organization single-flight across a closed modal', async function () {
 	const fixture = createFixture();
 	try {

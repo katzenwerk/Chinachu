@@ -12,6 +12,15 @@ var it = test.it;
 var chinachu = require("chinachu-common");
 
 describe("formatRecordedName", function() {
+	it("checks the complete filename including the recording prefix and directory components", function() {
+		const options = { filenamePrefix: '【録画中】', requireCompleteName: true };
+		const title = 'a'.repeat(237);
+		assert.strictEqual(chinachu.formatRecordedName({ title }, '<title>.ts', options), '【録画中】' + title + '.ts');
+		assert.strictEqual(chinachu.formatRecordedName({ title: title + 'a' }, '<title>.ts', options), null);
+		assert.strictEqual(chinachu.formatRecordedName({ title: '字'.repeat(86) }, '<title>/recording.ts', options), null);
+		assert.strictEqual(chinachu.formatRecordedName({ title: 'a'.repeat(249) + '🎬' }, '<title>.ts'), 'a'.repeat(249) + '.ts');
+	});
+
 	it("preserves episode padding and explicit filename character compatibility", function() {
 		var baseProgram = {
 			start: 0,

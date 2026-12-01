@@ -13,7 +13,7 @@ const STORAGE_THRESHOLD_KEYS = new Set([...STORAGE_THRESHOLD_GB_KEYS, ...STORAGE
 
 const KNOWN_KEYS = new Set([
   'externalNotifications', 'uid', 'gid', 'mirakurunPath', 'recordedDir', 'recordedStorage', 'recordedDirs',
-  'recordedFormat', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
+  'recordedFormat', 'recordedSeriesTitleEnabled', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
   'recordedThumbnailAutoEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
   'vaapiEnabled', 'vaapiDevice', 'recordingBoundaryPolicy', 'recordingPriority', 'conflictedPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
@@ -89,6 +89,7 @@ const CONFIG_APPLICATION = {
   recordedStorage: application(['operator', 'wui', 'history'], storageSettings),
   recordedDirs: application(['operator', 'wui', 'scheduler', 'history'], value => (value || []).map(item => ({ ...item, storage: storageSettings(item.storage) }))),
   recordedFormat: application(['operator', 'history']),
+  recordedSeriesTitleEnabled: application(['operator', 'wui'], enabled),
   seriesRenameFormat: application(['seriesRename'], value => typeof value === 'string' && value.trim() || ''),
   recordedCommand: application(['operator'], value => value || ''),
   recordedCommandSerial: application(['operator'], defaultOn),
@@ -270,6 +271,9 @@ export function normalizeRecordedDirs(rows) {
 
 export function validateConfig(config) {
   const errors = [];
+  if (config.recordedSeriesTitleEnabled !== undefined && typeof config.recordedSeriesTitleEnabled !== 'boolean') {
+    errors.push('録画ファイル名に確定済みのシリーズ名を使う設定は真偽値で指定してください。');
+  }
   if (config.seriesRenameFormat !== undefined && (typeof config.seriesRenameFormat !== 'string' ||
       config.seriesRenameFormat.length > 1024 || /[\u0000-\u001f\u007f]/u.test(config.seriesRenameFormat))) {
     errors.push('シリーズ整理時のファイル名形式を確認してください。');

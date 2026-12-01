@@ -1,6 +1,8 @@
 import { applyCleanerPlan, loadCleanerState, startCleanerScan } from '../services/cleaner-client.js';
+import { openSeriesRenameDialog } from './series-rename-dialog.js';
 
 let currentDialog = null;
+const batchRenameButton = '<button class="button" data-cleaner-batch-rename type="button">一括改名の候補を確認</button>';
 
 const MISSING_POLICIES = [
   ['report', '確認結果だけを表示する', '録画ファイルの所在を確認し、結果を表示します。台帳は変更しません。'],
@@ -79,7 +81,8 @@ export function openCleanerDialog() {
         <label class="cleaner-dialog-suboption"><input data-cleaner-cleanup-missed type="checkbox" ${cleanupMissed ? 'checked' : ''} ${cleanupMissing ? '' : 'disabled'}><span><strong>録画実績のない過去予約も整理する</strong><small>停電・容量不足・録画処理の失敗などにより、録画実績が残っていない過去予約を整理します。原因が不明なものも含みます。</small></span></label>
       </fieldset>
       <details class="cleaner-dialog-roots"><summary>対象フォルダを確認</summary>${roots.map(root => `<code>${escapeHtml(root.path)}</code>`).join('') || '<p>登録録画フォルダがありません。</p>'}</details>
-      <p class="cleaner-dialog-note">録画ファイル、未登録TS、CSV、現在・未来の予約は変更しません。</p>
+      <p class="cleaner-dialog-note">台帳整理では録画ファイル、未登録TS、CSV、現在・未来の予約は変更しません。</p>
+      ${state?.job?.type === 'apply' && state.job.status === 'complete' && !starting ? batchRenameButton : ''}
     </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-close type="button">閉じる</button><button class="button primary" data-cleaner-scan type="button" ${starting || checkLocations && roots.length === 0 ? 'disabled' : ''}>${starting ? '開始中…' : '候補を確認'}</button></footer>`;
   }
 
@@ -115,6 +118,9 @@ export function openCleanerDialog() {
     const recordedRemovals = result.results.filter(item => item.automatic && item.action === 'remove-history').length;
     const actionable = result.results.filter(item => item.automatic).length;
     const canApply = result.applyAvailable && result.index.complete && !result.options.selectedIds && actionable > 0;
+    const applyButton = result.options.checkLocations && result.index.complete && actionable === 0
+      ? batchRenameButton
+      : `<button class="button is-danger" data-cleaner-apply type="button" ${canApply ? '' : 'disabled'}>整理を実行</button>`;
     const cleanupItems = [
       { label: '存在状態の記録・復帰', count: Number(summary.fileStates || 0), classes: [], actions: ['mark-file-missing', 'restore-file'] },
       { label: 'パス修復候補', count: repair, classes: [], actions: ['normalize-location'] },
@@ -141,7 +147,7 @@ export function openCleanerDialog() {
       ${held > 0 ? `<details class="cleaner-dialog-held"><summary>判定保留 ${held.toLocaleString('ja-JP')}件</summary>${resultList(result, ['ambiguous', 'review', 'uninspected', 'deleted-match-held', 'recorded-missing-history-held', 'recorded-missing-uninspected', 'skipped-history-held', 'missed-history-held'], false)}</details>` : ''}
       ${result.index.complete ? '' : '<p class="cleaner-dialog-danger">走査が完了していない録画先があるため、整理実行はできません。</p>'}
       <p class="cleaner-dialog-warning">CSV有効化前の古い録画履歴は月別CSVに保存されていない可能性があります。CSVは今回の整理対象ではありません。</p>
-    </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-back type="button">戻る</button><button class="button is-danger" data-cleaner-apply type="button" ${canApply ? '' : 'disabled'}>整理を実行</button></footer>`;
+    </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-back type="button">戻る</button>${applyButton}</footer>`;
   }
 
   function completeBody(job) {
@@ -155,7 +161,7 @@ export function openCleanerDialog() {
       <section class="cleaner-dialog-timing"><h3>処理時間</h3><dl><div><dt>再列挙</dt><dd>${milliseconds(result.timings?.enumerationMs)}</dd></div><div><dt>台帳突合</dt><dd>${milliseconds(result.timings?.reconciliationMs)}</dd></div><div><dt>台帳更新</dt><dd>${milliseconds(result.timings?.ledgerUpdateMs ?? result.durationMs)}</dd></div><div><dt>合計</dt><dd>${milliseconds(result.timings?.totalMs)}</dd></div></dl></section>
       ${result.thumbnailErrors?.length ? `<details><summary>サムネイル削除エラー ${result.thumbnailErrors.length}件</summary><ul class="cleaner-dialog-result-list">${result.thumbnailErrors.map(item => `<li><strong>${escapeHtml(item.id)}</strong><small>${escapeHtml(item.code)} / ${escapeHtml(item.message)}</small></li>`).join('')}</ul></details>` : ''}
       <p class="cleaner-dialog-note">台帳更新完了後に、整理対象のサムネイルだけを削除しました。</p>
-    </div><footer class="cleaner-dialog-footer"><button class="button primary" data-cleaner-close type="button">閉じる</button></footer>`;
+    </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-close type="button">閉じる</button>${batchRenameButton}</footer>`;
   }
 
   function render() {
@@ -175,6 +181,9 @@ export function openCleanerDialog() {
     dialog.querySelector('.cleaner-dialog-close')?.addEventListener('click', () => dialog.close());
     dialog.querySelectorAll('[data-cleaner-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
     dialog.querySelector('[data-cleaner-retry]')?.addEventListener('click', refresh);
+    dialog.querySelector('[data-cleaner-batch-rename]')?.addEventListener('click', event => {
+      openSeriesRenameDialog(null, event.currentTarget);
+    });
     dialog.querySelector('[data-cleaner-back]')?.addEventListener('click', () => { state.job = null; step = 'settings'; render(); });
     dialog.querySelector('[data-cleaner-location-check]')?.addEventListener('change', event => {
       pathRepair = dialog.querySelector('[data-cleaner-path-repair]')?.checked !== false;

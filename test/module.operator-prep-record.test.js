@@ -192,6 +192,7 @@ async function createOperatorFixture(programs, onStream, options) {
 	Object.keys(options.initialFiles || {}).forEach(fileName => {
 		fs.writeFileSync(path.join(recordedDir, fileName), options.initialFiles[fileName]);
 	});
+	options.prepare?.(temporaryDir);
 
 	let output = '';
 	let child = null;
@@ -347,6 +348,43 @@ async function createOperatorFixture(programs, onStream, options) {
 }
 
 describe('Operator recording preparation attempts', function() {
+	it('uses the confirmed title at recording start and falls back to the full EPG title on overflow', { timeout: 12000 }, async function() {
+		const { makeCanonicalKey } = require('../lib/match-detail-resolver');
+		const { fileState } = require('../lib/series-input-context');
+		const { createSnapshot, snapshotPath } = require('../lib/reserved-series-name');
+		const programs = [createProgram('2'), createProgram('3'), { ...createProgram('4'), recordedFormat: 'rule-<id>.ts' },
+			{ ...createProgram('5'), fullTitle: '[HV]EPG title #5[字]' }];
+		const series = { id: 'series:1', title: 'Series title' };
+		const episode = { confirmed: true, number: 7, dictionarySubtitle: 'Episode subtitle' };
+		const locations = new Map([programs[0], programs[2]].map(program =>
+			[makeCanonicalKey(program), [{ series, episode, event: { reservation: {} } }]]));
+		// This series name fits without the recording prefix, but not with it.
+		locations.set(makeCanonicalKey(programs[3]), [{
+			series: { id: 'series:2', title: '長'.repeat(76) },
+			episode: { ...episode, dictionarySubtitle: '副題' },
+			event: { reservation: {} }
+		}]);
+		const fixture = await createOperatorFixture(programs, ({ res }) => {
+			res.writeHead(200, { 'Content-Type': 'video/MP2T' });
+			res.write(Buffer.alloc(188, 0x47));
+		}, {
+			config: { recordedFormat: '<fulltitle2> <id>.ts', recordedSeriesTitleEnabled: true, recordingFilenamePrefixEnabled: true },
+			prepare(root) {
+				const reservesFile = path.join(root, 'data', 'reserves.json');
+				const snapshot = createSnapshot(locations, { inputs: { reserves: programs },
+					readSignature: JSON.stringify([[fileState(reservesFile)]]), progFile: null });
+				fs.writeFileSync(snapshotPath(root), JSON.stringify(snapshot));
+			}
+		});
+		try {
+			const names = ['Series title #07「Episode subtitle」 2.ts', 'Prep attempt 3 3.ts', 'rule-4.ts', '[HV]EPG title #5[字] 5.ts'];
+			await waitForCondition(() => names.every(name => fs.existsSync(path.join(fixture.recordedDir, '【録画中】' + name))),
+				'expected recording paths were not created', 9000, fixture);
+		} finally {
+			await fixture.close();
+		}
+	});
+
 	it('keeps normal error retry behavior for an active scheduled reserve', { timeout: 12000 }, async function() {
 		const fixture = await createOperatorFixture([ createProgram('2') ], request => {
 			if (request.index === 1) {

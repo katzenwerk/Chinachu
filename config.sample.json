@@ -13,6 +13,7 @@
   "storageLowSpaceCriticalNotifyIntervalMinutes": 60,
 
   "recordedFormat": "<fulltitle2> <channel-code>[<date:yyyy-mm-dd HHMM>].ts",
+  "recordedSeriesTitleEnabled": false,
   "recordedNameReplaceEnclosingCharacters": true,
   "normalizationForm": "NFKC",
   "epgTitleHalfWidthEnabled": true,
