@@ -3,6 +3,10 @@ import { closeActiveLiveOverlay, openRecordingLiveOverlay } from '../services/li
 import { buildRecordingViewModels } from '../services/recording-model.js';
 import { retryRecordingData, subscribeRecordingData } from '../services/recording-store.js';
 import { subscribeStorageData } from '../services/storage-store.js';
+import { canonicalProgramKey } from '../services/program-title.js';
+import { subscribeSeriesNotifications } from '../services/realtime-client.js';
+import { loadSeriesProjection } from '../services/series-client.js';
+import { buildSeriesIdentificationIndex } from '../services/series-event-model.js';
 
 export function mountRecordingList(container, {
   onCountChange = () => {},
@@ -18,6 +22,9 @@ export function mountRecordingList(container, {
   let latestPrograms = [];
   let disposed = false;
   let storageData = null;
+  let seriesIdentificationIndex = new Map();
+  let requestedSeriesKeys = null;
+  let seriesRequest = null;
   const contextModels = new Map();
 
   function clearCards() {
@@ -28,9 +35,7 @@ export function mountRecordingList(container, {
 
   function renderPrograms(programs) {
     hasSnapshot = true;
-    container.querySelector('[data-refresh-error]')?.remove();
-    latestPrograms = programs;
-    const models = buildRecordingViewModels(programs, Date.now(), { storageData });
+    const models = buildRecordingViewModels(programs, Date.now(), { storageData, seriesIdentificationIndex });
     contextModels.clear();
     models.forEach(model => {
       const source = programs.find(program => program.id === model.id);
@@ -65,6 +70,32 @@ export function mountRecordingList(container, {
     if (grid.parentElement !== container) container.replaceChildren(grid);
   }
 
+  async function refreshSeries(force = false) {
+    const eventKeys = [...new Set(latestPrograms.map(canonicalProgramKey).filter(Boolean))].sort();
+    const requestKey = eventKeys.join('\n');
+    if (!force && requestKey === requestedSeriesKeys) return;
+    requestedSeriesKeys = requestKey;
+    seriesRequest?.abort();
+    seriesRequest = null;
+    if (eventKeys.length === 0) {
+      seriesIdentificationIndex = new Map();
+      return;
+    }
+
+    const controller = new AbortController();
+    seriesRequest = controller;
+    try {
+      const snapshot = await loadSeriesProjection({ eventKeys, signal: controller.signal });
+      if (disposed || !container.isConnected || seriesRequest !== controller) return;
+      seriesIdentificationIndex = buildSeriesIdentificationIndex(snapshot);
+      renderPrograms(latestPrograms);
+    } catch {
+      if (seriesRequest === controller) requestedSeriesKeys = null;
+    } finally {
+      if (seriesRequest === controller) seriesRequest = null;
+    }
+  }
+
   function renderError(error) {
     if (hasSnapshot) {
       const notice = container.querySelector('[data-refresh-error]') || document.createElement('p');
@@ -88,7 +119,10 @@ export function mountRecordingList(container, {
   function renderState(nextState) {
     if (disposed || !container.isConnected) return;
     if (nextState.status === 'ready') {
-      renderPrograms(nextState.programs);
+      container.querySelector('[data-refresh-error]')?.remove();
+      latestPrograms = nextState.programs;
+      renderPrograms(latestPrograms);
+      refreshSeries();
       return;
     }
     if (nextState.status === 'error') {
@@ -133,6 +167,9 @@ export function mountRecordingList(container, {
   }
 
   const unsubscribe = subscribeRecordingData(renderState);
+  const unsubscribeSeries = subscribeSeriesNotifications(update => {
+    if (update?.generation) refreshSeries(true);
+  });
   const timer = window.setInterval(updateDynamicValues, 30000);
   let unsubscribeStorage = null;
   if (showStorageWarnings) {
@@ -146,6 +183,8 @@ export function mountRecordingList(container, {
   return () => {
     disposed = true;
     unsubscribe();
+    unsubscribeSeries();
+    seriesRequest?.abort();
     container.removeEventListener('contextmenu', openContext);
     container.removeEventListener('keydown', keyboardContext);
     unsubscribeStorage?.();

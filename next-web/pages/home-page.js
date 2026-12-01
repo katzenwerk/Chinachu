@@ -6,17 +6,21 @@ import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { ruleAction } from '../services/program-detail-model.js';
 import { buildNextReservationTimelineView, nextReservationDisplayBoundaryDelay } from '../services/reservation-model.js';
-import { subscribeMatchNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
+import { subscribeMatchNotifications, subscribeReservationNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 import { subscribeStorageData } from '../services/storage-store.js';
 import { buildStorageWarnings, buildHomeStorageWarning } from '../services/storage-model.js';
 import { mountRecordingList } from '../components/recording-list.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createChannelLogo } from '../components/channel-logo.js';
-import { createProgramHover, setProgramHover } from '../components/program-hover.js';
+import { createProgramHover, dismissProgramHover, setProgramHover } from '../components/program-hover.js';
 import { applyStorageWarning } from '../components/storage-warning.js';
+import { createSeriesIdentificationIcon } from '../components/series-identification-tag.js';
 import { buildRecentRecordedModels, createRecordedCard } from '../components/recorded-card.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { loadRecordedResultsPage } from '../services/recorded-results-client.js';
+import { loadSeriesProjection } from '../services/series-client.js';
+import { canonicalProgramKey } from '../services/program-title.js';
+import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
 
 const RECENT_RECORDED_FETCH_LIMIT = 50;
 const RECENT_RECORDED_DISPLAY_LIMIT = 10;
@@ -167,7 +171,8 @@ function reservationTimelineRowSignature(model) {
     channelFallbackText: model.channelFallbackText,
     channelTooltip: model.channelTooltip,
     durationText: model.durationText,
-    storageNotice: model.storageNotice
+    storageNotice: model.storageNotice,
+    series: model.series
   });
 }
 
@@ -226,11 +231,12 @@ function createReservationTimelineRenderer() {
     warning.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg><span class="storage-warning-text" hidden></span><span class="storage-warning-tip" role="tooltip"></span>';
     const duration = document.createElement('span');
     duration.className = 'home-reservation-timeline-duration';
-    meta.append(warning, duration);
+    const seriesIcon = createSeriesIdentificationIcon('reservations');
+    meta.append(warning, seriesIcon.element, duration);
     row.append(channelLogo.element, title, meta);
     const mobileMenu = appendMobileContextButton(row);
     mobileMenu.classList.add('home-reservation-mobile-title');
-    return { element: row, channelLogo, title, mobileMenu, warning, duration, signature: null };
+    return { element: row, channelLogo, title, mobileMenu, warning, duration, seriesIcon, signature: null };
   }
 
   function updateRowState(state, model) {
@@ -248,7 +254,7 @@ function createReservationTimelineRenderer() {
     state.mobileMenu.textContent = model.timelineTitle;
     state.mobileMenu.title = model.timelineTitle;
     state.mobileMenu.setAttribute('aria-label', `${model.timelineTitle}の操作メニュー`);
-    setProgramHover(state.title, model.hover);
+    setProgramHover(state.title, { ...model.hover, seriesLabel: model.series?.label }, { refresh: true });
     if (needsLink && state.title.getAttribute('href') !== model.detailUrl) state.title.href = model.detailUrl;
     state.channelLogo.update({
       url: model.channelLogoUrl,
@@ -257,6 +263,7 @@ function createReservationTimelineRenderer() {
       tooltip: model.channelTooltip
     });
     applyStorageWarning(state.warning, model.storageNotice);
+    state.seriesIcon.update(model.series);
     const durationText = model.durationText || '';
     if (state.duration.textContent !== durationText) state.duration.textContent = durationText;
     state.signature = signature;
@@ -345,6 +352,8 @@ function mountReservationSection(container, isActive, onContextMenu) {
   const programHover = createProgramHover(content);
   let latestPrograms = [];
   let storageData = null;
+  let seriesIdentificationIndex = new Map();
+  let seriesRequest = null;
   let disposed = false;
   let refreshPromise = null;
   let refreshQueued = false;
@@ -380,11 +389,11 @@ function mountReservationSection(container, isActive, onContextMenu) {
 
   function renderPrograms(programs) {
     hasReservationSnapshot = true;
-    panel.querySelector('[data-refresh-error]')?.remove();
     latestPrograms = programs;
     const now = Date.now();
     const options = {
       storageData,
+      seriesIdentificationIndex,
       windowMs: HOME_RESERVATION_WINDOW_MS,
       maxItems: HOME_RESERVATION_DISPLAY_LIMIT
     };
@@ -456,8 +465,25 @@ function mountReservationSection(container, isActive, onContextMenu) {
           const programs = await loadResource('reserves');
           if (!Array.isArray(programs)) throw new Error('Reserves API response is invalid');
           if (!disposed && isActive()) {
+            panel.querySelector('[data-refresh-error]')?.remove();
             renderPrograms(programs);
             scheduleDisplayBoundary();
+            const eventKeys = programs.map(canonicalProgramKey).filter(Boolean);
+            if (eventKeys.length === 0) {
+              seriesIdentificationIndex.clear();
+              continue;
+            }
+            const controller = new AbortController();
+            seriesRequest = controller;
+            try {
+              const snapshot = await loadSeriesProjection({ eventKeys, signal: controller.signal }).catch(() => null);
+              if (snapshot && !disposed && isActive()) {
+                seriesIdentificationIndex = buildSeriesIdentificationIndex(snapshot);
+                renderPrograms(programs);
+              }
+            } finally {
+              seriesRequest = null;
+            }
           }
         } catch (error) {
           if (!disposed && isActive()) renderError(error);
@@ -471,6 +497,9 @@ function mountReservationSection(container, isActive, onContextMenu) {
   }
 
   const unsubscribe = subscribeReservationNotifications(() => requestRefresh(true));
+  const unsubscribeSeries = subscribeSeriesNotifications(update => {
+    if (update?.generation) requestRefresh();
+  });
   const unsubscribeStorage = subscribeStorageData(state => {
     if (disposed || !isActive() || state.data === null) return;
     storageData = state.data;
@@ -483,7 +512,9 @@ function mountReservationSection(container, isActive, onContextMenu) {
 
   return () => {
     disposed = true;
+    seriesRequest?.abort();
     unsubscribe();
+    unsubscribeSeries();
     unsubscribeStorage();
     content.removeEventListener('contextmenu', openContext);
     content.removeEventListener('keydown', keyboardContext);
@@ -514,6 +545,8 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
   grid.className = 'recorded-recent-grid';
   const cards = new Map();
   let contextItems = new Map();
+  let seriesEventIndex = new Map();
+  let seriesIdentificationIndex = new Map();
   let disposed = false;
   let refreshPromise = null;
   let refreshQueued = false;
@@ -529,7 +562,7 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
 
   function renderItems(items) {
     panel.querySelector('[data-refresh-error]')?.remove();
-    const models = buildRecentRecordedModels(items, RECENT_RECORDED_DISPLAY_LIMIT);
+    const models = buildRecentRecordedModels(items, RECENT_RECORDED_DISPLAY_LIMIT, { seriesIdentificationIndex });
     contextItems = new Map(items.filter(item => typeof item?.key === 'string').map(item => [item.key, item]));
     const activeKeys = new Set(models.map(model => model.key));
     cards.forEach((card, key) => {
@@ -608,7 +641,17 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
             results: ['recorded', 'deleted'],
             signal: controller.signal
           });
-          if (!disposed && isActive() && requestController === controller) renderItems(result.items);
+          if (disposed || !isActive() || requestController !== controller) return;
+          const seriesSnapshot = result.items.length ? await loadSeriesProjection({
+            signal: controller.signal,
+            eventKeys: result.items.map(item => item.key)
+          }).catch(() => null) : null;
+          if (disposed || !isActive() || requestController !== controller) return;
+          if (seriesSnapshot !== null) {
+            seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
+            seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
+          }
+          renderItems(result.items);
         } catch (error) {
           if (!disposed && isActive() && error?.name !== 'AbortError') renderError(error);
         } finally {
@@ -628,11 +671,14 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
     const item = contextItems.get(card.dataset.recordedKey);
     if (!item) return;
     event.preventDefault();
-    const rect = card.getBoundingClientRect();
-    const point = event.type === 'contextmenu'
-      ? { x: event.clientX, y: event.clientY }
-      : { x: rect.left + 16, y: rect.top + 16 };
-    onContextMenu?.(item, point, requestRefresh);
+    const contextItem = { ...item, seriesContext: recordedSeriesContext(item, seriesEventIndex) };
+    let point = { x: event.clientX, y: event.clientY };
+    if (event.type === 'contextmenu') dismissProgramHover();
+    else {
+      const rect = event.target.getBoundingClientRect();
+      point = { x: rect.left + 16, y: rect.top + 16 };
+    }
+    onContextMenu?.(contextItem, point, requestRefresh);
   };
   const keyboardContext = event => {
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) openContext(event);
@@ -641,12 +687,16 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
   content.addEventListener('keydown', keyboardContext);
 
   const unsubscribe = subscribeMatchNotifications(requestRefresh);
+  const unsubscribeSeries = subscribeSeriesNotifications(update => {
+    if (update?.generation) requestRefresh();
+  });
   requestRefresh();
 
   return () => {
     disposed = true;
     requestController?.abort();
     unsubscribe();
+    unsubscribeSeries();
     content.removeEventListener('contextmenu', openContext);
     content.removeEventListener('keydown', keyboardContext);
     clearCards();
@@ -826,11 +876,16 @@ export function renderHomePage(container, options = {}) {
       if (!isActive()) return;
       if (action.startsWith('filter-')) {
         const params = new URLSearchParams();
-        if (action === 'filter-title') params.set('search', String(item.title || item.fullTitle || ''));
+        if (action === 'filter-title') params.set('search', String(item.title || item.fullTitle || '').trim());
         if (action === 'filter-channel' && item.channel?.id) params.set('channelId', item.channel.id);
         if (action === 'filter-rule' && item.ruleUid) params.set('ruleUid', item.ruleUid);
         const query = params.toString();
         location.hash = `#recorded${query ? '?' + query : ''}`;
+        return;
+      }
+      if (action === 'series-view') {
+        const href = seriesEventHref(item.seriesContext, 'recordings');
+        if (href) window.location.hash = href;
         return;
       }
       if (action === 'copy-title') {
@@ -839,9 +894,9 @@ export function renderHomePage(container, options = {}) {
       if (action === 'search-google' || action === 'search-wikipedia') {
         return searchWeb(action, String(item.title || item.fullTitle || ''));
       }
-      if (action === 'detail' || action === 'rule') {
+      if (['detail', 'rule', 'series-change', 'series-episode', 'series-remove'].includes(action)) {
         return openDetail(item.recordedId || null, item.key || null,
-          action === 'rule' ? action : null, item.refresh);
+          action === 'detail' ? null : action, item.refresh);
       }
       if (action === 'play') {
         return void openRecordedPlaybackOverlay({

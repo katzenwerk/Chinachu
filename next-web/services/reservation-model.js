@@ -2,7 +2,7 @@ import { channelDetailText, channelIdentifier, channelLogoUrl } from './recordin
 import { programHoverInfo } from '../components/program-hover.js';
 import { buildReservationStorageDisplay } from './storage-model.js';
 import { programDetailUrl } from './program-detail-client.js';
-import { buildProgramDisplayTitle } from './program-title.js';
+import { buildProgramDisplayTitle, canonicalProgramKey } from './program-title.js';
 import { CONFLICT_DESCRIPTION } from './program-detail-model.js';
 
 export const NEXT_RESERVATION_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -152,6 +152,7 @@ export function buildReservationListModels(programs, options = {}) {
       channelTooltip: channelDetailText(channel),
       searchText,
       tags: reservationTags(program),
+      seriesTag: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
       storageTag: storageDisplay.tag,
       storageNotice: storageDisplay.notice,
       isSkip: program?.isSkip === true,
@@ -247,6 +248,7 @@ export function buildNextReservationView(programs, now = Date.now(), options = {
         timelineDateText: formatListDate(start),
         timelineTimeText: formatListTime(start),
         durationText: end === null ? null : `${Math.max(1, Math.round((end - start) / 60000))}分`,
+        series: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
         title: String(program.title || program.fullTitle || 'タイトル未取得'),
         timelineTitle: String(program.fullTitle || program.title || 'タイトル未取得'),
         hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program) }),

@@ -76,14 +76,16 @@ html:has(.reserves-page) { min-width: 0; }
 .reservation-list-program .reservation-list-storage-warning.is-strong { color: var(--danger); }
 .reservation-list-tags { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .reservation-list-tag-items { display: contents; }
-.recorded-result-warning { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; color: var(--warning); font-size: 15px; line-height: 1; }
+.recorded-result-warning { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; color: var(--warning); }
 .recorded-result-warning[hidden] { display: none; }
 .recorded-result-warning.is-deleted { color: var(--danger); }
+.recorded-result-warning:not(.is-deleted) > svg > path,.recorded-result-warning.is-deleted > svg > use { display: none; }
 .reservation-list-tag { display: inline-flex; align-items: center; min-height: 23px; padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; background: var(--brand-soft); color: var(--brand-text); font-size: 11px; white-space: nowrap; }
 :root[data-theme="dark"] .reservation-list-tag { color: var(--brand-text-dark); }
 .reservation-list-tag.is-skip { border-color: var(--warning-border); background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }
 .reservation-list-tag.is-conflict { border-color: var(--danger-border); background: color-mix(in srgb,var(--danger) 11%,transparent); color: var(--danger); }
 .reservation-list-tag.is-storage { border-color: var(--border); background: var(--panel); color: var(--muted); }
+.reservation-list-tag.is-series,:root[data-theme="dark"] .reservation-list-tag.is-series { flex: 0 0 auto; border-color: var(--border); background: var(--panel); color: var(--muted); }
 .reservation-list-primary-status.is-status-recorded { border-color: color-mix(in srgb,var(--brand) 32%,var(--border)); }
 .reservation-list-primary-status.is-status-missed,.reservation-list-tag.is-drop-danger { border-color: var(--danger-border); background: color-mix(in srgb,var(--danger) 11%,transparent); color: var(--danger); }
 .reservation-list-primary-status.is-status-skipped,.reservation-list-tag.is-abort,.reservation-list-tag.is-drop-warning { border-color: var(--warning-border); background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }

@@ -18,7 +18,7 @@ import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openRecordedFolderDialog } from '../components/recorded-folder-dialog.js';
 import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
-import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
+import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
 import { loadResource } from '../services/api-client.js';
 import { resolveRecordedStorage, resolveStorageFilter } from '../services/storage-model.js';
 
@@ -89,6 +89,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   let items = [];
   let seriesTitleIndex = new Map();
   let seriesEventIndex = new Map();
+  let seriesIdentificationIndex = new Map();
   let total = 0;
   let currentPage = 0;
   let totalPages = 0;
@@ -317,7 +318,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   }
 
   function renderCards() {
-    const models = buildRecordedCardModels(items, { seriesTitleIndex });
+    const models = buildRecordedCardModels(items, { seriesTitleIndex, seriesIdentificationIndex });
     const activeKeys = new Set(models.map(model => model.key));
     cards.forEach((card, key) => {
       if (activeKeys.has(key)) return;
@@ -426,7 +427,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       renderCards();
     } else {
       clearCards();
-      listRenderer.render(buildRecordedResultModels(items, { seriesTitleIndex }), { preserveScroll });
+      listRenderer.render(buildRecordedResultModels(items, { seriesTitleIndex, seriesIdentificationIndex }), { preserveScroll });
     }
     updateMore();
   }
@@ -484,6 +485,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       if (seriesSnapshot !== null) {
         seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
         seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
+        seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
       }
       items = reset ? result.items.slice() : appendUnique(items.slice(), result.items);
       total = result.total;
@@ -546,6 +548,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       if (seriesSnapshot !== null) {
         seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
         seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
+        seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
       }
       items = refreshed;
       total = lastResult.total;
@@ -719,15 +722,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     const key = row.dataset.recordedKey || row.dataset.reservationKey;
     const item = items.find(value => value?.key === key) || null;
     if (!item) return null;
-    const seriesContext = seriesEventIndex.get(item.key) || {
-      eventKey: item.key,
-      event: { ...item, key: item.key, resolution: null },
-      seriesId: null,
-      tidConfirmed: false,
-      manual: false,
-      candidates: []
-    };
-    return { ...item, seriesContext };
+    return { ...item, seriesContext: recordedSeriesContext(item, seriesEventIndex) };
   }
   content.addEventListener('contextmenu', event => {
     const item = contextTarget(event);

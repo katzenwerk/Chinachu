@@ -93,6 +93,7 @@
 .series-episode-grid[data-columns="6"] { grid-template-columns: repeat(6,minmax(0,1fr)); }
 .series-episode-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: 0 4px 14px rgba(22,48,33,.04); }
 .series-episode-card.is-virtual { border-style: dashed; background: var(--panel-subtle); box-shadow: none; }
+.series-episode-card.is-targeted { border-color: var(--focus); }
 .series-episode-card.is-virtual .series-episode-media { opacity: .7; }
 .series-episode-media { display: grid; aspect-ratio: 16/9; place-items: center; overflow: hidden; border-radius: var(--radius) var(--radius) 0 0; background: var(--thumbnail-solid); color: var(--thumbnail-text); font-size: 11px; }
 .series-episode-media img { width: 100%; height: 100%; object-fit: cover; }

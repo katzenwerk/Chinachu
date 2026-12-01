@@ -3,6 +3,7 @@ import { applyStorageWarning } from './storage-warning.js';
 import { createChannelLogo } from './channel-logo.js';
 import { createProgramHover, setProgramHover } from './program-hover.js';
 import { appendMobileContextButton } from './mobile-layout.js';
+import { createSeriesIdentificationIcon } from './series-identification-tag.js';
 
 function previewUrl(model) {
   return `/api/recording/${encodeURIComponent(model.id)}/preview.jpg?width=480&height=270&_n=${Date.now()}`;
@@ -42,9 +43,9 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
       ${playbackActions}
       <div class="recording-home-meta">
         <span class="recording-broadcast"></span>
-        <span class="recording-home-actions">
+        <span class="recording-card-actions">
           <span class="recording-storage-warning storage-warning is-align-right" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span>
-          <a class="recording-detail" href=""><span aria-hidden="true">ⓘ</span> 詳細</a>
+          <a class="recording-detail" href="">詳細</a>
         </span>
       </div>
     </div>
@@ -61,7 +62,7 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
       <p class="recording-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></p>
       <div class="recording-card-meta"><span class="recording-status" hidden></span><span class="recording-elapsed"></span><span class="recording-remaining"></span></div>
       ${playbackActions}
-      <a class="recording-detail" href="">詳細</a>
+      <span class="recording-card-actions"><a class="recording-detail" href="">詳細</a></span>
       <p class="recording-watch-error" role="status" hidden></p>
     </div>`;
 
@@ -85,11 +86,14 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
   const storageWarning = article.querySelector('.recording-storage-warning');
   const stateBadge = article.querySelector('.recording-state-badge');
   const detailLink = article.querySelector('.recording-detail');
+  const seriesIcon = createSeriesIdentificationIcon();
+  detailLink.before(seriesIcon.element);
   const chaseButton = article.querySelector('.recording-chase-button');
   const opening = { live: false, chase: false };
   let currentModel = initialModel;
   const programHover = createProgramHover(article);
-  article.querySelectorAll('h3,.recording-title-overlay,.mobile-card-title,.recording-detail').forEach(target => setProgramHover(target, () => currentModel.hover));
+  article.querySelectorAll('h3,.recording-title-overlay,.mobile-card-title').forEach(target => setProgramHover(target, () => currentModel.hover));
+  setProgramHover(detailLink, () => ({ ...currentModel.hover, seriesLabel: currentModel.series?.label }));
   let currentPreviewKey = null;
   let previewController = null;
   let activeObjectUrl = null;
@@ -179,6 +183,7 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
     detailLink.href = model.detailUrl || '';
     detailLink.hidden = model.detailUrl === null;
     detailLink.setAttribute('aria-label', `${model.title}の詳細`);
+    seriesIcon.update(model.series);
     if (homeVariant) {
       article.querySelector('.mobile-card-title').textContent = model.title;
       article.querySelector('.recording-home-mobile-channel').textContent = model.channelMetaText;

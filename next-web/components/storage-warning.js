@@ -16,12 +16,15 @@ export function applyStorageWarning(element, notice) {
 // Use the top layer so result tooltips also escape clipped cards and dialogs.
 export function applyResultWarningTooltip(element, description) {
   const label = element.textContent;
-  element.classList.add('storage-warning', 'result-warning-label');
-  element.tabIndex = 0;
-  element.setAttribute('role', 'button');
-  element.setAttribute('aria-label', `${label}。${description}`);
+  const isLink = element.matches('a');
+  element.classList.add('result-warning-label');
+  if (!isLink) {
+    element.classList.add('storage-warning');
+    element.tabIndex = 0;
+    element.setAttribute('role', 'button');
+  }
   const tip = element.querySelector('.storage-warning-tip') || document.createElement('span');
-  tip.className = 'storage-warning-tip'; tip.setAttribute('role', 'tooltip'); tip.textContent = description;
+  tip.className = 'storage-warning-tip'; tip.setAttribute('role', 'tooltip');
   tip.setAttribute('popover', 'manual');
   element.append(tip);
   const position = () => {
@@ -38,13 +41,21 @@ export function applyResultWarningTooltip(element, description) {
     if (tip.matches(':popover-open')) tip.hidePopover();
     if (activeResultTooltip === tip) activeResultTooltip = null;
   };
+  const update = (value, accessibleLabel = label) => {
+    tip.textContent = value;
+    element.setAttribute('aria-label', [accessibleLabel, value].filter(Boolean).join('。'));
+    if (!value) close();
+  };
+  update(description);
   element.addEventListener('mouseenter', position);
   element.addEventListener('focus', position);
   element.addEventListener('mouseleave', () => { if (!element.matches(':focus-within')) close(); });
   element.addEventListener('blur', close);
-  element.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); element.focus(); position(); });
+  if (isLink) element.addEventListener('click', close);
+  else element.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); element.focus(); position(); });
   element.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); element.focus(); position(); }
+    if (!isLink && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.stopPropagation(); element.focus(); position(); }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
   });
+  return update;
 }

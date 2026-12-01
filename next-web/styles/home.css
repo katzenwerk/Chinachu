@@ -59,9 +59,10 @@
 .recording-card.is-home-overlay .recording-title-overlay { min-width: 0; flex: 1; overflow: hidden; font-size: 12px; font-weight: var(--font-title-weight); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .recording-card.is-home-overlay .recording-state-badge { position: absolute; right: 5px; bottom: 11px; z-index: 3; padding: 2px 5px; border-radius: 6px; background: rgba(0,0,0,.62); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.2; pointer-events: none; }
 .recording-home-footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; padding: 6px 8px 7px; color: var(--muted); font-size: 10px; line-height: 1.45; }
-.recording-home-meta { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; }
+.recording-home-meta { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
 .recording-broadcast { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recording-home-actions { display: inline-flex; flex: 0 0 auto; align-items: baseline; gap: 7px; margin-left: auto; }
+.recording-card-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-left: auto; }
+.recording-card-body > .recording-card-actions { margin-top: 4px; }
 .recording-card.is-home-overlay .recording-storage-warning { display: inline-flex; flex: 0 1 auto; margin: 0; white-space: nowrap; }
 .recording-card.is-home-overlay .recording-storage-warning[hidden] { display: none; }
 .recording-playback-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; width: 100%; margin-top: 6px; }
@@ -113,11 +114,16 @@
 .recorded-card-thumbnail:disabled .recorded-card-play { opacity: .42; }
 .recorded-card-duration-badge { position: absolute; right: 5px; bottom: 5px; z-index: 3; padding: 2px 5px; border-radius: 6px; background: rgba(0,0,0,.62); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.2; pointer-events: none; }
 .recorded-card-duration-badge[hidden] { display: none; }
-.recorded-card-meta { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 6px 8px 7px; color: var(--muted); font-size: 10px; line-height: 1.45; white-space: nowrap; }
+.recorded-card-meta { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px 7px; color: var(--muted); font-size: 10px; line-height: 1.45; white-space: nowrap; }
 .recorded-card-broadcast { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .recorded-card-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; margin-left: auto; }
-.recorded-card-detail { flex: 0 0 auto; margin-left: auto; color: var(--link-color); font-weight: var(--font-title-weight); text-decoration: none; }
-.recorded-card-actions .recorded-card-detail { margin-left: 0; }
+.recorded-card-detail,.card-series-icon { display: inline-flex; flex: 0 0 auto; align-items: center; color: var(--link-color); }
+.recorded-card-detail { font-weight: var(--font-title-weight); text-decoration: none; }
+.card-series-icon { padding: 0; border: 0; background: transparent; text-decoration: none; cursor: pointer; }
+.card-series-icon[hidden] { display: none; }
+.card-action-icon.icon { width: 14px; height: 14px; }
+.recorded-result-warning:not([hidden]) + .card-series-icon:not([hidden]),
+.recorded-card-actions .card-series-icon:not([hidden]) + .recorded-card-detail { margin-inline-start: -3px; }
 .recorded-card-detail:hover { text-decoration: underline; }
 .recorded-card-detail:focus-visible { border-radius: 2px; outline: 2px solid var(--focus); outline-offset: 2px; }
 

@@ -66,7 +66,7 @@ export function setProgramHover(target, info, { refresh = false } = {}) {
 
 export function programHoverTags(info) {
   const tags = new Map();
-  for (const value of [info.category, ...info.statuses]) {
+  for (const value of [info.category, info.seriesLabel, ...info.statuses]) {
     const label = typeof value === 'string' ? value : value?.label;
     if (!label) continue;
     const tone = info.statusTones && ['warning', 'danger', 'muted'].includes(value?.tone) ? value.tone : null;

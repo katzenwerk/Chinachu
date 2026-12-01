@@ -6,6 +6,58 @@ const path = require('path');
 const vm = require('node:vm');
 const test = require('node:test');
 
+test('Home recorded-card menus use the same series context and actions as recorded results', async function () {
+	const { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } =
+		await import('../next-web/services/series-event-model.js');
+	const source = fs.readFileSync(path.join(__dirname, '../next-web/pages/home-page.js'), 'utf8');
+	const item = { key: 'broadcast', recordedId: 'file', title: 'Recorded' };
+	const event = { key: item.key, resolution: { manual: { active: true } } };
+	const snapshot = { series: [{ id: 'syobocal:1', tid: 1, episodes: [{ confirmed: true, number: 2, events: [event] }] }] };
+	const card = { dataset: { recordedKey: item.key }, closest: () => card };
+	const handlers = new Map();
+	const content = { contains: node => node === card,
+		addEventListener: (type, callback) => handlers.set(type, callback),
+		removeEventListener: type => handlers.delete(type) };
+	const panel = { querySelector: selector => selector === '.home-recorded-content' ? content : null };
+	let rendered;
+	const ready = new Promise(resolve => { rendered = resolve; });
+	let opened, hoverDismissed = false, keys, actions;
+	const detail = [], window = { location: {} };
+	const sandbox = {
+		document: { createElement: () => ({ children: [], replaceChildren() {} }) }, AbortController, window,
+		RECENT_RECORDED_DISPLAY_LIMIT: 10, RECENT_RECORDED_FETCH_LIMIT: 50,
+		createRecentRecordedSection: () => panel,
+		loadRecordedResultsPage: async () => ({ items: [item] }),
+		buildRecentRecordedModels: () => { rendered(); return []; },
+		loadSeriesProjection: async ({ eventKeys }) => { keys = eventKeys; return snapshot; },
+		subscribeMatchNotifications: () => () => {}, subscribeSeriesNotifications: () => () => {},
+		dismissProgramHover: () => { hoverDismissed = true; },
+		buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref,
+		isActive: () => true, openDetail: (...args) => detail.push(args),
+		createRecordedContextMenu: menu => { actions = menu; }
+	};
+	vm.runInNewContext(source.slice(source.indexOf('function mountRecentRecordedSection'),
+		source.indexOf('export function createHomeStorageWarningRenderer')), sandbox);
+	const dispose = sandbox.mountRecentRecordedSection({ replaceChildren() {} }, () => true, context => { opened = context; });
+	try {
+		await ready;
+		handlers.get('contextmenu')({ type: 'contextmenu', target: card, preventDefault() {} });
+		assert.strictEqual(keys.join(','), item.key);
+		assert.strictEqual(hoverDismissed, true);
+		assert.strictEqual(opened.seriesContext.seriesId, 'syobocal:1');
+		assert.strictEqual(opened.seriesContext.manual, true);
+		assert.strictEqual(recordedSeriesContext(item, new Map()).eventKey, item.key);
+		vm.runInNewContext(source.slice(source.indexOf('  const recentRecordedMenu ='),
+			source.indexOf('  function openHomeContext')), sandbox);
+		actions.onAction('series-view', opened);
+		assert.strictEqual(window.location.hash, '#series?tab=recordings&id=syobocal%3A1&event=broadcast');
+		for (const action of ['series-change', 'series-episode', 'series-remove']) {
+			actions.onAction(action, opened);
+			assert.deepStrictEqual(detail.at(-1).slice(0, 3), ['file', 'broadcast', action]);
+		}
+	} finally { dispose(); }
+});
+
 async function checkContextMenus() {
 	// Minimal DOM for the existing menus: no browser, server, timers or real actions.
 	class Element {

@@ -793,6 +793,9 @@ function recordingEventOrder(left, right) {
 function createEpisodeCard(episode, size, context) {
   const card = document.createElement('article');
   card.className = 'series-episode-card';
+  if (context.focusEpisode && episode.confirmed && episode.events.some(event => event.key === context.selectedEventKey)) {
+    card.classList.add('is-targeted');
+  }
   const media = document.createElement('div');
   media.className = 'series-episode-media';
   if (episode.thumbnailUrl) {
@@ -985,8 +988,10 @@ function renderSeriesDetail(host, series, tab, context) {
     nextCards.forEach((value, key) => episodeCards.set(key, value));
     keepSeriesAnchor(anchor);
     if (firstRender) {
-      const selected = grid.querySelector('.series-event-logo-entry.is-selected');
-      if (selected) window.requestAnimationFrame(() => selected.scrollIntoView({ block: 'nearest' }));
+      const targetEpisode = grid.querySelector('.series-episode-card.is-targeted');
+      const selectedEvent = grid.querySelector('.series-event-logo-entry.is-selected');
+      if (targetEpisode) window.requestAnimationFrame(() => targetEpisode.scrollIntoView({ block: 'center' }));
+      else if (selectedEvent) window.requestAnimationFrame(() => selectedEvent.scrollIntoView({ block: 'nearest' }));
     }
   }
 
@@ -1103,6 +1108,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   let searchValue = query.get('search') || '';
   const selectedId = query.get('id');
   const eventKey = query.get('event');
+  const focusEpisode = eventKey !== null && query.get('focus') === 'episode';
   let sequence = 0;
   let refreshTimer = null;
   let recordingJobs = null;
@@ -1574,6 +1580,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         eventIndex,
         getRecordingJobs: () => recordingJobs,
         selectedEventKey: eventKey,
+        focusEpisode,
         openDetail,
         openMenu: contextMenu.open,
         openEventMenu,

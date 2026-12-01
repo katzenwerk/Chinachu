@@ -1,5 +1,6 @@
 import { buildRecordingStorageDisplay } from './storage-model.js';
 import { programDetailUrl } from './program-detail-client.js';
+import { canonicalProgramKey } from './program-title.js';
 import { programHoverInfo } from '../components/program-hover.js';
 
 const timeFormatter = new Intl.DateTimeFormat('ja-JP', {
@@ -130,6 +131,7 @@ export function buildRecordingViewModels(programs, now = Date.now(), options = {
       timeText: `${formatTime(start)}–${formatTime(end)}`,
       broadcastText: formatDateTime(start, end),
       detailUrl: programDetailUrl({ id }),
+      series: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
       status,
       statusText: status === 'preparing' ? '準備中' : '',
       chaseModel: recordingStart !== null && typeof program.recorded === 'string' && program.recorded &&

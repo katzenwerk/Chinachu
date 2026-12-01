@@ -10,8 +10,81 @@ function positiveInteger(value) {
 export function seriesEventHref(context, fallbackTab = 'recordings') {
   if (!context?.seriesId) return null;
   const params = new URLSearchParams({ tab: fallbackTab, id: context.seriesId });
-  if (context.eventKey) params.set('event', context.eventKey);
+  if (context.eventKey) {
+    params.set('event', context.eventKey);
+    if (context.focusEpisode) params.set('focus', 'episode');
+  }
   return `#series?${params.toString()}`;
+}
+
+export function recordedSeriesContext(item, index) {
+  return index.get(item.key) || {
+    eventKey: item.key,
+    event: { ...item, resolution: null },
+    seriesId: null,
+    tidConfirmed: false,
+    manual: false,
+    candidates: []
+  };
+}
+
+function seriesIdentity(series) {
+  const seriesId = text(series.id);
+  if (!seriesId) return null;
+  const tid = positiveInteger(series.tid);
+  if (seriesId.startsWith('syobocal:') && tid !== null) {
+    return { label: `TID ${tid}`, source: 'しょぼいカレンダー', id: String(tid) };
+  }
+  const separator = seriesId.indexOf(':');
+  const namespace = seriesId.slice(0, separator);
+  const id = seriesId.slice(separator + 1);
+  if (separator <= 0 || !id) return null;
+  if (namespace === 'bangumi' && /^[1-9]\d*$/u.test(id)) {
+    return { label: `BG ${id}`, source: series.source === 'bangumi-wikipedia' ? 'Bangumi / Wikipedia' : 'Bangumi', id };
+  }
+  if (namespace === 'wikipedia') return { label: `WK ${id.slice(0, 8)}`, source: 'Wikipedia', id: seriesId };
+  if (namespace === 'local') return { label: `OG ${id.slice(0, 8)}`, source: 'オリジナルシリーズ', id: seriesId };
+  return null;
+}
+
+export function buildSeriesIdentificationIndex(snapshot) {
+  const links = new Map();
+  // Only finalized placements appear in series. Candidates are in attention.
+  for (const series of snapshot?.series || []) {
+    const identity = seriesIdentity(series);
+    if (!identity) continue;
+    for (const episode of series.episodes || []) {
+      const episodeLabel = episode.confirmed === true ? text(episode.label) : null;
+      const subtitle = episodeLabel && text(episode.dictionarySubtitle);
+      for (const event of episode.events || []) {
+        const key = text(event.key);
+        if (!key) continue;
+        if (!links.has(key)) {
+          const resolution = event.resolution;
+          const decision = resolution?.manual?.active === true ? '手動関連付け' :
+            resolution?.workRule?.active === true ? '作品ルール' :
+            resolution?.workConfirmed === true || resolution?.tidConfirmed === true ? '自動確定' : null;
+          links.set(key, { identity, seriesId: series.id, title: text(series.title), decision, episodes: new Map() });
+        }
+        if (episodeLabel) links.get(key).episodes.set(episodeLabel, subtitle);
+      }
+    }
+  }
+  return new Map([...links].map(([key, { identity, seriesId, title, decision, episodes }]) => [key, {
+    key: 'series',
+    label: identity.label,
+    seriesId,
+    eventKey: episodes.size ? key : null,
+    description: [
+      title,
+      `出典　${identity.source}`,
+      `作品ID　${identity.id}`,
+      episodes.size ? `EP　${[...episodes.keys()].join('・')}` : 'EP未確定',
+      ...[...episodes].filter(([, subtitle]) => subtitle).map(([episode, subtitle]) =>
+        `${episodes.size > 1 ? episode + '　' : '副題　'}${subtitle}`),
+      decision && `判定　${decision}`
+    ].filter(Boolean).join('\n')
+  }]));
 }
 
 export function buildSeriesEventIndex(snapshot) {

@@ -1,6 +1,7 @@
 import { applyResultWarningTooltip } from './storage-warning.js';
 import { createChannelLogo } from './channel-logo.js';
 import { appendMobileContextButton } from './mobile-layout.js';
+import { createSeriesIdentificationIcon } from './series-identification-tag.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { channelDetailText } from '../services/recording-model.js';
 import { isRecordedResultPlayable, recordedResultWarnings, recordedFileState, savedTsResultInfo } from '../services/recorded-result-warnings.js';
@@ -81,13 +82,13 @@ function savedTsCardSummary(saved) {
     description: `TS解析：${parts.length ? parts.join(' / ') : info.label}${info.description ? '\n' + info.description : ''}` };
 }
 
-function toRecordedCardModel(item, index, options = {}) {
+function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificationIndex } = {}) {
   const recordedId = text(item?.recordedId);
   const state = cardState(item);
   const recordedDuration = finitePositive(item?.recordedDurationSeconds);
   const operatorDuration = finitePositive(item?.operatorActualSeconds);
   const channelName = text(item?.channel?.name, '放送局未取得');
-  const displayTitle = buildProgramDisplayTitle(item, options.seriesTitleIndex);
+  const displayTitle = buildProgramDisplayTitle(item, seriesTitleIndex);
   return {
     key: text(item?.key, recordedId || `recorded-card-${index}`),
     recordedId,
@@ -109,6 +110,7 @@ function toRecordedCardModel(item, index, options = {}) {
     channelLabel: [channelName, text(item?.channel?.type)].filter(Boolean).join(' / '),
     broadcastText: formatDateTime(item?.start, item?.end),
     durationText: formatDuration(recordedDuration || operatorDuration),
+    series: seriesIdentificationIndex?.get(item?.key) || null,
     recordingWarnings: recordedResultWarnings(item),
     savedTsSummary: recordedFileState(item) === 'deleted' ? null : savedTsCardSummary(item?.savedTsAnalysis)
   };
@@ -151,7 +153,13 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
       <strong class="mobile-card-title"></strong>
       <span class="recorded-card-description" hidden></span>
       <span class="recorded-card-timing"><span class="recorded-card-broadcast"></span><span class="recorded-card-results"><span class="recorded-card-observations"></span>
-      <span class="recorded-card-actions"><span class="recorded-result-warning storage-warning is-align-right" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-tip" role="tooltip"></span></span><a class="recorded-card-detail" href=""><span aria-hidden="true">ⓘ</span> 詳細</a></span></span></span>
+      <span class="recorded-card-actions">
+        <span class="recorded-result-warning storage-warning is-align-right" hidden>
+          <svg class="icon card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-alert"/><path d="m6 6 12 12M18 6 6 18"/></svg>
+          <span class="storage-warning-tip" role="tooltip"></span>
+        </span>
+        <a class="recorded-card-detail" href="">詳細</a>
+      </span></span></span>
     </div>`;
 
   const mobileMenu = appendMobileContextButton(article);
@@ -166,11 +174,14 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
   const duration = article.querySelector('.recorded-card-duration-badge');
   const play = article.querySelector('.recorded-card-play');
   const detailLink = article.querySelector('.recorded-card-detail');
+  const seriesIcon = createSeriesIdentificationIcon();
+  detailLink.before(seriesIcon.element);
   const warning = article.querySelector('.recorded-result-warning');
   applyResultWarningTooltip(warning, '');
   let currentModel = initialModel;
   const programHover = createProgramHover(article);
-  article.querySelectorAll('.recorded-card-title-overlay,.mobile-card-title,.recorded-card-detail').forEach(target => setProgramHover(target, () => currentModel.hover));
+  article.querySelectorAll('.recorded-card-title-overlay,.mobile-card-title').forEach(target => setProgramHover(target, () => currentModel.hover));
+  setProgramHover(detailLink, () => ({ ...currentModel.hover, seriesLabel: currentModel.series?.label }));
   let currentThumbnailUrl = null;
   let signature = null;
   const unsubscribeThumbnail = subscribeRecordedThumbnailReady(({ recordedId, updatedAt }) => {
@@ -211,6 +222,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     mobileMenu.setAttribute('aria-label', `${model.title}の操作メニュー`);
     detailLink.href = model.detailUrl;
     detailLink.setAttribute('aria-label', `${model.title}の詳細`);
+    seriesIcon.update(model.series);
     const observations = (model.recordingWarnings || []).filter(item => item.key === 'drop');
     if (model.savedTsSummary) observations.push({ ...model.savedTsSummary, key: 'saved-ts' });
     const observationHost = article.querySelector('.recorded-card-observations');
@@ -237,7 +249,6 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     const warningDescriptions = otherWarnings.map(item => item.description || item.label);
     warning.hidden = warningLabels.length === 0;
     warning.classList.toggle('is-deleted', model.fileState === 'deleted');
-    warning.querySelector('[aria-hidden="true"]').textContent = model.fileState === 'deleted' ? '✕' : '⚠';
     warning.setAttribute('aria-label', warningLabels.length === 0 ? '' : warningDescriptions.join('\n'));
     warning.querySelector('.storage-warning-tip').textContent = warningDescriptions.join('\n');
     if (warningLabels.length === 0) warning.removeAttribute('tabindex');

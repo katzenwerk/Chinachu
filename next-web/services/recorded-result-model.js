@@ -113,6 +113,7 @@ export function buildRecordedResultModels(items, options = {}) {
       primaryStatus: primaryStatus(item),
       recordingWarnings: recordedResultWarnings(item),
       tags: resultTags(item || {}),
+      seriesTag: options.seriesIdentificationIndex?.get(item?.key) || null,
       storageTag: null,
       storageNotice: null
     };

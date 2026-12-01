@@ -138,7 +138,7 @@
   .mobile-card-title { display: -webkit-box; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .recording-card .recording-card-body h3 { font-size: 15px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
   .recording-card-meta { flex-wrap: wrap; }
-  .recording-home-actions,.recorded-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+  .recording-card-actions,.recorded-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
   .recording-broadcast,.recorded-card-broadcast,.recording-program-meta,.recording-card-meta { font-size: 12px; white-space: normal; }
   .recording-detail,.recorded-card-detail { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
   .recording-card.is-home-overlay .recording-state-badge { display: none; }
@@ -148,13 +148,13 @@
   .recorded-card { gap: 6px; padding: 6px; }
   .recorded-card-meta { gap: 0; }
   .recorded-card .recorded-card-description { display: -webkit-box; margin: 2px 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .recorded-card .recorded-card-timing { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
-  .recorded-card-timing .recorded-card-results { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; margin-left: auto; }
+  .recorded-card .recorded-card-timing { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 6px; min-width: 0; }
+  .recorded-card-timing .recorded-card-results { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
   .recorded-card .mobile-card-title { display: -webkit-box; flex: 0 0 auto; width: 100%; min-width: 0; min-height: 0 !important; max-height: 2.6em; margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 14px; line-height: 1.3; text-align: left; white-space: normal; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .recorded-card-broadcast { line-height: 1.3; }
-  .recorded-card-actions { margin-left: 0; justify-content: flex-start; gap: 0; }
+  .recorded-card-actions { margin-left: 0; justify-content: flex-start; }
   .recorded-card-actions .recorded-card-detail { display: none; }
-  .recorded-card-actions:not(:has(.recorded-result-warning:not([hidden]))) { display: none; }
+  .recorded-card-actions:not(:has(:is(.recorded-result-warning,.card-series-icon):not([hidden]))) { display: none; }
   .recording-card.has-mobile-menu { gap: 6px; padding: 6px; }
   .recording-card.has-mobile-menu :is(h3,.recording-detail) { display: none; }
   .recording-card.has-mobile-menu .mobile-card-title { display: -webkit-box; flex: 0 0 auto; width: 100%; min-width: 0; min-height: 0 !important; max-height: 2.6em; margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 14px; line-height: 1.3; text-align: left; white-space: normal; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -169,8 +169,10 @@
   .recording-card.is-home-overlay .recording-home-mobile-meta { flex-wrap: wrap; gap: 0 8px; font-size: 12px; line-height: 1.3; }
   .recording-card.is-home-overlay .mobile-recording-state { color: var(--muted); font-size: inherit; }
   .recording-card.is-home-overlay .recording-broadcast { display: none; }
-  .recording-card.is-home-overlay .recording-home-actions { margin-left: 0; }
-  .recording-card.is-home-overlay .recording-home-meta:not(:has(.recording-storage-warning:not([hidden]))) { display: none; }
+  .recording-card.has-mobile-menu .recording-card-body > .recording-card-actions:not(:has(.card-series-icon:not([hidden]))) { display: none; }
+  .recording-card.is-home-overlay .recording-card-actions:not(:has(.card-series-icon:not([hidden]))) { margin-left: 0; }
+  .recording-card.is-home-overlay .recording-home-meta:not(:has(:is(.recording-storage-warning,.card-series-icon):not([hidden]))) { display: none; }
+  .recording-card.is-home-overlay .recording-home-meta:has(.card-series-icon:not([hidden])) { order: 2; }
   .recording-card.is-home-overlay .recording-playback-actions { order: 1; }
   .home-page .home-reservation-timeline { display: block; }
   .home-page .home-reservation-timeline-slot,.home-page.is-layout-c .home-reservation-timeline-slot { display: block; margin-bottom: 14px; }
@@ -178,14 +180,13 @@
   .home-page .home-reservation-timeline-time,.home-page.is-layout-c .home-reservation-timeline-time { display: flex; gap: 6px; margin-bottom: 6px; padding: 0; text-align: left; font-size: 13px; }
   .home-page .home-reservation-timeline-inline-date { display: inline; font-size: 13px; }
   .home-page.is-layout-c .home-reservation-timeline-items { margin-left: 12px; }
-  .home-page .home-reservation-timeline-row,.home-page.is-layout-c .home-reservation-timeline-row { grid-template-columns: 46px minmax(0,1fr) auto auto; gap: 0 8px; padding: 4px 0; }
+  .home-page .home-reservation-timeline-row,.home-page.is-layout-c .home-reservation-timeline-row { grid-template-columns: 46px minmax(0,1fr) auto; gap: 0 8px; padding: 4px 0; }
   .home-page .home-reservation-timeline-title,.home-page.is-layout-c .home-reservation-timeline-title { display: none; }
   .home-reservation-timeline-row > .channel-logo { grid-column: 1; grid-row: 1; align-self: center; }
   .home-reservation-timeline-row .home-reservation-mobile-title { display: block; grid-column: 2; grid-row: 1; width: 100%; min-width: 0; min-height: 32px !important; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 14px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .home-reservation-timeline-row .home-reservation-timeline-warning { grid-column: 4; grid-row: 1; justify-self: end; align-self: center; }
   .home-reservation-timeline-row .home-reservation-timeline-warning .icon { width: 16px; height: 16px; }
-  .home-reservation-timeline-row .home-reservation-timeline-duration { grid-column: 3; grid-row: 1; font-size: 12px; line-height: 1.3; }
-  .home-page .home-reservation-timeline-meta { display: contents; }
+  .home-reservation-timeline-row .home-reservation-timeline-duration { font-size: 12px; line-height: 1.3; }
+  .home-page .home-reservation-timeline-meta { grid-column: 3; grid-row: 1; gap: 6px; }
   .home-panel-heading { flex-wrap: wrap; gap: 6px; }
   .home-panel-link { min-height: 44px; display: inline-flex; align-items: center; font-size: 13px; }
 

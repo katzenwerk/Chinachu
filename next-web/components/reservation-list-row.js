@@ -2,6 +2,7 @@ import { createProgramHover, setProgramHover } from './program-hover.js';
 import { applyStorageWarning, applyResultWarningTooltip } from './storage-warning.js';
 import { createChannelLogo } from './channel-logo.js';
 import { appendMobileContextButton } from './mobile-layout.js';
+import { createSeriesIdentificationTag } from './series-identification-tag.js';
 
 const rowStates = new WeakMap();
 
@@ -24,6 +25,7 @@ function setText(element, value) {
 function tagsForModel(model) {
   return [
     ...(model.storageTag === null ? [] : [{ ...model.storageTag, key: 'storage' }]),
+    ...(model.seriesTag ? [model.seriesTag] : []),
     ...model.tags.filter(tag => tag.key !== 'skip'),
     ...(model.recordingWarnings || [])
       .filter(status => status.key !== 'missed' || model.primaryStatus?.key !== 'missed')
@@ -99,6 +101,10 @@ export function updateReservationListRow(row, model) {
     const statuses = model.primaryStatus ? [model.primaryStatus] : [];
     if (model.isSkip) statuses.push({ key: 'skip', label: 'スキップ' });
     [...statuses, ...tags.filter(tag => !tag.statusKey || tag.statusKey !== model.primaryStatus?.key)].forEach(tag => {
+      if (tag.key === 'series') {
+        header.append(createSeriesIdentificationTag(tag));
+        return;
+      }
       const element = document.createElement('span');
       element.className = `reservation-list-tag is-${tag.key}${tag.kind ? ` is-${tag.kind}` : ''}${tag.tone ? ` is-${tag.tone}` : ''}`;
       element.textContent = tag.mobileLabel || tag.label;
@@ -115,6 +121,7 @@ export function updateReservationListRow(row, model) {
   if (state.tagsSignature !== tagsSignature) {
     state.tagsSignature = tagsSignature;
     row.querySelector('.reservation-list-tag-items').replaceChildren(...tags.map(tag => {
+      if (tag.key === 'series') return createSeriesIdentificationTag(tag);
       const element = document.createElement('span');
       element.className = `reservation-list-tag is-${tag.key}${tag.kind ? ` is-${tag.kind}` : ''}${tag.tone ? ` is-${tag.tone}` : ''}`;
       element.textContent = tag.label;
