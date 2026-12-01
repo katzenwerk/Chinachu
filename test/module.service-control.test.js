@@ -43,11 +43,19 @@ function fixture(options) {
 			}
 		}
 	];
+	const nave = path.join(root, '.nave');
+	const userBin = path.join(home, '.local/bin');
+	const packageBin = path.join(home, '.local/lib/node_modules/pm2/bin');
+	for (const dir of [nave, userBin, packageBin]) fs.mkdirSync(dir, {recursive: true});
+	const externalCli = path.join(packageBin, 'pm2');
+	fs.writeFileSync(path.join(nave, 'pm2'), '', {mode: 0o755});
+	fs.writeFileSync(externalCli, '', {mode: 0o755});
+	fs.symlinkSync(externalCli, path.join(userBin, 'pm2'));
 	const calls = [];
 	const logs = [];
 	const runtimeProcess = {
 		pid: 222,
-		env: { PM2_HOME: pm2Home, pm_id: '1', PATH: process.env.PATH },
+		env: { PM2_HOME: pm2Home, pm_id: '1', PATH: nave + ':/usr/bin:/bin' },
 		getuid: () => process.getuid(),
 		kill: pid => {
 			if (pid !== 999 && !list.some(item => Number(item.pid) === Number(pid))) {
@@ -58,6 +66,9 @@ function fixture(options) {
 		}
 	};
 	const execFile = (command, args, execOptions, callback) => {
+		assert.equal(command, path.join(userBin, 'pm2'));
+		assert(!execOptions.env.PATH.split(':').includes(nave));
+		assert.equal(execOptions.env.PM2_HOME, pm2Home);
 		calls.push({ command, args: args.slice(), options: execOptions });
 		if (args[0] === 'jlist') return callback(null, JSON.stringify(list));
 		if (args[0] === 'restart') {
@@ -79,9 +90,13 @@ function fixture(options) {
 		recordingPath: path.join(data, 'recording.json'),
 		process: runtimeProcess,
 		os: { userInfo: () => ({ username: 'fixture', homedir: home }) },
-		fs,
+		fs: {
+			...fs,
+			statSync: file => file === path.join(pm2Home, 'rpc.sock')
+				? {uid: process.getuid(), isSocket: () => true}
+				: fs.statSync(file)
+		},
 		execFile: execFile,
-		pm2Binary: '/fixture/pm2',
 		responseDelayMs: 1,
 		pollIntervalMs: 1,
 		restartTimeoutMs: 100,
@@ -221,7 +236,6 @@ test('service-control API returns status, rejects server errors safely, and send
 	const resource = JSON.parse(fs.readFileSync(path.join(__dirname, '../api/resource-service-control.json'), 'utf8'));
 	assert.deepStrictEqual(resource['/'].methods, [ 'get' ]);
 	assert.deepStrictEqual(resource['/:target'].methods, [ 'post' ]);
-	assert.doesNotMatch(source, /request\.query|PM2_HOME|command/);
 	const order = [];
 	let result;
 	const response = {
@@ -231,11 +245,15 @@ test('service-control API returns status, rejects server errors safely, and send
 	};
 	const serviceControl = {
 		inspect: async () => ({ schemaVersion: 1 }),
-		prepareRestart: async target => ({ id: 'op-1', target, state: 'accepted' }),
+		prepareRestart: async (...args) => {
+			assert.deepStrictEqual(args, ['wui']);
+			return { id: 'op-1', target: args[0], state: 'accepted' };
+		},
 		startPreparedRestart(id) { order.push('start:' + id); return true; }
 	};
 	await vm.runInNewContext(source, {
-		request: { method: 'POST', param: { target: 'wui' } },
+		request: { method: 'POST', param: { target: 'wui' },
+			query: { target: 'operator', command: 'ignored', PM2_HOME: '/fixture' } },
 		response,
 		serviceControl,
 		JSON,
@@ -244,6 +262,9 @@ test('service-control API returns status, rejects server errors safely, and send
 	assert.strictEqual(result.code, 202);
 	assert.deepStrictEqual(order, [ 'response', 'start:op-1' ]);
 	assert.strictEqual(result.body.accepted, true);
+
+	await vm.runInNewContext(source, { request: { method: 'GET' }, response, serviceControl });
+	assert.deepStrictEqual(result, { code: 200, body: { schemaVersion: 1 } });
 
 	serviceControl.prepareRestart = async () => {
 		throw new serviceControlModule.ServiceControlError('invalid_target', 400, '再起動対象が不正です');

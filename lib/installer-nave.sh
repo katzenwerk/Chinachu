@@ -6,23 +6,23 @@ _TESTING_NAVE_NO_MAIN=1 . "$nave_script" || exit 1
 unset _TESTING_NAVE_NO_MAIN
 mkdir -p -- "$NAVE_ROOT" "$NAVE_SRC" || exit 1
 if [ "$action" = download ]; then
-  platform=$(osarch) || { echo "No official Node binary for this platform." >&2; exit 1; }
+  platform=$(osarch) || { echo "この環境向けの公式 Node.js バイナリがありません。" >&2; exit 1; }
   get "v$version/node-v$version-$platform.tar.gz" -#Lf
   exit $?
 fi
 if [ "$mode" = --allow-source-build ]; then
-  echo 'Explicitly allowed Nave source fallback (one build job).' >&2
+  echo '公式バイナリを利用できない場合は、指定に従いソースからビルドします（1 ジョブ）。' >&2
   bash "$nave_script" install "$version"
   exit $?
 fi
-[ -z "$mode" ] || { echo 'Unknown Node installation option.' >&2; exit 1; }
+[ -z "$mode" ] || { echo '不明な Node.js インストールオプションです。' >&2; exit 1; }
 archive=$(bash "$0" "$nave_script" "$version" '' download) || {
-  echo "Official Node $version binary retrieval/checksum failed; source build was NOT started. Retry the download, or explicitly use --allow-source-build." >&2
+  echo "Node.js v$version の公式バイナリの取得またはチェックサムの確認に失敗しました。再取得するか、ソースからのビルドを許可する場合は --allow-source-build を指定してください。" >&2
   exit 1
 }
 target="$NAVE_ROOT/$version"
 mkdir -p -- "$target" || exit 1
 tar xzf "$archive" -C "$target" --strip-components 1 || {
-  echo 'Official Node archive extraction failed; source build was NOT started.' >&2
+  echo 'Node.js の公式アーカイブを展開できませんでした。アーカイブを確認して再実行してください。' >&2
   exit 1
 }

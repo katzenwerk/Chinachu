@@ -1,19 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const { describe, it } = require('node:test');
-
-async function loadModel() {
-	const source = fs.readFileSync(path.resolve(__dirname, '../next-web/services/service-restart-model.js'), 'utf8');
-	return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-}
 
 describe('next WUI service restart model', function() {
 	it('uses server safety state for Operator and never offers Scheduler restart', async function() {
-		const { restartButtonModel } = await loadModel();
+		const { restartButtonModel } = await import('../next-web/services/service-restart-model.js');
 		const report = { targets: {
 			operator: { restartable: true, restartSummary: '録画していません' },
 			wui: { restartable: true }
@@ -37,8 +29,8 @@ describe('next WUI service restart model', function() {
 		assert.strictEqual(unavailable.reasonKind, 'unknown');
 	});
 
-	it('locks an accepted operation and recognizes a verified process generation change', async function() {
-		const { restartButtonModel, serviceGenerationChanged } = await loadModel();
+	it('locks an accepted operation and recognizes a verified process generation change', async function(t) {
+		const { restartButtonModel, serviceGenerationChanged } = await import('../next-web/services/service-restart-model.js');
 		const report = { targets: { wui: { restartable: true } }, operations: {} };
 		const pending = { target: 'wui', state: 'reconnecting', message: '確認中' };
 		const model = restartButtonModel('wui', report, pending);
@@ -53,42 +45,59 @@ describe('next WUI service restart model', function() {
 			{ pid: 10, restartCount: 1, startedAt: 100 }
 		), false);
 
-		// Both screens use the same guarded request and the existing restart store.
-		const source = fs.readFileSync(path.resolve(__dirname, '../next-web/services/service-control-client.js'), 'utf8');
-		let current = null, requests = 0, resolveRequest, failure = null, completion;
-		const context = {
-			Date, serviceGeneration: value => ({ pid: value.pid }),
-			getWuiConnectionState: () => ({ instanceId: 'old-wui' }),
-			getPendingRestart: () => current, setPendingRestart: value => { current = value; },
-			completePendingRestart(ok, message) { completion = { ok, message }; current = null; },
-			requestServiceRestart(target) {
-				assert.strictEqual(target, 'wui'); requests++;
-				if (failure) return Promise.reject(failure);
-				return new Promise(resolve => { resolveRequest = resolve; });
-			}
-		};
-		vm.runInNewContext(source.slice(source.indexOf('export async function beginServiceRestart')).replace('export ', ''), context);
-		await context.beginServiceRestart('wui', { targets: { wui: { restartable: false } } });
+		// Use the shared restart client with browser storage and HTTP isolated.
+		const restoreGlobals = [];
+		let resetRestart = () => {};
+		t.after(() => {
+			try { resetRestart(); } finally { restoreGlobals.forEach(restore => restore()); }
+		});
+		for (const [name, value] of [
+			['window', new EventTarget()],
+			['localStorage', { getItem: () => null, setItem() {}, removeItem() {} }]
+		]) {
+			const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+			Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+			restoreGlobals.push(() => {
+				if (previous) Object.defineProperty(globalThis, name, previous);
+				else delete globalThis[name];
+			});
+		}
+		const { beginServiceRestart } = await import('../next-web/services/service-control-client.js');
+		const { getPendingRestart, setPendingRestart, subscribePendingRestart } =
+			await import('../next-web/services/service-restart-store.js');
+		const { getWuiConnectionState } = await import('../next-web/services/wui-connection-monitor.js');
+		let requests = 0, resolveRequest, failure, completion;
+		const unsubscribe = subscribePendingRestart(state => { completion = state.completion; });
+		resetRestart = () => { unsubscribe(); setPendingRestart(null); };
+		setPendingRestart(null);
+		t.mock.method(globalThis, 'fetch', (url, options) => {
+			assert.equal(url, '/api/service-control/wui.json');
+			assert.equal(options.method, 'POST');
+			requests++;
+			if (failure) return Promise.reject(failure);
+			return new Promise(resolve => { resolveRequest = resolve; });
+		});
+		await beginServiceRestart('wui', { targets: { wui: { restartable: false } } });
 		assert.strictEqual(requests, 0);
-		const request = context.beginServiceRestart('wui', report);
-		assert.strictEqual(current.state, 'requesting');
-		assert.strictEqual(current.beforeInstanceId, 'old-wui');
-		await context.beginServiceRestart('wui', report);
+		const request = beginServiceRestart('wui', report);
+		assert.strictEqual(getPendingRestart().state, 'requesting');
+		assert.strictEqual(getPendingRestart().beforeInstanceId, getWuiConnectionState().instanceId);
+		await beginServiceRestart('wui', report);
 		assert.strictEqual(requests, 1);
-		resolveRequest({ id: 'operation', before: { pid: 123 } });
+		resolveRequest(Response.json({ accepted: true, operation: { id: 'operation', before: { pid: 123 } } }));
 		await request;
-		assert.strictEqual(current.state, 'reconnecting');
-		assert.strictEqual(current.id, 'operation');
-		assert.strictEqual(current.before.pid, 123);
-		current = null;
-		failure = { name: 'TypeError', message: 'disconnected' };
-		await context.beginServiceRestart('wui', report);
-		assert.strictEqual(current.state, 'reconnecting');
-		current = null;
+		assert.strictEqual(getPendingRestart().state, 'reconnecting');
+		assert.strictEqual(getPendingRestart().id, 'operation');
+		assert.strictEqual(getPendingRestart().before.pid, 123);
+		setPendingRestart(null);
+		failure = new TypeError('disconnected');
+		await beginServiceRestart('wui', report);
+		assert.strictEqual(getPendingRestart().state, 'reconnecting');
+		setPendingRestart(null);
 		failure = new Error('PM2操作不可');
-		await context.beginServiceRestart('wui', report);
-		assert.strictEqual(current, null);
-		assert.strictEqual(completion.ok, false);
+		await beginServiceRestart('wui', report);
+		assert.strictEqual(getPendingRestart(), null);
+		assert.strictEqual(completion.succeeded, false);
 		assert.strictEqual(completion.message, 'PM2操作不可');
 	});
 

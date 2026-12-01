@@ -1,6 +1,6 @@
 'use strict';
 
-const childProcess = require('child_process');
+const { runShell } = require('./fixtures/installer-shell');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 const launcherPath = path.join(repositoryRoot, 'chinachu');
+const fixtureIdentity = 'id() { case "$*" in -u) echo 1000;; -un) echo fixture;; "-gn fixture") echo fixture-group;; *) return 1;; esac; }';
 
 function createLauncherFixture() {
 	const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-installer-'));
@@ -16,7 +17,7 @@ function createLauncherFixture() {
 	fs.copyFileSync(launcherPath, path.join(temporaryDir, 'chinachu'));
 	fs.chmodSync(path.join(temporaryDir, 'chinachu'), 0o755);
 	fs.mkdirSync(path.join(temporaryDir, 'lib'));
-	for (const name of ['installer-nave.sh']) {
+	for (const name of ['installer-nave.sh', 'service-setup.sh']) {
 		fs.copyFileSync(path.join(repositoryRoot, 'lib', name), path.join(temporaryDir, 'lib', name));
 	}
 	fs.copyFileSync(path.join(repositoryRoot, 'config.sample.json'), path.join(temporaryDir, 'config.sample.json'));
@@ -26,16 +27,17 @@ function createLauncherFixture() {
 
 function runServiceBootstrap(temporaryDir) {
 	const sourceable = writeSourceableLauncher(temporaryDir);
-	return childProcess.spawnSync('bash', [ '-c', [
+	return runShell(temporaryDir, [ '-c', [
 		'cd "$1"',
 		'. "$2"',
 		'CHINACHU_DIR=$PWD',
+		fixtureIdentity,
 		'USR_DIR="$PWD/usr"',
 		'NODE_PATH="$3"',
 		'NODE_VER=$("$NODE_PATH" --version)',
 		'NODE_VER=${NODE_VER#v}',
 		'chinachu_runtime_bootstrap'
-	].join('; '), 'bash', temporaryDir, sourceable, process.execPath ], { encoding: 'utf8' });
+	].join('; '), 'bash', temporaryDir, sourceable, process.execPath ]);
 }
 
 function writeSourceableLauncher(temporaryDir) {
@@ -85,12 +87,6 @@ function writeLegacyFfmpegFixture(usrDir) {
 	fs.symlinkSync(path.join(binDir, 'ffprobe'), path.join(binDir, 'avprobe'));
 }
 
-function currentPrimaryGroup() {
-	const gid = os.userInfo().gid;
-	const entry = fs.readFileSync('/etc/group', 'utf8').split('\n').find(line => Number(line.split(':')[2]) === gid);
-	return entry ? entry.split(':')[0] : String(gid);
-}
-
 describe('Installer bootstrap', function() {
 	it('checks FFmpeg first, keeps the compact menu/name dispatch, and protects local FFmpeg files', function() {
 		const unknownFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-installer-unknown-ffmpeg-'));
@@ -98,51 +94,56 @@ describe('Installer bootstrap', function() {
 		const orderFixture = createLauncherFixture();
 
 		try {
-			const menu = childProcess.spawnSync('bash', [ './chinachu', 'installer' ], {
-				cwd: orderFixture,
-				encoding: 'utf8'
-			});
-			assert.strictEqual(menu.status, 1);
-			assert.match(menu.stdout, /1\) Auto \(Full\)\n2\) Node\.js\n3\) Dependencies\n4\) Runtime Bootstrap\n5\) Verify\n6\) PM2 Service Setup\n0\) Exit/);
-			assert.doesNotMatch(menu.stdout, /\d+\) FFmpeg/);
+			const menu = runShell(orderFixture, ['./chinachu', 'installer']);
+			assert.equal(menu.status, 1);
+			assert.match(menu.stdout, /^6\) PM2 サービス管理$/m);
+			assert.doesNotMatch(menu.stdout, /^\d+\) FFmpeg/m);
 
 			const orderSourceable = writeSourceableLauncher(orderFixture);
-			const failedOrderLog = path.join(orderFixture, 'failed-order.log');
-			const successfulOrderLog = path.join(orderFixture, 'successful-order.log');
-			const runOrder = (logPath, ffmpegStatus) => childProcess.spawnSync('bash', [ '-c', [
-				'. "$1"',
-				'ORDER_LOG="$2"',
-				'FFMPEG_STATUS="$3"',
-				'chinachu_installer_ffmpeg() { echo ffmpeg >> "$ORDER_LOG"; return "$FFMPEG_STATUS"; }',
-				'chinachu_installer_node_ready() { echo node-check >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_node() { echo node-install >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_dependencies_ready() { echo dependencies-check >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_node_modules() { echo dependencies-install >> "$ORDER_LOG"; return 0; }',
-				'chinachu_runtime_bootstrap() { echo bootstrap >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_verify() { echo verify >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_offer_pm2() { echo pm2-offer >> "$ORDER_LOG"; return 0; }',
-				'chinachu_installer_auto_full'
-			].join('\n'), 'bash', orderSourceable, logPath, String(ffmpegStatus) ], { encoding: 'utf8' });
+			// Fail on any attempt by Full to load PM2 management.
+			fs.writeFileSync(path.join(orderFixture, 'lib/service-setup.sh'), 'echo unexpected-pm2 >> "$ORDER_LOG"; return 1\n');
+			for (const [ffmpeg, verify, status, events] of [
+				[1, 0, 1, ['packages']],
+				[0, 1, 1, ['packages', 'node-prepare', 'bootstrap', 'verify']],
+				[0, 0, 0, ['packages', 'node-prepare', 'bootstrap', 'verify']]
+			]) {
+				const result = runShell(orderFixture, ['-c', [
+					'. "$1"',
+					'CHINACHU_DIR=$PWD; ORDER_LOG="$PWD/order"; : > "$ORDER_LOG"',
+					'PACKAGES_STATUS="$2"; VERIFY_STATUS="$3"',
+					'id() { echo 0; }; detect_installer_user() { echo fixture; }',
+					'installer_check_environment() { :; }; installer_lifecycle_lock() { :; }',
+					'chinachu_installer_ffmpeg() { echo packages >> "$ORDER_LOG"; return "$PACKAGES_STATUS"; }',
+					'chinachu_installer_node_ready() { :; }; chinachu_installer_dependencies_ready() { :; }',
+					'upgrade_as_user() { echo "$3" >> "$ORDER_LOG"; }',
+					'chinachu_runtime_bootstrap() { echo bootstrap >> "$ORDER_LOG"; }',
+					'chinachu_installer_verify() { echo verify >> "$ORDER_LOG"; return "$VERIFY_STATUS"; }',
+					'chinachu_auth_setup_hint() { :; }',
+					'chinachu_installer_auto_full'
+				].join('; '), 'bash', orderSourceable, String(ffmpeg), String(verify)]);
+				assert.equal(result.status, status, result.stdout + result.stderr);
+				assert.deepEqual(fs.readFileSync(path.join(orderFixture, 'order'), 'utf8').trim().split('\n'), events);
+			}
 
-			const stopped = runOrder(failedOrderLog, 1);
-			assert.strictEqual(stopped.status, 1);
-			assert.strictEqual(fs.readFileSync(failedOrderLog, 'utf8'), 'ffmpeg\n');
-
-			const ordered = runOrder(successfulOrderLog, 0);
-			assert.strictEqual(ordered.status, 0, ordered.stdout + ordered.stderr);
-			assert.deepStrictEqual(fs.readFileSync(successfulOrderLog, 'utf8').trim().split('\n'), [
-				'ffmpeg', 'node-check', 'dependencies-check', 'node-check', 'bootstrap', 'verify', 'pm2-offer'
-			]);
+			fs.writeFileSync(path.join(orderFixture, 'lib/service-setup.sh'),
+				'chinachu_service_setup() { printf "PM2 status\\n"; }\n');
+			for (const choice of ['6', 'service', 'pm2']) {
+				const entry = runShell(orderFixture, ['-c',
+					'. "$1"; CHINACHU_DIR="$2"; chinachu_installer "$3"',
+					'bash', orderSourceable, orderFixture, choice]);
+				assert.equal(entry.status, 0, entry.stderr);
+				assert.equal(entry.stdout, 'PM2 status\n');
+			}
 
 			const ffmpegDispatchMarker = path.join(orderFixture, 'ffmpeg-dispatch');
-			const dispatched = childProcess.spawnSync('bash', [ '-c', [
+			const dispatched = runShell(orderFixture, [ '-c', [
 				'. "$1"',
 				'CHINACHU_DIR="$2"',
 				'USR_DIR="$2/usr"',
 				'FFMPEG_DISPATCH_MARKER="$3"',
 				'chinachu_installer_ffmpeg() { : > "$FFMPEG_DISPATCH_MARKER"; }',
 				'chinachu_installer ffmpeg'
-			].join('\n'), 'bash', orderSourceable, orderFixture, ffmpegDispatchMarker ], { encoding: 'utf8' });
+			].join('\n'), 'bash', orderSourceable, orderFixture, ffmpegDispatchMarker ]);
 			assert.strictEqual(dispatched.status, 0, dispatched.stdout + dispatched.stderr);
 			assert.strictEqual(fs.existsSync(ffmpegDispatchMarker), true);
 
@@ -152,14 +153,14 @@ describe('Installer bootstrap', function() {
 			fs.mkdirSync(unknownUsrBin, { recursive: true });
 			writeExecutable(path.join(unknownUsrBin, 'ffmpeg'), 'printf \'ffmpeg version user-managed\\n\'');
 
-			const unknownResult = childProcess.spawnSync('bash', [ '-c', [
+			const unknownResult = runShell(unknownFixture, [ '-c', [
 				'. "$1"',
 				'CHINACHU_DIR="$2"',
 				'USR_DIR="$2/usr"',
 				'PATH="$USR_DIR/bin"',
 				'install_system_ffmpeg_package() { : > "$3"; return 1; }',
 				'chinachu_installer_ffmpeg'
-			].join('\n'), 'bash', unknownSourceable, unknownFixture, packageMarker ], { encoding: 'utf8' });
+			].join('\n'), 'bash', unknownSourceable, unknownFixture, packageMarker ]);
 
 			assert.strictEqual(unknownResult.status, 1, unknownResult.stdout + unknownResult.stderr);
 			assert.strictEqual(fs.existsSync(path.join(unknownUsrBin, 'ffmpeg')), true);
@@ -171,28 +172,30 @@ describe('Installer bootstrap', function() {
 			writeLegacyFfmpegFixture(path.join(legacyFixture, 'usr'));
 			fs.writeFileSync(path.join(legacyFixture, 'usr', 'bin', 'legacy-readme'), 'leave untouched');
 
-			const declined = childProcess.spawnSync('bash', [ '-c', [
+			const declined = runShell(legacyFixture, [ '-c', [
 				'. "$1"',
 				'CHINACHU_DIR="$2"',
 				'USR_DIR="$2/usr"',
-				'PATH="$USR_DIR/bin:$3:/usr/bin:/bin"',
+				'PATH="$USR_DIR/bin:$3:$PATH"',
+				'install_system_ffmpeg_package() { echo unexpected-package >&2; exit 96; }',
 				'confirm_installer_action() { return 1; }',
 				'chinachu_installer_ffmpeg'
-			].join('\n'), 'bash', legacySourceable, legacyFixture, systemBin ], { encoding: 'utf8' });
+			].join('\n'), 'bash', legacySourceable, legacyFixture, systemBin ]);
 
 			assert.strictEqual(declined.status, 1, declined.stdout + declined.stderr);
 			for (const name of [ 'ffmpeg', 'ffprobe', 'avconv', 'avprobe' ]) {
 				assert.strictEqual(fs.existsSync(path.join(legacyFixture, 'usr', 'bin', name)), true);
 			}
 
-			const approved = childProcess.spawnSync('bash', [ '-c', [
+			const approved = runShell(legacyFixture, [ '-c', [
 				'. "$1"',
 				'CHINACHU_DIR="$2"',
 				'USR_DIR="$2/usr"',
-				'PATH="$USR_DIR/bin:$3:/usr/bin:/bin"',
+				'PATH="$USR_DIR/bin:$3:$PATH"',
+				'install_system_ffmpeg_package() { echo unexpected-package >&2; exit 96; }',
 				'confirm_installer_action() { return 0; }',
 				'chinachu_installer_ffmpeg'
-			].join('\n'), 'bash', legacySourceable, legacyFixture, systemBin ], { encoding: 'utf8' });
+			].join('\n'), 'bash', legacySourceable, legacyFixture, systemBin ]);
 
 			assert.strictEqual(approved.status, 0, approved.stdout + approved.stderr);
 			for (const name of [ 'ffmpeg', 'ffprobe', 'avconv', 'avprobe' ]) {
@@ -213,10 +216,11 @@ describe('Installer bootstrap', function() {
 		const root = createLauncherFixture();
 		try {
 			const source = writeSourceableLauncher(root);
-			const result = childProcess.spawnSync('bash', ['-c', `
+			const result = runShell(root, ['-c', `
 set -e
 . "$1"
 CHINACHU_DIR="$2"; NAVE_DIR="$2/.nave"; export NAVE_DIR
+probe_node="$3"
 NODE_PATH="$NAVE_DIR/installed/$NODE_VER/bin/node"
 NPM_PATH="$NAVE_DIR/installed/$NODE_VER/bin/npm"
 mkdir -p "$NAVE_DIR/installed/24.20.0/bin"
@@ -255,14 +259,21 @@ if chinachu_installer_node_prepare 26.12.0; then exit 72; fi
 printf 'NAVE_ROOT="$NAVE_DIR/installed"\\nNAVE_SRC="$NAVE_DIR/src"\\nosarch() { echo linux-x64; }\\nget() { return 1; }\\n' > "$NAVE_DIR/nave.sh"
 if chinachu_installer_node_prepare 26.12.1; then exit 73; fi
 [ "$(readlink "$NAVE_DIR/node")" = "$selected_node" ]
-# An invisible positive PM2 PID is unknown, never a proof of stopped state.
-unset -f chinachu_application_processes_running
+# A dead stale PID does not block repair. A live or unverifiable PID does.
+. "$1"
 mkdir -p "$CHINACHU_DIR/home/.pm2/pids"
-printf '999999999\\n' > "$CHINACHU_DIR/home/.pm2/pids/chinachu-operator-2.pid"
+pid_file="$CHINACHU_DIR/home/.pm2/pids/chinachu-operator-2.pid"
 getent() { printf 'fixture:x:1000:1000::%s/home:/bin/bash\\n' "$CHINACHU_DIR"; }
+resolve_bootstrap_node() { BOOTSTRAP_NODE_COMMAND="$probe_node"; }
+printf '2147483646\\n' > "$pid_file"
+chinachu_installer_require_stopped
+printf '%s\\n' "$BASHPID" > "$pid_file"
 if chinachu_installer_require_stopped; then exit 74; fi
+printf '2147483646\\n' > "$pid_file"
+probe_node=/bin/false
+if chinachu_installer_require_stopped; then exit 76; fi
 [ "$(readlink "$NAVE_DIR/node")" = "$selected_node" ]
-`, 'bash', source, root], {encoding: 'utf8'});
+`, 'bash', source, root, process.execPath]);
 			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
 		} finally { fs.rmSync(root, {recursive: true, force: true}); }
 	});
@@ -276,15 +287,24 @@ if chinachu_installer_require_stopped; then exit 74; fi
 			fs.mkdirSync(path.join(root, 'node_modules'));
 			fs.writeFileSync(path.join(root, 'node_modules', 'keep'), 'previous dependencies');
 			fs.writeFileSync(path.join(root, 'package.json'), '{}');
-			fs.writeFileSync(path.join(root, 'package-lock.json'), '{"packages":{"":{}}}');
+			fs.writeFileSync(path.join(root, 'package-lock.json'),
+				'{"packages":{"":{},"node_modules/fixture":{"version":"1.0.0","integrity":"fixture"},"node_modules/optional":{"version":"1.0.0","optional":true}}}');
+			fs.writeFileSync(path.join(root, 'node_modules/.package-lock.json'),
+				'{"packages":{"node_modules/fixture":{"version":"1.0.1","integrity":"old"}}}');
+			fs.writeFileSync(path.join(root, 'node_modules/.chinachu-node-abi'), process.versions.modules);
 			const npm = path.join(root, 'npm');
-			writeExecutable(npm, 'case "$1" in --version) echo 11.20.0;; ci) mkdir -p node_modules; [ "$CI_FAIL" != yes ];; ls) exit 0;; esac');
-			const result = childProcess.spawnSync('bash', ['-c', `
+			writeExecutable(npm, `case "$1" in
+--version) echo 11.20.0;;
+ci) mkdir -p node_modules; printf '%s\\n' '{"packages":{"node_modules/fixture":{"version":"1.0.0","integrity":"fixture"}}}' > node_modules/.package-lock.json; [ "$CI_FAIL" != yes ];;
+ls) exit 0;;
+esac`);
+			const result = runShell(root, ['-c', `
 set -e
 . "$1"
 cd "$2"; CHINACHU_DIR=$PWD; NODE_PATH="$3"; NPM_PATH="$4"
 NODE_VER=$("$NODE_PATH" -p 'process.versions.node')
 chinachu_application_processes_running() { return 1; }
+if chinachu_installer_dependencies_ready; then exit 77; fi
 export CI_FAIL=yes
 if chinachu_installer_node_modules; then exit 71; fi
 [ "$(cat node_modules/keep)" = 'previous dependencies' ]
@@ -298,25 +318,41 @@ printf '{"changed":true}' > package.json
 if chinachu_installer_dependencies_publish "$prepared"; then exit 76; fi
 printf '{}' > package.json
 [ "$(cat node_modules/keep)" = 'previous dependencies' ]
-# A failed publication is an error and never creates an old-runtime backup.
+# A failed publication restores the previous dependencies.
 mv() {
  case "$1:$2:$3:$4" in -T:--:*/.dependencies.*/node_modules:node_modules) return 1;; esac
  command mv "$@"
 }
 if chinachu_installer_node_modules; then exit 73; fi
-[ ! -e node_modules ]
+[ "$(cat node_modules/keep)" = 'previous dependencies' ]
 unset -f mv
-chinachu_installer_node_modules
+cleanup_stage=$(chinachu_installer_dependencies_prepare)
+(
+ chinachu_installer_low_priority() {
+  if [ "$1:$2:$3:$4" = "rm:-rf:--:$cleanup_stage" ]; then return 1; fi
+  "$@"
+ }
+ chinachu_installer_dependencies_publish "$cleanup_stage"
+)
+[ "$(cat "$cleanup_stage/previous-node_modules/keep")" = 'previous dependencies' ]
 chinachu_installer_dependencies_ready
 [ ! -e node_modules/keep ]
+"$NODE_PATH" -e '
+ const fs = require("node:fs"), lock = require("./package-lock.json");
+ lock.version = lock.packages[""].version = "a-new-release";
+ fs.writeFileSync("package-lock.json", JSON.stringify(lock));
+ fs.writeFileSync("package.json", JSON.stringify({version: "a-new-release"}));
+'
+chinachu_installer_dependencies_ready
 ! compgen -G "$CHINACHU_DIR/.*-recovery.*" > /dev/null
 if upgrade_failed 'post-update verification'; then exit 74; fi
 [ -d node_modules ]
 ! compgen -G "$CHINACHU_DIR/.*-recovery.*" > /dev/null
 echo incompatible > node_modules/.chinachu-node-abi
 if chinachu_installer_dependencies_ready; then exit 72; fi
-`, 'bash', source, root, process.execPath, npm], {encoding: 'utf8'});
+`, 'bash', source, root, process.execPath, npm]);
 			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+			assert.match(result.stderr, /依存モジュールは切り替え済みです。一時ディレクトリを削除できませんでした/);
 		} finally { fs.rmSync(root, {recursive: true, force: true}); }
 	});
 
@@ -342,17 +378,18 @@ if chinachu_installer_dependencies_ready; then exit 72; fi
 			fs.writeFileSync(path.join(newFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
 			fs.writeFileSync(path.join(newFixture, 'package.json'), '{}');
 			fs.writeFileSync(path.join(newFixture, 'package-lock.json'), '{"packages":{"":{}}}');
-			const verified = childProcess.spawnSync('bash', ['-c', [
+			fs.writeFileSync(path.join(newFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
+			const verified = runShell(newFixture, ['-c', [
 				'. "$2"', 'cd "$1"', 'CHINACHU_DIR=$PWD', 'NAVE_DIR=$PWD/.nave', 'USR_DIR=$PWD/usr',
 				'NODE_PATH="$3"', 'NPM_PATH="$4"', 'PATH="$5:$PATH"',
-				'NODE_VER=$("$NODE_PATH" -p process.versions.node)',
+				fixtureIdentity, 'NODE_VER=$("$NODE_PATH" -p process.versions.node)',
 				'BOOTSTRAP_NODE_COMMAND=', 'chinachu_installer_verify'
-			].join('; '), 'bash', newFixture, standaloneSource, process.execPath, standaloneNpm, standaloneBin], {encoding:'utf8'});
+			].join('; '), 'bash', newFixture, standaloneSource, process.execPath, standaloneNpm, standaloneBin]);
 			assert.strictEqual(verified.status, 0, verified.stdout + verified.stderr);
 
 			const config = JSON.parse(fs.readFileSync(path.join(newFixture, 'config.json'), 'utf8'));
-			assert.strictEqual(config.uid, os.userInfo().username);
-			assert.strictEqual(config.gid, currentPrimaryGroup());
+			assert.strictEqual(config.uid, 'fixture');
+			assert.strictEqual(config.gid, 'fixture-group');
 			for (const name of [ 'reserves', 'reserves2', 'recording', 'recorded', 'schedule', 'match' ]) {
 				assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(newFixture, 'data', name + '.json'), 'utf8')), []);
 			}
@@ -386,6 +423,15 @@ if chinachu_installer_dependencies_ready; then exit 72; fi
 			for (const [ file, content ] of before) {
 				assert.deepStrictEqual(fs.readFileSync(path.join(existingFixture, file)), content, file);
 			}
+
+			const missingVolume = path.join(existingFixture, 'missing-volume', 'recordings');
+			fs.writeFileSync(path.join(existingFixture, 'config.json'), JSON.stringify({recordedDir: missingVolume}));
+			const missing = runServiceBootstrap(existingFixture);
+			assert.equal(missing.status, 1);
+			assert.match(missing.stderr, /設定された録画先を利用できません/);
+			assert(!fs.existsSync(path.dirname(missingVolume)));
+			assert.deepEqual(fs.readFileSync(path.join(existingFixture, 'data', 'recorded.json')),
+				before.get('data/recorded.json'));
 		} finally {
 			fs.rmSync(newFixture, { recursive: true, force: true });
 			fs.rmSync(existingFixture, { recursive: true, force: true });
@@ -417,8 +463,9 @@ if chinachu_installer_dependencies_ready; then exit 72; fi
 			fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
 			fs.writeFileSync(path.join(runtimeFixture, 'package.json'), '{}');
 			fs.writeFileSync(path.join(runtimeFixture, 'package-lock.json'), '{"packages":{"":{}}}');
+			fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
 
-			const runtimeResult = childProcess.spawnSync('bash', [ '-c', [
+			const runtimeResult = runShell(runtimeFixture, [ '-c', [
 				'cd "$1"',
 				'. "$2"',
 				'CHINACHU_DIR=$PWD',
@@ -427,16 +474,15 @@ if chinachu_installer_dependencies_ready; then exit 72; fi
 				'NPM_PATH="$4"',
 				'PATH="$5:$PATH"',
 				'NAVE_DIR="$PWD/.nave"',
+				fixtureIdentity,
 				'NODE_VER=$("$NODE_PATH" --version)',
 				'NODE_VER=${NODE_VER#v}',
 				'chinachu_runtime_bootstrap',
 				'chinachu_installer_verify'
-			].join('; '), 'bash', runtimeFixture, sourceable, process.execPath, npmPath, systemBin ], {
-				encoding: 'utf8'
-			});
+			].join('; '), 'bash', runtimeFixture, sourceable, process.execPath, npmPath, systemBin ]);
 
 			assert.strictEqual(runtimeResult.status, 1);
-			assert.match(runtimeResult.stderr, /Configuration or runtime JSON validation failed/);
+			assert.match(runtimeResult.stderr, /設定または実行用データの JSON 検証に失敗しました/);
 			assert.strictEqual(
 				fs.readFileSync(path.join(runtimeFixture, 'data', 'recorded.json'), 'utf8'),
 				'do not replace invalid data'

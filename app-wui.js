@@ -138,16 +138,29 @@ const OPERATOR_ERROR_LOG_FILE = path.resolve(__dirname, apps[1].error_file);
 const OPERATOR_PID_FILE = (() => {
 	if (process.env.pm_id) {
 		try {
-			const jlist = JSON.parse(child_process.execSync("pm2 jlist"));
-			const proc = jlist.find(_proc => _proc.name === "chinachu-operator");
+			const home = os.userInfo().homedir;
+			const pm2Home = process.env.PM2_HOME || path.join(home, '.pm2');
+			const cli = serviceControlModule.externalPm2(__dirname, home, process.env);
+			const pid = Number(fs.readFileSync(path.join(pm2Home, 'pm2.pid'), 'utf8').trim());
+			const rpc = fs.statSync(path.join(pm2Home, 'rpc.sock'));
+			if (!cli.command || !Number.isSafeInteger(pid) || pid <= 1 || !rpc.isSocket() || rpc.uid !== process.getuid()) {
+				throw new Error('外部 PM2 コマンドまたは稼働中の管理先を確認できません。');
+			}
+			process.kill(pid, 0);
+			const jlist = require('./lib/pm2-jlist').parsePm2List(child_process.execFileSync(cli.command, ['jlist'], {
+				env: {...process.env, PATH: cli.path, HOME: home, PM2_HOME: pm2Home},
+				timeout: 3000
+			}));
+			const proc = jlist.find(item => item.name === 'chinachu-operator' &&
+				item.pm2_env?.pm_exec_path === path.join(__dirname, 'app-operator.js'));
 
 			if (proc && proc.pm2_env && proc.pm2_env.pm_pid_path) {
 				return proc.pm2_env.pm_pid_path;
 			}
 
-			util.log("WARNING: PM2 process `chinachu-operator` was not found. operator status will be shown as stopped.");
+			util.log("WARNING: PM2 process `chinachu-operator` was not found; using process inspection.");
 		} catch (e) {
-			util.log("WARNING: failed to inspect PM2 process list: " + e.message);
+			util.log("WARNING: failed to inspect PM2 process list; using process inspection: " + e.message);
 		}
 	}
 
@@ -1577,39 +1590,43 @@ chinachu.jsonWatcher(
 	{ create: [], now: false }
 );
 
-// プロセス監視
-function processChecker() {
-
-	ios.emit('status', status);
-
-	var c = chinachu.createCountdown(1, chinachu.createTimeout(processChecker, 5000));
-
-	if (fs.existsSync(OPERATOR_PID_FILE) === true) {
-		fs.readFile(OPERATOR_PID_FILE, function (err, pid) {
-
-			if (err) { return c.tick(); }
-
-			pid = pid.toString().trim();
-
-			child_process.exec('ps h -p ' + pid + ' -o %cpu,rss', function (err, stdout) {
-
-				if (stdout === '') {
-					status.operator.alive = false;
-					status.operator.pid   = null;
-				} else {
-					status.operator.alive = true;
-					status.operator.pid   = parseInt(pid, 10);
-				}
-
-				c.tick();
-			});
+// プロセス監視: PM2の管理先やPIDファイルの配置に依存しない。
+function isOperatorPid(pid) {
+	if (!Number.isSafeInteger(pid) || pid <= 1) return false;
+	try {
+		const argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0').filter(Boolean);
+		if (argv.length === 1) {
+			const title = argv[0].match(/^(\S+)\s+(.+)$/);
+			if (!title) return false;
+			argv.splice(0, 1, title[1], title[2]);
+		}
+		if (!['node', 'nodejs'].includes(path.basename(argv[0] || ''))) return false;
+		return argv.slice(1).some(arg => {
+			if (path.basename(arg) !== 'app-operator.js') return false;
+			const script = path.isAbsolute(arg) ? path.resolve(arg) : path.resolve(fs.realpathSync('/proc/' + pid + '/cwd'), arg);
+			return script === path.join(__dirname, 'app-operator.js');
 		});
-	} else {
-		status.operator.alive = false;
-		status.operator.pid   = null;
-
-		c.tick();
+	} catch (_) {
+		return false;
 	}
+}
+
+function processChecker() {
+	let pid = status.operator.pid;
+	if (!isOperatorPid(pid)) {
+		// Prefer the existing PID file; scan only when the cached process is gone.
+		try { pid = Number(fs.readFileSync(OPERATOR_PID_FILE, 'utf8').trim()); }
+		catch (_) { pid = null; }
+		if (!isOperatorPid(pid)) {
+			try {
+				pid = fs.readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(Number).find(isOperatorPid) || null;
+			} catch (_) { pid = null; }
+		}
+	}
+	status.operator.alive = pid !== null;
+	status.operator.pid = pid;
+	ios.emit('status', status);
+	setTimeout(processChecker, 5000);
 }
 if (seriesUseSyobocal) {
 	progLookupUpdater.start();

@@ -1,14 +1,10 @@
 #!/bin/bash
 
-# Sourced by ./chinachu after it has entered the repository root.
+# Sourced by ./chinachu in the checkout.
 
 service_setup_error () {
-  printf '%sERROR:%s %s\n' "$INSTALLER_RED" "$INSTALLER_RESET" "$1" >&2
+  printf '%sエラー:%s %s\n' "$INSTALLER_RED" "$INSTALLER_RESET" "$1" >&2
   return 1
-}
-
-service_setup_is_tty () {
-  [ "$SERVICE_SETUP_FORCE_TTY" = true ] || [ -t 0 ]
 }
 
 service_setup_user_home () {
@@ -26,264 +22,1025 @@ service_setup_origin_user () {
   printf '%s\n' "$user"
 }
 
-service_setup_pm2_as_user () {
-  local user="$1" home
+service_setup_config_identity () {
+  local identity raw_user raw_group runtime_uid
+  identity=$("$BOOTSTRAP_NODE_COMMAND" -e '
+    const config = JSON.parse(require("fs").readFileSync("config.json", "utf8"));
+    const uid = config.uid, gid = config.gid ?? "video";
+    if (![uid, gid].every(x => (typeof x === "string" || typeof x === "number") &&
+        String(x).length && !/[\t\r\n]/.test(String(x)))) process.exit(1);
+    process.stdout.write(String(uid) + "\t" + String(gid));
+  ') || { service_setup_error 'config.json の uid/gid を確認してください。'; return 1; }
+  IFS=$'\t' read -r raw_user raw_group <<< "$identity"
+  configured_run_user=$(id -un -- "$raw_user" 2>/dev/null) &&
+    runtime_uid=$(id -u -- "$configured_run_user") &&
+    configured_run_group=$(getent -- group "$raw_group" | cut -d: -f1) &&
+    [ -n "$configured_run_group" ] && [ "$runtime_uid" != 0 ] || {
+      service_setup_error 'sudo 管理では config.json に一般ユーザーの uid と有効な gid を指定してください。'
+      return 1
+    }
+}
+
+service_setup_as_account () {
+  local user="$1"
   shift
-  home=$(service_setup_user_home "$user") || return 1
-  [ -n "$home" ] || return 1
-  if [ "$1" = jlist ] && [ -n "$BOOTSTRAP_NODE_COMMAND" ] && [ -r "$CHINACHU_DIR/lib/pm2-runtime-client.js" ]; then
-    "$BOOTSTRAP_NODE_COMMAND" "$CHINACHU_DIR/lib/pm2-runtime-client.js" inspect "$SERVICE_SETUP_PM2_BIN" "$home/.pm2" "$(id -u "$user")"
-    return $?
-  fi
   if [ "$user" = "$(id -un)" ]; then
-    env PM2_HOME="$home/.pm2" "$NODE_PATH" "$SERVICE_SETUP_PM2_BIN" "$@"
+    "$@"
   elif [ "$(id -u)" -eq 0 ]; then
-    command -v runuser > /dev/null 2>&1 || return 1
-    runuser -u "$user" -- env PM2_HOME="$home/.pm2" "$NODE_PATH" "$SERVICE_SETUP_PM2_BIN" "$@"
+    runuser -u "$user" -- "$@"
   else
     return 1
   fi
 }
 
-service_setup_pm2 () {
-  service_setup_pm2_as_user "$SERVICE_SETUP_PM2_USER" "$@"
+# Use the account's Bash environment, outside the launcher's Nave PATH.
+service_setup_shell () {
+  local user="$1" home initial_path flags=-lc
+  shift
+  home=$(service_setup_user_home "$user") && [ -n "$home" ] || return 1
+  initial_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  if [ "$user" = "$(id -un)" ]; then
+    [ "${PM2_HOME:-$home/.pm2}" = "$home/.pm2" ] ||
+      { service_setup_error "通常の PM2_HOME を使用してください（$home/.pm2）。"; return 1; }
+    initial_path="${CHINACHU_LOCAL_PATH:-$PATH}"
+  fi
+  if [ -t 0 ]; then flags=-lic; fi
+  service_setup_as_account "$user" env -i HOME="$home" USER="$user" LOGNAME="$user" \
+    PATH="$initial_path" TERM="${TERM:-dumb}" bash "$flags" "$@"
 }
 
-service_setup_pm2_daemon_active () {
-  local user="$1" home pid_file pid user_uid process_uid command
-  home=$(service_setup_user_home "$user") || return 1
-  pid_file="$home/.pm2/pm2.pid"
-  [ -r "$pid_file" ] || return 1
-  read -r pid < "$pid_file"
-  case "$pid" in '' | *[!0-9]* ) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
-  user_uid=$(id -u "$user") || return 1
-  process_uid=$(stat -c %u -- "/proc/$pid" 2>/dev/null) || return 1
-  [ "$user_uid" = "$process_uid" ] || return 1
-  command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || return 1
-  case "$command" in *PM2*God*Daemon* | */pm2/lib/Daemon.js* ) ;; * ) return 1 ;; esac
-  [ -S "$home/.pm2/rpc.sock" ] && [ -S "$home/.pm2/pub.sock" ]
+# Shared by preparation and PM2 calls. Resolve symlinks so an old wrapper on
+# PATH cannot select the Nave PM2 or supply its Node.js.
+SERVICE_SETUP_EXTERNAL_CLI='
+  [ "${PM2_HOME:-$HOME/.pm2}" = "$HOME/.pm2" ] || exit 1
+  [[ ! -v PM2_RPC_PORT && ! -v PM2_PUB_PORT && ! -v PM2_DAEMON_RPC_PORT && ! -v PM2_DAEMON_PUB_PORT ]] || exit 1
+  pm2_external() {
+    local file node
+    file=$(readlink -f -- "$1") && node=$(type -P node) && node=$(readlink -f -- "$node") || return 1
+    case "$file:$node" in *"/.nave/"*) return 1 ;; esac
+    [[ "$file" = */pm2/bin/pm2 && -x "$file" ]]
+  }
+  find_pm2() {
+    local candidate
+    while IFS= read -r candidate; do
+      if pm2_external "$candidate"; then printf "%s\n" "$candidate"; return; fi
+    done < <(type -aP pm2)
+    if pm2_external "$HOME/.local/bin/pm2"; then printf "%s\n" "$HOME/.local/bin/pm2"; return; fi
+    return 1
+  }
+'
+
+service_setup_pm2_result () {
+  local command="$1"
+  shift
+  if [ "$command" != jlist ]; then "$@"; return $?; fi
+  (
+    set -o pipefail
+    "$@" | "$BOOTSTRAP_NODE_COMMAND" "$CHINACHU_DIR/lib/pm2-jlist.js"
+  )
 }
 
-service_setup_pm2_startup_enabled () {
-  local user="$1" unit
-  command -v systemctl > /dev/null 2>&1 || return 1
-  unit="pm2-${user}.service"
-  [ "$(systemctl is-enabled "$unit" 2>/dev/null)" = enabled ]
+service_setup_pm2_as_user () {
+  local user="$1" command="$2"
+  shift 2
+  service_setup_pm2_result "$command" service_setup_shell "$user" "$SERVICE_SETUP_EXTERNAL_CLI"'
+    cli=$(find_pm2) || {
+      echo "外部 PM2 を利用できません。通常のシェルで Node.js と PM2 の PATH を確認してください。" >&2
+      exit 1
+    }
+    cd -- "$1" && shift || exit 1
+    export PATH="$PATH:$(dirname -- "$cli")"
+    exec "$cli" "$@"
+  ' bash "$CHINACHU_DIR" "$command" "$@"
 }
 
-service_setup_find_pm2 () {
-  local candidate
-  for candidate in "$NAVE_DIR/installed/$NODE_VER/bin/pm2" "$NAVE_DIR/pm2-cli"; do
-    if [ -r "$candidate" ]; then readlink -f -- "$candidate"; return; fi
+service_setup_prepare_pm2 () (
+  local user
+  user="${1:-$(id -un)}"
+  service_setup_shell "$user" "$SERVICE_SETUP_EXTERNAL_CLI"'
+    set -e
+    nave="$1"
+    link="$HOME/.local/bin/pm2"
+    legacy_link=false
+    if [[ -L "$link" && "$(readlink -m -- "$link")" = "$nave/pm2" ]] &&
+      { [[ ! -e "$nave/pm2" ]] || grep -Fxq "# Chinachu managed PM2" "$nave/pm2" 2>/dev/null ||
+        cmp -s "$nave/pm2" <(printf "#!/bin/bash\nexec %q %q \"\$@\"\n" "$nave/node" "$nave/pm2-cli"); }; then
+      legacy_link=true
+    fi
+    visible=$(type -P pm2) || visible=
+    if cli=$(find_pm2); then
+      if [[ -n "$visible" && "$visible" != "$cli" && ( "$visible" != "$link" || "$legacy_link" = false ) ]]; then
+        echo "PATH 上で外部 PM2 より優先される $visible を確認してください。" >&2
+        exit 1
+      fi
+      if $legacy_link; then rm -- "$link"; fi
+      if [[ "$cli" != "$link" ]]; then
+        printf "外部 PM2 を再利用します: %s\n" "$cli"
+        exit 0
+      fi
+    fi
+    # A prior installation may already be in the standard user prefix.
+    if ! pm2_external "$link"; then
+      if [[ "$EUID" = 0 || ( "$legacy_link" = false && ( -e "$link" || -L "$link" ) ) ]]; then
+        echo "既存の PM2 コマンドと PATH を確認してください。" >&2
+        exit 1
+      fi
+      node=$(type -P node) && npm=$(type -P npm) &&
+        [[ "$(readlink -f -- "$node"):$(readlink -f -- "$npm")" != *"/.nave/"* ]] || {
+          echo "PM2 用の外部 Node.js・npm を PATH に用意してください。" >&2
+          exit 1
+        }
+      if $legacy_link; then old_link=$(readlink -- "$link"); rm -- "$link"; fi
+      if ! (cd / && npm_config_engine_strict=true "$npm" install --global --prefix "$HOME/.local" pm2); then
+        if $legacy_link && [[ ! -e "$link" && ! -L "$link" ]]; then ln -s -- "$old_link" "$link"; fi
+        exit 1
+      fi
+    fi
+    pm2_external "$link"
+    printf "外部 PM2: %s\n" "$link"
+    login="$HOME/.profile"
+    for profile in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+      if [[ -f "$profile" ]]; then login="$profile"; break; fi
+    done
+    for profile in "$HOME/.bashrc" "$login"; do
+      if ! grep -Fxq "# Chinachu PM2 command path" "$profile" 2>/dev/null; then
+        printf "\n%s\n%s\n" "# Chinachu PM2 command path" \
+          "case \":\$PATH:\" in *\":\$HOME/.local/bin:\"*) ;; *) export PATH=\"\$PATH:\$HOME/.local/bin\";; esac" >> "$profile"
+      fi
+    done
+    printf "通常の Bash でも利用できます。既存の端末は開き直してください。\n"
+  ' bash "$NAVE_DIR"
+)
+
+# jlist starts PM2 when the daemon is absent. During account selection and
+# upgrades, check for the existing daemon first.
+service_setup_daemon_pid () {
+  local home pid='' uid
+  home=$(service_setup_user_home "$1") && uid=$(id -u "$1") || return 2
+  if [ -r "$home/.pm2/pm2.pid" ]; then read -r pid < "$home/.pm2/pm2.pid" || :; fi
+  if [[ "$pid" =~ ^([2-9]|[1-9][0-9]+)$ ]] && [ -d "/proc/$pid" ] &&
+     [ "$(stat -c %u -- "/proc/$pid")" = "$uid" ] &&
+     [ -S "$home/.pm2/rpc.sock" ] &&
+     [[ "$(tr '\0' ' ' < "/proc/$pid/cmdline")" = *"God Daemon ($home/.pm2)"* ]]; then
+    printf '%s\n' "$pid"
+    return 0
+  fi
+  # A dead/reused PID and a filesystem socket are not by themselves a daemon.
+  # Do not launch PM2 to inspect an account with a live but unidentifiable socket.
+  local sockets processes
+  sockets=$(cat /proc/net/unix) || return 2
+  if grep -Fq -- " $home/.pm2/rpc.sock" <<< "$sockets" ||
+     grep -Fq -- " $home/.pm2/pub.sock" <<< "$sockets"; then return 2; fi
+  processes=$(ps -u "$uid" -o args=) || { [ "$?" = 1 ] || return 2; }
+  if grep -Fq -- "God Daemon ($home/.pm2)" <<< "$processes"; then return 2; fi
+  return 1
+}
+
+service_setup_migration_required () {
+  service_setup_error "$1 の旧 PM2 が残っています。Installer 項目 6 の解除・整理 → Full → 設定・修復を実行してください。"
+}
+
+service_setup_find_legacy_cli () {
+  local cli
+  for cli in "$NAVE_DIR/pm2-cli" "$NAVE_DIR"/installed/*/bin/pm2; do
+    cli=$(readlink -f -- "$cli") || continue
+    case "$cli" in
+      "$NAVE_DIR"/installed/*/lib/node_modules/pm2/bin/pm2)
+        [ -r "$cli" ] || continue
+        printf '%s\n' "$cli"
+        return 0 ;;
+    esac
   done
-  command -v pm2
+  service_setup_error "旧 PM2 の CLI を確認できません。"
 }
 
-service_setup_runtime_repair () {
-  local mode="${1:-local}" source_build="${2:-}" user home binary stage='' names owner active=''
-  case "$mode" in local) user=$(service_setup_origin_user) || return 1 ;; root) user=root ;; *) return 1 ;; esac
-  if [ "$(id -u)" -ne 0 ]; then
-    binary=$(service_setup_find_pm2) || return 1
-    if chinachu_installer_node_ready && chinachu_installer_dependencies_ready &&
-       "$NODE_PATH" "$CHINACHU_DIR/lib/pm2-runtime-migrate.js" "$CHINACHU_DIR" "$binary" "$user" check &&
-       ! compgen -G "$NAVE_DIR/installed/24.*" > /dev/null; then
+service_setup_legacy_pm2 () {
+  local user="$1" command="$2" home cli
+  shift 2
+  home=$(service_setup_user_home "$user") && cli=$(service_setup_find_legacy_cli) || return 1
+  service_setup_pm2_result "$command" service_setup_as_account "$user" env -i HOME="$home" PM2_HOME="$home/.pm2" \
+    PATH=/usr/bin:/bin "$BOOTSTRAP_NODE_COMMAND" "$cli" "$command" "$@"
+}
+
+service_setup_read_saved () {
+  local dump="$1/.pm2/dump.pm2" file data primary_valid=false backup_valid=false
+  manager_saved='[]' manager_backup='[]' manager_saved_damaged=false
+  for file in "$dump" "$dump.bak"; do
+    path_exists "$file" || continue
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+      service_setup_error "PM2 の保存先 $file を管理者が確認してください。"
+      return 1
+    fi
+    data=$("$BOOTSTRAP_NODE_COMMAND" -e '
+      const value = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      if (!Array.isArray(value)) process.exit(1);
+      process.stdout.write(JSON.stringify(value));
+    ' "$file" 2>/dev/null) || { manager_saved_damaged=true; continue; }
+    if [ "$file" = "$dump" ]; then manager_saved="$data"; primary_valid=true
+    else manager_backup="$data"; backup_valid=true; fi
+  done
+  if $manager_saved_damaged && ! $primary_valid && ! $backup_valid; then
+    service_setup_error "有効な PM2 保存一覧がありません（$dump / $dump.bak）。管理者が確認してください。"
+    return 1
+  fi
+  if ! $primary_valid; then manager_saved="$manager_backup"; fi
+  if ! $backup_valid && $manager_saved_damaged; then manager_backup="$manager_saved"; fi
+}
+
+service_setup_read_manager () {
+  local user="$1" mode="${2:-}" home pid rc=0 node
+  manager_active='[]' manager_legacy_pid='' manager_pid=''
+  home=$(service_setup_user_home "$user") || return 1
+  pid=$(service_setup_daemon_pid "$user") || rc=$?
+  case "$rc" in
+    0)
+      manager_pid="$pid"
+      node=$(readlink -- "/proc/$pid/exe") || return 1
+      case "$node" in
+        "$NAVE_DIR"/*)
+          [[ "$mode" = repair || "$mode" = cleanup ]] || { service_setup_migration_required "$user"; return 1; }
+          manager_legacy_pid="$pid"
+          manager_active=$(service_setup_legacy_pm2 "$user" jlist 2>/dev/null) ||
+            manager_active=$(service_setup_pm2_as_user "$user" jlist) || {
+              service_setup_error "旧 PM2 の状態を取得できません。外部 Node.js・PM2 の CLI を用意してから再実行してください。"; return 1; } ;;
+        */.nave/*) service_setup_migration_required "$user"; return 1 ;;
+        *) manager_active=$(service_setup_pm2_as_user "$user" jlist) || return 1 ;;
+      esac
+      ;;
+    1) ;;
+    *) service_setup_error "$user の既存 PM2 デーモンを確認できません。"; return 1 ;;
+  esac
+  service_setup_read_saved "$home" || return 1
+  upgrade_pm2_state_valid "$manager_active" "${mode:+$mode-}active" &&
+    upgrade_pm2_state_valid "$manager_saved" "${mode:+$mode-}saved" &&
+    { [[ "$mode" != repair && "$mode" != cleanup ]] || upgrade_pm2_state_valid "$manager_backup" "$mode-saved"; } ||
+    { service_setup_error "$user の PM2 の Chinachu 登録を確認してください。"; return 1; }
+}
+
+service_setup_select_manager () {
+  local prefix user active saved saved_list names pid process_pids backup='' legacy_prefix='' legacy_user='' legacy_active='[]' legacy_saved='[]' unit
+  local selected="${2:-}" action="${3:-}"
+  manager_prefix='' manager_user='' online_names=''
+  for prefix in LOCAL ROOT; do
+    [ -z "$selected" ] || [ "$prefix" = "$selected" ] || continue
+    user="$SERVICE_SETUP_LOCAL_USER"
+    [ "$prefix" != ROOT ] || user=root
+    backup=''
+    service_setup_read_manager "$user" "$1" || return 1
+    names=$(service_setup_chinachu_names <<< "$manager_active") &&
+      saved=$(service_setup_chinachu_names <<< "$manager_saved") || return 1
+    if [[ "$1" = repair || "$1" = cleanup ]]; then
+      backup=$(service_setup_chinachu_names <<< "$manager_backup") || return 1
+      unit=$(service_setup_read_unit "$user") || return 1
+      if [ -n "$manager_legacy_pid" ] || [[ "$unit" = *"$NAVE_DIR/"* ]]; then
+        if [ -z "$legacy_prefix" ]; then
+          legacy_prefix="$prefix" legacy_user="$user"
+          legacy_active="$manager_active" legacy_saved="$manager_saved"
+        else
+          legacy_prefix=both
+        fi
+      fi
+    fi
+    [ -n "$names$saved$backup" ] || continue
+    [ -z "$manager_prefix" ] ||
+      { service_setup_error "Local PM2 と Root PM2 の両方に Chinachu が登録されています。解除先を選択してください。"; return 1; }
+    manager_prefix="$prefix" manager_user="$user"
+    active="$manager_active" saved_list="$manager_saved"
+  done
+  if [[ "$1" = repair || "$1" = cleanup ]] && [ -z "$manager_prefix" ] && [ -n "$legacy_prefix" ]; then
+    [ "$legacy_prefix" != both ] || { service_setup_error "Local と Root の両方に旧 PM2 が残っています。管理者が整理先を確認してください。"; return 1; }
+    manager_prefix="$legacy_prefix" manager_user="$legacy_user"
+    active="$legacy_active" saved_list="$legacy_saved"
+  fi
+  manager_active="${active:-[]}" manager_saved="${saved_list:-[]}"
+  online_names=$(upgrade_pm2_online_names "$manager_active") || return 1
+  [ "$action" != remove ] || return 0
+  process_pids=$(service_setup_chinachu_pids) || return 1
+  for pid in $process_pids; do
+    service_setup_json_has_pid "$pid" <<< "$manager_active" ||
+      { service_setup_error "確認した PM2 の登録に対応しない Chinachu プロセスがあります。"; return 1; }
+  done
+}
+
+service_setup_check_startup () {
+  local unit="pm2-$1.service" contents
+  contents=$(systemctl cat "$unit" 2>/dev/null) || return 0
+  if [[ "$contents" = *"/.nave/"* ]]; then service_setup_migration_required "$1"; return 1; fi
+}
+
+service_setup_existing_external () {
+  [ "$1" != root ] || [ "$(id -u)" -eq 0 ] || return 1
+  local manager_active manager_saved
+  resolve_bootstrap_node && service_setup_read_manager "$1" && service_setup_check_startup "$1" &&
+    service_setup_shell "$1" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'
+}
+
+service_setup_chinachu_names () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    process.stdout.write(["chinachu-operator", "chinachu-wui"]
+      .filter(name => list.some(item => item?.name === name &&
+        (!process.argv[1] || (item.pm2_env || item).status === process.argv[1]))).join(" "));
+  ' "$1"
+}
+
+# Startup is generated and removed by PM2. Inspect standard systemd units
+# before allowing PM2 to replace one.
+service_setup_read_unit () {
+  local unit="pm2-$1.service" state
+  if systemctl cat "$unit" 2>/dev/null; then return 0; fi
+  state=$(systemctl show --property=LoadState --value "$unit" 2>/dev/null || :)
+  [ "$state" = not-found ]
+}
+
+service_setup_standard_unit () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const [user, home] = process.argv.slice(1);
+    const file = "/etc/systemd/system/pm2-" + user + ".service";
+    const lines = require("fs").readFileSync(0, "utf8").trim().split("\n");
+    if (lines.shift() !== "# " + file || lines.some(line => line.startsWith("# /"))) process.exit(1);
+    const fixed = new Set(["[Unit]", "[Service]", "[Install]", "Description=PM2 process manager",
+      "Documentation=https://pm2.keymetrics.io/", "After=network.target", "Type=forking", "User=" + user,
+      "LimitNOFILE=infinity", "LimitNPROC=infinity", "LimitCORE=infinity", "Restart=on-failure",
+      "WantedBy=multi-user.target", "Environment=PM2_HOME=" + home + "/.pm2", "PIDFile=" + home + "/.pm2/pm2.pid"]);
+    const commands = new Map([["ExecStart", "resurrect"], ["ExecReload", "reload all"], ["ExecStop", "kill"]]);
+    const config = lines.map(line => line.trim().replace(/"/g, "")).filter(line => line && !line.startsWith("#"));
+    const executables = [];
+    for (const line of config) {
+      const key = line.split("=")[0];
+      if (commands.has(key)) {
+        const suffix = " " + commands.get(key);
+        if (!line.endsWith(suffix)) process.exit(1);
+        executables.push(line.slice(key.length + 1, -suffix.length));
+        commands.delete(key);
+      } else if (!fixed.has(line) && !line.startsWith("Environment=PATH=")) process.exit(1);
+    }
+    fixed.delete("Documentation=https://pm2.keymetrics.io/");
+    if (commands.size || [...fixed].some(line => !config.includes(line)) ||
+        config.filter(line => line.startsWith("Environment=PATH=")).length !== 1 ||
+        new Set(executables).size !== 1 || !/^\/(?:[^ ]*\/node \/)?[^ ]*\/pm2(?:-cli)?$/.test(executables[0])) process.exit(1);
+  ' "$1" "$2"
+}
+
+service_setup_pm2_startup () {
+  local action="$1" home commands node cli
+  home=$(service_setup_user_home "$manager_user") || return 1
+  if [ "$2" = legacy ] && [ "$action" = unstartup ]; then
+    node="$BOOTSTRAP_NODE_COMMAND"
+    cli=$(service_setup_find_legacy_cli) || return 1
+  else
+    commands=$(service_setup_shell "$manager_user" "$SERVICE_SETUP_EXTERNAL_CLI"'
+      cli=$(find_pm2) && printf "%s\n%s\n" "$(type -P node)" "$cli"
+    ') || return 1
+    node=${commands%%$'\n'*}
+    cli=${commands#*$'\n'}
+  fi
+  [[ "$node" = /* && "$cli" = /* && "$node$cli$home" != *[[:space:]]* ]] || return 1
+  # Equivalent to the sudo command shown by PM2 startup for this account.
+  (cd / && env -i HOME=/root USER=root LOGNAME=root \
+    PATH="$(dirname -- "$node"):/usr/sbin:/usr/bin:/sbin:/bin" \
+    "$node" "$cli" "$action" systemd -u "$manager_user" --hp "$home")
+}
+
+service_setup_dedicated () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const lists = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    process.exit(lists.every(list => Array.isArray(list) && list.every(item =>
+      ["chinachu-operator", "chinachu-wui"].includes(item?.name) ||
+      (item?.name === "pm2-logrotate" && (item.pm2_env || item).pmx_module === true))) ? 0 : 1);
+  '
+}
+
+service_setup_has_logrotate () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    process.exit(list.some(item => item?.name === "pm2-logrotate" && item.pm2_env?.pmx_module &&
+      (!process.argv[1] || (item.pm2_env.status === process.argv[1] && Number(item.pid) > 0))) ? 0 : 1);
+  ' "$1"
+}
+
+service_setup_legacy_references () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const nave = process.argv[1] + "/";
+    const input = require("fs").readFileSync(0, "utf8");
+    process.exit(input.includes(nave + "pm2") ||
+      (process.argv[2] === "runtime" && input.includes(nave + "installed/24.")) ||
+      input.split(nave + "installed/").slice(1).some(segment => /^[^/"\s]+\/(?:bin\/pm2|lib\/node_modules\/pm2)\b/.test(segment)) ? 0 : 1);
+  ' "$NAVE_DIR" "$1"
+}
+
+# For a new registration, choose the account; retain the existing one on repair.
+service_setup_choose_manager () {
+  local action="${1:-repair}" requested="${2:-}" answer
+  case "$requested" in ''|LOCAL|ROOT) ;; *) service_setup_error 'Local または Root を指定してください。'; return 1 ;; esac
+  if [ "$action" = remove ] && [ -z "$requested" ] && [ -t 0 ]; then
+    printf '\n解除する管理先を選択してください。\n1) Local PM2（%s）\n2) Root PM2（sudo）\n0) 戻る\n' "$SERVICE_SETUP_LOCAL_USER"
+    read -r -p '> ' answer || return 1
+    case "$answer" in 1) requested=LOCAL ;; 2) requested=ROOT ;; *) return 1 ;; esac
+  fi
+  if [ "$action" = remove ]; then
+    service_setup_select_manager cleanup "$requested" remove || return 1
+  else
+    service_setup_select_manager repair || return 1
+    if [ -n "$manager_prefix" ] && [ -n "$requested" ] && [ "$manager_prefix" != "$requested" ]; then
+      service_setup_error '別の PM2 管理先に登録されています。先に既存の登録を解除してください。'
+      return 1
+    fi
+    if [ -z "$manager_prefix$requested" ] && [ -t 0 ]; then
+      printf '\n管理方式を選択してください。\n1) Local PM2（推奨）: %s で管理・実行\n2) Root PM2（sudo）: config.json の uid/gid で実行\n0) 戻る\n' "$SERVICE_SETUP_LOCAL_USER"
+      read -r -p '> ' answer || return 1
+      case "$answer" in 1) requested=LOCAL ;; 2) requested=ROOT ;; *) return 1 ;; esac
+    fi
+  fi
+  manager_prefix=${manager_prefix:-${requested:-LOCAL}}
+  if [ "$manager_prefix" = ROOT ]; then manager_user=root
+  else manager_user="$SERVICE_SETUP_LOCAL_USER"; fi
+}
+
+service_setup_prepare_root_pm2 () {
+  if service_setup_shell root "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
+    printf 'Root の外部 PM2 を再利用します。\n'
+    return 0
+  fi
+  confirm_installer_action 'Root 管理用の外部 PM2 を /usr/local に導入しますか？' || return 1
+  service_setup_shell root "$SERVICE_SETUP_EXTERNAL_CLI"'
+    set -e
+    node=$(type -P node) && npm=$(type -P npm) &&
+      [[ "$(readlink -f -- "$node"):$(readlink -f -- "$npm")" != *"/.nave/"* ]] || {
+        echo "Root 管理用の外部 Node.js・npm を用意してください。" >&2; exit 1;
+      }
+    # Never overwrite an unrelated command at the installation target.
+    if [[ -e /usr/local/bin/pm2 || -L /usr/local/bin/pm2 ]]; then
+      echo "既存の /usr/local/bin/pm2 を管理者が確認してください。" >&2; exit 1
+    fi
+    cd /
+    npm_config_engine_strict=true "$npm" install --global --prefix /usr/local pm2
+    pm2_external /usr/local/bin/pm2
+  '
+}
+
+service_setup_prepare_manager () {
+  local pid node prepared=false requested="${1:-}"
+  if [ "$requested" != ROOT ] && pid=$(service_setup_daemon_pid "$SERVICE_SETUP_LOCAL_USER") &&
+     ! service_setup_shell "$SERVICE_SETUP_LOCAL_USER" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
+    node=$(readlink -- "/proc/$pid/exe") || return 1
+    if [[ "$node" != "$NAVE_DIR/"* ]] || ! service_setup_find_legacy_cli >/dev/null 2>&1; then
+      service_setup_prepare_pm2 "$SERVICE_SETUP_LOCAL_USER" || return 1
+      prepared=true
+    fi
+  fi
+  service_setup_choose_manager repair "$requested" || return 1
+  if [ "$manager_prefix" = LOCAL ]; then
+    $prepared || service_setup_prepare_pm2 "$manager_user"
+  else
+    local configured_run_user configured_run_group
+    service_setup_config_identity && service_setup_prepare_root_pm2
+  fi
+}
+
+service_setup_plan () {
+  local mode="$1" home unit active_names saved_names name
+  local read_mode=repair
+  [ "$mode" != remove ] || read_mode=cleanup
+  service_setup_read_manager "$manager_user" "$read_mode" || return 1
+  setup_dedicated=false setup_replace_unit=false setup_refresh_backup=false
+  setup_stopped=''
+  if service_setup_dedicated <<< "[$manager_active,$manager_saved,$manager_backup]"; then setup_dedicated=true; fi
+  if [ "$mode" = remove ] && ! $setup_dedicated; then
+    local saved fallback
+    saved=$(service_setup_chinachu_names <<< "$manager_saved") &&
+      fallback=$(service_setup_chinachu_names <<< "$manager_backup") || return 1
+    [ -z "$saved$fallback" ] && ! $manager_saved_damaged ||
+      { service_setup_error "共有 PM2 の保存一覧を管理者が整理してください。無関係な登録を上書きしないため中止します。"; return 1; }
+    return 0
+  fi
+  home=$(service_setup_user_home "$manager_user") || return 1
+  unit=$(service_setup_read_unit "$manager_user") ||
+    { service_setup_error "PM2 の自動起動設定を読み取れません。"; return 1; }
+  if $manager_saved_damaged || service_setup_legacy_references runtime <<< "$manager_backup"; then setup_refresh_backup=true; fi
+  if [[ "$unit" = *"/.nave/"* ]]; then
+    [[ "$unit" = *"$NAVE_DIR/"* ]] ||
+      { service_setup_error "別の環境を参照する PM2 自動起動設定を管理者が確認してください。"; return 1; }
+    [ ! -e /etc/init.d/pm2-init.sh ] ||
+      { service_setup_error "従来の PM2 起動スクリプトを管理者が確認してください。"; return 1; }
+    setup_replace_unit=true
+  elif [ -n "$unit" ] && [ -n "$manager_legacy_pid" ] &&
+       [ "$(systemctl show --property=MainPID --value "pm2-$manager_user.service" 2>/dev/null)" = "$manager_legacy_pid" ]; then
+    # The unit file may already be external while systemd still owns the old PID.
+    setup_replace_unit=true
+  fi
+  if [ "$mode" != remove ] &&
+     { [ -n "$manager_legacy_pid" ] || $setup_replace_unit ||
+     ! upgrade_pm2_state_valid "$manager_active" active 2>/dev/null ||
+     ! upgrade_pm2_state_valid "$manager_saved" saved 2>/dev/null ||
+     service_setup_legacy_references runtime <<< "[$manager_active,$manager_saved]"; }; then
+    service_setup_error "旧 PM2 登録または旧実行環境の参照があります。項目 6 の解除・整理 → Full → 項目 6 の設定・修復の順に実行してください。"
+    return 1
+  fi
+  if [ -n "$unit" ] && $setup_dedicated &&
+     { $setup_replace_unit || [ -n "$manager_legacy_pid" ] ||
+       { [ "$mode" != remove ] && ! systemctl is-enabled --quiet "pm2-$manager_user.service" 2>/dev/null; }; }; then
+    service_setup_standard_unit "$manager_user" "$home" <<< "$unit" ||
+      { service_setup_error "独自の PM2 自動起動設定を管理者が確認してください。"; return 1; }
+  fi
+  if [ -n "$manager_pid" ] && { [ -n "$manager_legacy_pid" ] || $setup_replace_unit; } &&
+     awk -F/ -v unit="pm2-$manager_user.service" '$NF ~ /[.]service$/ && $NF != unit { found=1 } END { exit !found }' "/proc/$manager_pid/cgroup"; then
+    service_setup_error "独自サービス配下の PM2 は管理者が移行してください。"
+    return 1
+  fi
+
+  [ "$mode" != remove ] || return 0
+  active_names=$(service_setup_chinachu_names <<< "$manager_active") &&
+    saved_names=$(service_setup_chinachu_names stopped <<< "$manager_saved") || return 1
+  setup_stopped=$(service_setup_chinachu_names stopped <<< "$manager_active") || return 1
+  for name in $saved_names; do
+    [[ " $active_names " = *" $name "* ]] || setup_stopped="${setup_stopped:+$setup_stopped }$name"
+  done
+}
+
+service_setup_unregister () {
+  local names saved fallback home unit remaining old_pid="$manager_legacy_pid" pid_before="$manager_pid" rc=0 attempt
+  local replace_unit="$setup_replace_unit" pm2=service_setup_pm2_as_user startup_cli=''
+  names=$(service_setup_chinachu_names <<< "$manager_active") || return 1
+  if [ -n "$names$old_pid" ]; then service_setup_guard_activity || return 1; fi
+  confirm_installer_action 'Chinachu の停止・PM2 登録の解除と旧実行環境の整理を行いますか？' || return 2
+  service_setup_plan remove && [ "$manager_pid" = "$pid_before" ] &&
+    [ "$manager_legacy_pid" = "$old_pid" ] && [ "$setup_replace_unit" = "$replace_unit" ] || return 1
+  names=$(service_setup_chinachu_names <<< "$manager_active") &&
+    saved=$(service_setup_chinachu_names <<< "$manager_saved") &&
+    fallback=$(service_setup_chinachu_names <<< "$manager_backup") || return 1
+  if [ -n "$names$old_pid" ]; then service_setup_guard_activity || return 1; fi
+  if [ -n "$old_pid" ] && service_setup_find_legacy_cli >/dev/null 2>&1; then
+    pm2=service_setup_legacy_pm2 startup_cli=legacy
+  elif [ -z "$manager_pid" ] && service_setup_find_legacy_cli >/dev/null 2>&1 &&
+       ! service_setup_shell "$manager_user" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
+    startup_cli=legacy
+  fi
+  if [ -n "$names" ]; then "$pm2" "$manager_user" delete $names || return 1; fi
+  $setup_dedicated || return 0
+
+  if [ -n "$saved$fallback" ] || $manager_saved_damaged; then
+    if [ -n "$manager_pid" ]; then
+      remaining=$("$pm2" "$manager_user" jlist) &&
+        service_setup_dedicated <<< "[$remaining,$manager_saved,$manager_backup]" || return 1
+      # PM2 owns the saved lists; saving twice replaces the previous fallback too.
+      "$pm2" "$manager_user" save --force && "$pm2" "$manager_user" save --force || return 1
+    else
+      # Do not start a stopped daemon just to remove Chinachu-only saved lists.
+      # Do not remove saved entries for any other application or module.
+      "$BOOTSTRAP_NODE_COMMAND" -e '
+        const lists = JSON.parse(require("fs").readFileSync(0, "utf8"));
+        if (!lists.flat().every(x => ["chinachu-operator", "chinachu-wui"].includes(x?.name))) process.exit(1);
+      ' <<< "[$manager_saved,$manager_backup]" || {
+        service_setup_error '停止中の共有 PM2 保存一覧を管理者が確認してください。'; return 1; }
+      home=$(service_setup_user_home "$manager_user") || return 1
+      service_setup_as_account "$manager_user" rm -f -- "$home/.pm2/dump.pm2" "$home/.pm2/dump.pm2.bak" || return 1
+    fi
+  fi
+  if $setup_replace_unit || [ -n "$old_pid" ]; then
+    # Account-wide operations are allowed only for a dedicated legacy manager.
+    service_setup_read_manager "$manager_user" cleanup &&
+      service_setup_dedicated <<< "[$manager_active,$manager_saved,$manager_backup]" &&
+      [ -z "$(service_setup_chinachu_names <<< "$manager_active")" ] || return 1
+  fi
+  if $setup_replace_unit; then
+    # The old runtime may have been removed by a previous upgrade. The known
+    # standard PM2 unit can still be disabled and removed without its old CLI.
+    unit=$(service_setup_read_unit "$manager_user") || return 1
+    home=$(service_setup_user_home "$manager_user") || return 1
+    if [ -n "$unit" ]; then
+      service_setup_standard_unit "$manager_user" "$home" <<< "$unit" || return 1
+      if [ -n "$manager_pid" ] || [ "$startup_cli" = legacy ] ||
+         service_setup_shell "$manager_user" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
+        service_setup_pm2_startup unstartup "$startup_cli" || return 1
+      else
+        systemctl disable --now "pm2-$manager_user.service" &&
+          rm -- "/etc/systemd/system/pm2-$manager_user.service" || return 1
+      fi
+      systemctl daemon-reload || return 1
+    fi
+  fi
+  if [ -n "$old_pid" ]; then
+    local current_pid
+    current_pid=$(service_setup_daemon_pid "$manager_user") || rc=$?
+    if [ "$current_pid" = "$old_pid" ]; then
+      remaining=$("$pm2" "$manager_user" jlist) && service_setup_dedicated <<< "[$remaining]" &&
+        [ -z "$(service_setup_chinachu_names <<< "$remaining")" ] || return 1
+      "$pm2" "$manager_user" kill || return 1
+    elif [ "$rc" -ne 1 ]; then return 1; fi
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+      [ -e "/proc/$old_pid/exe" ] || break
+      sleep 0.1
+    done
+    [ ! -e "/proc/$old_pid/exe" ] || return 1
+  fi
+}
+
+service_setup_start_stopped () (
+  local name="$1" config
+  config=$(service_setup_as_account "$manager_user" mktemp --suffix=.json) || return 1
+  trap 'service_setup_as_account "$manager_user" rm -f -- "$config"' EXIT
+  (
+    set -o pipefail
+    "$BOOTSTRAP_NODE_COMMAND" -e '
+      const apps = require("./processes.json").apps;
+      const app = apps.find(app => app.name === process.argv[1]);
+      console.log(JSON.stringify({apps: [{...app, autostart: false}]}));
+    ' "$name" | service_setup_as_account "$manager_user" tee "$config" >/dev/null
+  ) && service_setup_pm2_as_user "$manager_user" start "$config" --only "$name"
+)
+
+service_setup_cleanup_pm2 () {
+  local home user unit prefix cli target link dir proc exe states='' units='' old_pending=false
+  local -a packages=("$NAVE_DIR"/installed/*/lib/node_modules/pm2/package.json)
+  local -a old_nodes=("$NAVE_DIR"/installed/24.*)
+  local -a remove_nodes=()
+  home=$(service_setup_user_home "$SERVICE_SETUP_LOCAL_USER") || return 1
+  link="$home/.local/bin/pm2"
+  if ! path_exists "$NAVE_DIR/pm2" && ! path_exists "$NAVE_DIR/pm2-cli" &&
+     ! path_exists "${packages[0]}" && ! path_exists "${old_nodes[0]}" &&
+     ! { [ -L "$link" ] && [ "$(readlink -m -- "$link")" = "$NAVE_DIR/pm2" ]; }; then return 0; fi
+
+  # Check both standard PM2 accounts before removing shared checkout files.
+  for user in "$SERVICE_SETUP_LOCAL_USER" root; do
+    local manager_active manager_saved manager_backup manager_legacy_pid manager_pid
+    service_setup_read_manager "$user" repair && [ -z "$manager_legacy_pid" ] || return 1
+    unit=$(service_setup_read_unit "$user") || return 1
+    if [[ "$unit" = *"$NAVE_DIR/"* ]] ||
+       service_setup_legacy_references <<< "[$manager_active,$manager_saved,$manager_backup]"; then
+      service_setup_error "$user の PM2 に旧実行環境の参照が残っています。"
+      return 1
+    fi
+    states+="$manager_active$manager_saved$manager_backup"
+    units+="$unit"
+  done
+
+  if path_exists "$NAVE_DIR/pm2-cli"; then
+    [ -L "$NAVE_DIR/pm2-cli" ] || return 1
+    target=$(readlink -m -- "$NAVE_DIR/pm2-cli") || return 1
+    # thorn.34 also made this symlink when an existing external CLI was used.
+    [[ "$target" = */pm2/bin/pm2 ]] || return 1
+  fi
+  if path_exists "$NAVE_DIR/pm2" &&
+     { [ -L "$NAVE_DIR/pm2" ] || { ! grep -Fxq "# Chinachu managed PM2" "$NAVE_DIR/pm2" &&
+       ! cmp -s "$NAVE_DIR/pm2" <(printf '#!/bin/bash\nexec %q %q "$@"\n' "$NAVE_DIR/node" "$NAVE_DIR/pm2-cli"); }; }; then return 1; fi
+
+  # The current Node/npm links must be intact before considering old Node 24.
+  if path_exists "${old_nodes[0]}"; then
+    [ "$(readlink -f -- "$NAVE_DIR/installed")" = "$NAVE_DIR/installed" ] || return 1
+    if ! chinachu_installer_node_ready; then
+      printf '現在の Node.js が未準備のため、旧 Node.js は Full 実行まで保持します。\n'
+    else
+      for dir in "${old_nodes[@]}"; do
+        [ -d "$dir" ] && [ ! -L "$dir" ] && [[ "${dir##*/}" =~ ^24\.[0-9]+\.[0-9]+$ ]] || {
+          installer_warning "旧 Node.js の撤去対象を確認してください: $dir"; old_pending=true; continue; }
+        if [[ "$states$units" = *"$dir/"* ]]; then
+          installer_warning "参照中の旧 Node.js を保持します: $dir"
+          old_pending=true; continue
+        fi
+        for proc in /proc/[0-9]*/exe; do
+          exe=$(readlink -- "$proc" 2>/dev/null) || continue
+          if [[ "$exe" = "$dir/"* ]]; then break; fi
+          exe=''
+        done
+        if [[ "$exe" = "$dir/"* ]]; then
+          installer_warning "稼働中の旧 Node.js を保持します: $dir"
+          old_pending=true; continue
+        fi
+        # A custom unit can reference this version even when not running.
+        if grep -rFl -- "$dir/" /etc/systemd/system /usr/lib/systemd/system /etc/systemd/user /usr/lib/systemd/user "$home/.config/systemd/user" 2>/dev/null | grep -q .; then
+          installer_warning "起動設定から参照される旧 Node.js を保持します: $dir"
+          old_pending=true; continue
+        fi
+        remove_nodes+=("$dir")
+      done
+    fi
+  fi
+  for cli in "${packages[@]}"; do
+    [ -f "$cli" ] || continue
+    prefix=${cli%/lib/node_modules/pm2/package.json}
+    # Old Node 24 directories are removed as a whole after Full switches the links.
+    if [[ "${prefix##*/}" = 24.* ]]; then continue; fi
+    [ "$(readlink -f -- "$prefix")" = "$prefix" ] || return 1
+    upgrade_as_user env PATH="$prefix/bin:/usr/bin:/bin" "$prefix/bin/node" "$prefix/bin/npm" \
+      uninstall --global --prefix "$prefix" pm2 || return 1
+    printf '撤去しました　%s の内部 PM2\n' "$prefix"
+  done
+  if [ -L "$link" ] && [ "$(readlink -m -- "$link")" = "$NAVE_DIR/pm2" ]; then
+    upgrade_as_user rm -- "$link" || return 1
+    printf '撤去しました　%s（旧リンク）\n' "$link"
+  fi
+  for target in "$NAVE_DIR/pm2" "$NAVE_DIR/pm2-cli"; do
+    if path_exists "$target"; then
+      upgrade_as_user rm -- "$target" || return 1
+      printf '撤去しました　%s\n' "$target"
+    fi
+  done
+  for dir in "${remove_nodes[@]}"; do
+    upgrade_as_user rm -rf --one-file-system -- "$dir" && [ ! -e "$dir" ] || return 1
+    printf '撤去しました　旧 Node.js %s（%s）\n' "${dir##*/}" "$dir"
+  done
+  if $old_pending; then installer_warning "旧 Node.js の保持対象は上記のとおりです。"; return 1; fi
+}
+
+service_setup_apply () {
+  local active_names name missing='' expected stopped boot errored added=false
+  active_names=$(service_setup_chinachu_names <<< "$manager_active") || return 1
+  for name in chinachu-operator chinachu-wui; do
+    [[ " $active_names " = *" $name "* ]] && continue
+    added=true
+    if [[ " $setup_stopped " = *" $name "* ]]; then
+      $setup_dedicated && service_setup_start_stopped "$name" || return 1
+    else
+      missing="${missing:+$missing,}$name"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    service_setup_pm2_as_user "$manager_user" start processes.json --only "$missing" || return 1
+  fi
+  errored=$(service_setup_chinachu_names errored <<< "$manager_active") || return 1
+  if [ -n "$errored" ]; then
+    service_setup_pm2_as_user "$manager_user" restart $errored || return 1
+    added=true
+  fi
+  service_setup_read_manager "$manager_user" repair && [ -z "$manager_legacy_pid" ] &&
+    upgrade_pm2_state_valid "$manager_active" active || return 1
+  expected=$(service_setup_chinachu_names online <<< "$manager_active") || return 1
+  stopped=$(service_setup_chinachu_names stopped <<< "$manager_active") || return 1
+  for name in chinachu-operator chinachu-wui; do
+    if [[ " $setup_stopped " = *" $name "* ]]; then
+      [[ " $stopped " = *" $name "* ]] || return 1
+    else
+      [[ " $expected " = *" $name "* ]] ||
+        { service_setup_error "$name が起動しませんでした。pm2 logs $name で確認してください。"; return 1; }
+    fi
+  done
+  upgrade_pm2_runtime_valid "$manager_active" "$expected" "$NODE_VER" ||
+    { service_setup_error "実行 Node.js または実行ユーザー・グループが一致しません。"; return 1; }
+  if ! $setup_dedicated; then
+    printf '共有 PM2 では管理者が保存リストと自動起動を確認してください。\n'
+    return 0
+  fi
+
+  boot=$(service_setup_chinachu_names <<< "$manager_saved") || return 1
+  if [ "$setup_refresh_backup" = true ] || $added ||
+     [ "$boot" != 'chinachu-operator chinachu-wui' ]; then
+    service_setup_dedicated <<< "[$manager_active,$manager_saved,$manager_backup]" || return 1
+    service_setup_pm2_as_user "$manager_user" save --force || return 1
+    if $setup_refresh_backup; then service_setup_pm2_as_user "$manager_user" save --force || return 1; fi
+  fi
+  if ! systemctl is-enabled --quiet "pm2-$manager_user.service" 2>/dev/null; then
+    service_setup_pm2_startup startup &&
+      systemctl is-enabled --quiet "pm2-$manager_user.service" || return 1
+  fi
+  service_setup_check_startup "$manager_user" || return 1
+  service_setup_cleanup_pm2 ||
+    { service_setup_error "旧 PM2 の参照または撤去対象を管理者が確認してください。"; return 1; }
+  return 0
+}
+
+service_setup_validate_runtime () {
+  local BOOTSTRAP_RUNTIME_USER_OVERRIDE='' BOOTSTRAP_RUNTIME_GROUP_OVERRIDE=''
+  case "$1" in
+    LOCAL) BOOTSTRAP_RUNTIME_USER_OVERRIDE="$SERVICE_SETUP_LOCAL_USER" ;;
+    ROOT)
+      local configured_run_user configured_run_group
+      service_setup_config_identity || return 1
+      BOOTSTRAP_RUNTIME_USER_OVERRIDE="$configured_run_user"
+      BOOTSTRAP_RUNTIME_GROUP_OVERRIDE="$configured_run_group" ;;
+  esac
+  chinachu_runtime_bootstrap && chinachu_installer_verify ||
+    { service_setup_error "起動前の実行環境の検証に失敗しました。"; return 1; }
+}
+
+service_setup_upgrade_verify () {
+  case "$1" in LOCAL | ROOT ) ;; * ) return 1 ;; esac
+  [ "$(id -u)" -eq 0 ] || return 1
+  local SERVICE_SETUP_LOCAL_USER
+  SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
+  resolve_bootstrap_node && service_setup_validate_runtime "$1"
+}
+
+service_setup_registration_ready () {
+  local name
+  chinachu_installer_node_ready && [ -d node_modules ] && [ -r processes.json ] ||
+    { service_setup_error "Chinachu の実行環境が未準備です。旧環境が稼働中の場合は項目 6 の解除・整理を先に行い、installer full を実行してください。"; return 1; }
+  for name in config.json rules.json data/recording.json data/reserves.json data/recorded.json data/reserves2.json data/schedule.json data/match.json; do
+    [ -r "$name" ] || { service_setup_error "$name がありません。先に installer full を実行してください。"; return 1; }
+  done
+}
+
+service_setup_show_account () {
+  local user="$1" label="$2" home pid rc=0 saved fallback unit enabled node
+  local manager_saved manager_backup
+  printf '\n%s PM2（管理ユーザー %s）\n' "$label" "$user"
+  pid=$(service_setup_daemon_pid "$user") || rc=$?
+  case "$rc" in
+    0)
+      node=$(readlink -- "/proc/$pid/exe") || node='確認不能'
+      printf '  デーモンの Node.js: %s\n' "$node"
+      if [[ "$node" = "$NAVE_DIR/"* ]] && service_setup_find_legacy_cli >/dev/null 2>&1; then
+        service_setup_legacy_pm2 "$user" status || installer_warning "旧 PM2 の状態を表示できません。"
+      else
+        service_setup_pm2_as_user "$user" status || installer_warning "PM2 の状態を表示できません。"
+      fi ;;
+    1) printf '  デーモン: 停止中（起動しません）\n' ;;
+    *) installer_warning "PM2 デーモンの状態を確認できません。" ;;
+  esac
+  home=$(service_setup_user_home "$user") || return 1
+  if service_setup_read_saved "$home" &&
+     saved=$(service_setup_chinachu_names <<< "$manager_saved") &&
+     fallback=$(service_setup_chinachu_names <<< "$manager_backup"); then
+    printf '  Chinachu の保存済み登録: %s\n' "${saved:-なし}"
+    printf '  Chinachu の予備保存登録: %s\n' "${fallback:-なし}"
+    if $manager_saved_damaged; then installer_warning "保存一覧の一方が破損しています。有効な一覧を参照しています。"; fi
+  else
+    installer_warning "保存済み登録を確認できません。"
+  fi
+  if unit=$(service_setup_read_unit "$user"); then
+    if [ -z "$unit" ]; then
+      printf '  自動起動: 未設定\n'
+    else
+      enabled=$(systemctl is-enabled "pm2-$user.service" 2>/dev/null) || :
+      case "$enabled" in enabled) printf '  自動起動: 有効\n' ;; disabled) printf '  自動起動: 無効\n' ;; *) printf '  自動起動: %s\n' "${enabled:-確認不能}" ;; esac
+      if [[ "$unit" = *"$NAVE_DIR/"* ]]; then printf '  自動起動設定: 旧 Chinachu 内部環境を参照\n'; fi
+    fi
+  else
+    installer_warning "自動起動設定を確認できません。"
+  fi
+}
+
+service_setup_show_status () {
+  printf '\n現在の PM2 状態\n'
+  service_setup_show_account "$SERVICE_SETUP_LOCAL_USER" Local
+  service_setup_show_account root Root
+}
+
+service_setup_logrotate () (
+  local choice user active names
+  printf '\nログローテーションの管理先\n1) Local PM2（%s）\n2) Root PM2\n0) 戻る\n' "$SERVICE_SETUP_LOCAL_USER"
+  [ -t 0 ] && read -r -p '> ' choice || return 1
+  case "$choice" in 1) user="$SERVICE_SETUP_LOCAL_USER" ;; 2) user=root ;; 0|'') return 0 ;; *) return 1 ;; esac
+  service_setup_daemon_pid "$user" >/dev/null || { service_setup_error "PM2 が停止しています。先に設定・修復を行ってください。"; return 1; }
+  service_setup_read_manager "$user" && service_setup_check_startup "$user" || return 1
+  active="$manager_active"
+  names=$(service_setup_chinachu_names <<< "$active") || return 1
+  [ -n "$names" ] || { service_setup_error "この PM2 に Chinachu の登録がありません。"; return 1; }
+  if service_setup_has_logrotate <<< "$active"; then
+    if service_setup_has_logrotate online <<< "$active"; then
+      printf 'pm2-logrotate は既に稼働しています。既存の設定を維持します。\n'
       return 0
     fi
-    sudo -- "$CHINACHU_DIR/chinachu" service runtime-repair "$mode" "$source_build"
+    confirm_installer_action '既存の pm2-logrotate を起動しますか？' || return 0
+    installer_lifecycle_lock && service_setup_pm2_as_user "$user" restart pm2-logrotate &&
+      service_setup_read_manager "$user" && service_setup_has_logrotate online <<< "$manager_active" || {
+      service_setup_error 'pm2-logrotate の稼働を確認できません。'; return 1; }
+    return 0
+  fi
+  printf 'pm2-logrotate は %s の PM2 全体のログに作用します。\n' "$user"
+  confirm_installer_action 'pm2-logrotate を導入しますか？' || return 0
+  installer_lifecycle_lock && service_setup_pm2_as_user "$user" install pm2-logrotate &&
+    service_setup_read_manager "$user" && service_setup_has_logrotate online <<< "$manager_active" || {
+    service_setup_error "pm2-logrotate の稼働を確認できません。"; return 1; }
+)
+
+service_setup_repair () (
+  local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]' manager_backup='[]'
+  local manager_pid='' manager_legacy_pid='' online_names=''
+  local setup_dedicated setup_replace_unit setup_refresh_backup setup_stopped manager_saved_damaged
+  [ "$(stat -c %u -- "$CHINACHU_DIR")" = "$(id -u "$UPGRADE_USER")" ] ||
+    { service_setup_error "Chinachu の所有者として実行してください。"; return 1; }
+  installer_lifecycle_lock && service_setup_registration_ready || return 1
+  service_setup_prepare_manager "${1^^}" && service_setup_plan repair || return 1
+  service_setup_apply || return 1
+  installer_success "PM2 の設定・修復が完了しました。"
+)
+
+service_setup_cleanup_result () {
+  local home unit names pids file dir result=0 allow_cleanup="${1:-true}"
+  printf '\n解除・整理の最終点検（%s）\n' "$manager_user"
+  if service_setup_read_manager "$manager_user" cleanup; then
+    names="$(service_setup_chinachu_names <<< "$manager_active") $(service_setup_chinachu_names <<< "$manager_saved") $(service_setup_chinachu_names <<< "$manager_backup")"
+    if [[ "$names" = *chinachu-* ]] || $manager_saved_damaged; then
+      installer_warning "PM2 登録または保存一覧に未整理の項目があります。"
+      result=1
+    else
+      installer_success "Chinachu の稼働登録・主保存・予備保存なし"
+      # PID files belonging to these removed registrations are no longer used.
+      # Only remove known names when no process of this checkout remains.
+      pids=$(service_setup_chinachu_pids) || result=1
+      if [ "$result" = 0 ] && [ -z "$pids" ]; then
+        home=$(service_setup_user_home "$manager_user") || return 1
+        for file in "$CHINACHU_DIR"/data/chinachu-{operator,wui}.pid "$CHINACHU_DIR"/data/chinachu-{operator,wui}-[0-9]*.pid "$home"/.pm2/pids/chinachu-{operator,wui}-[0-9]*.pid; do
+          [ -f "$file" ] && [ ! -L "$file" ] || continue
+          [[ "${file##*/}" =~ ^chinachu-(operator|wui)(-[0-9]+)?[.]pid$ ]] || continue
+          if ! $allow_cleanup; then installer_warning "PID ファイルを保持: $file"; result=1; continue; fi
+          # Do not remove a PID file still referring to a live Chinachu app.
+          local pid=''
+          read -r pid < "$file" || :
+          if [[ "$pid" =~ ^[0-9]+$ ]] && [ -d "/proc/$pid" ] &&
+             [[ "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" = *app-operator.js* || "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" = *app-wui.js* ]]; then
+            installer_warning "使用中の PID ファイルを保持: $file"; result=1; continue
+          fi
+          if [[ "$file" = "$CHINACHU_DIR/"* ]]; then upgrade_as_user rm -- "$file" || result=1
+          else service_setup_as_account "$manager_user" rm -- "$file" || result=1; fi
+        done
+      elif [ -n "$pids" ]; then
+        installer_warning "Chinachu プロセスが残っています: $pids"; result=1
+      fi
+    fi
+    if [ -n "$manager_legacy_pid" ]; then installer_warning "旧 PM2 デーモンが残っています。"; result=1
+    elif [ -n "$manager_pid" ]; then printf '外部 PM2 デーモンを保持しました。\n'; fi
+  else
+    installer_warning "PM2 登録の解除結果を確認できません。"; result=1
+  fi
+  if unit=$(service_setup_read_unit "$manager_user"); then
+    if [[ "$unit" = *"$NAVE_DIR/"* ]]; then installer_warning "旧 PM2 の自動起動設定が残っています。"; result=1
+    elif [ -n "$unit" ]; then printf '外部 PM2 の自動起動設定を保持しました。\n'; fi
+  else result=1; fi
+  home=$(service_setup_user_home "$SERVICE_SETUP_LOCAL_USER") || return 1
+  for file in "$NAVE_DIR/pm2" "$NAVE_DIR/pm2-cli" "$NAVE_DIR"/installed/*/lib/node_modules/pm2/package.json; do
+    if [[ "$file" = "$NAVE_DIR"/installed/24.*/* ]] && ! chinachu_installer_node_ready; then continue; fi
+    if path_exists "$file"; then installer_warning "旧 PM2 が残っています: $file"; result=1; fi
+  done
+  if [ -L "$home/.local/bin/pm2" ] && [ "$(readlink -m -- "$home/.local/bin/pm2")" = "$NAVE_DIR/pm2" ]; then
+    installer_warning "旧 PM2 コマンドへのリンクが残っています。"; result=1
+  fi
+  for dir in "$NAVE_DIR"/installed/24.*; do
+    path_exists "$dir" || continue
+    if ! chinachu_installer_node_ready; then
+      printf 'Full 実行まで旧 Node.js を保持: %s（設定・修復で整理）\n' "$dir"
+    else
+      installer_warning "旧 Node.js が残っています: $dir"; result=1
+    fi
+  done
+  printf '録画・設定・ログ、外部 PM2 本体とログローテーションの設定は削除対象外です。\n'
+  return "$result"
+}
+
+service_setup_remove () (
+  local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]' manager_backup='[]'
+  local manager_pid='' manager_legacy_pid='' online_names=''
+  local setup_dedicated setup_replace_unit setup_refresh_backup setup_stopped manager_saved_damaged
+  [ "$(stat -c %u -- "$CHINACHU_DIR")" = "$(id -u "$UPGRADE_USER")" ] ||
+    { service_setup_error "Chinachu の所有者として実行してください。"; return 1; }
+  installer_lifecycle_lock && service_setup_choose_manager remove "${1^^}" && service_setup_plan remove || return 1
+  local result=0 rc=0
+  service_setup_unregister || rc=$?
+  if [ "$rc" = 2 ]; then return 0; fi
+  if [ "$rc" != 0 ]; then
+    service_setup_cleanup_result false || :
+    service_setup_error "解除処理が完了していません。上記の結果を確認してから再実行してください。"
+    return 1
+  fi
+  if $setup_dedicated; then
+    service_setup_cleanup_pm2 || result=1
+  fi
+  service_setup_cleanup_result || result=1
+  [ "$result" = 0 ] || { service_setup_error "整理できなかった項目を確認してください。"; return 1; }
+  installer_success "Chinachu の PM2 登録の解除・整理が完了しました。"
+)
+
+chinachu_service_setup () (
+  local choice="${1:-}" scope="${2:-}" UPGRADE_USER SERVICE_SETUP_LOCAL_USER
+  if [ "$(id -u)" -ne 0 ]; then
+    sudo -- "$CHINACHU_DIR/chinachu" installer pm2 "$@"
     return $?
   fi
-  owner=$(stat -c %U -- "$CHINACHU_DIR") || return 1
+  if [ "$choice" = root ]; then
+    resolve_bootstrap_node && service_setup_show_account root Root
+    return $?
+  fi
+  UPGRADE_USER=$(service_setup_origin_user) || { service_setup_error "一般ユーザーから sudo で実行してください。"; return 1; }
+  SERVICE_SETUP_LOCAL_USER="$UPGRADE_USER"
   resolve_bootstrap_node || return 1
-  # Prepare target Node before using its npm to install a missing PM2 CLI.
-  runuser -u "$owner" -- "$CHINACHU_DIR/chinachu" installer node-prepare "$NODE_VER" "$source_build" || return 1
-  binary=$(service_setup_find_pm2) || binary=''
-  # The PM2 CLI itself must not live in the Node 24 directory being removed.
-  case "$binary" in "$NAVE_DIR"/installed/24.*/*) binary='' ;; esac
-  if [ -z "$binary" ]; then
-    runuser -u "$owner" -- env PATH="$(dirname -- "$NODE_PATH"):$PATH" "$NPM_PATH" install --global --prefix "$NAVE_DIR/installed/$NODE_VER" pm2@7.0.4 || return 1
-    binary=$(service_setup_find_pm2) || return 1
+  if [ -n "$choice" ] || [ ! -t 0 ]; then
+    case "${choice:-status}" in
+      1|repair) service_setup_repair "$scope" && service_setup_show_status ;;
+      2|status) service_setup_show_status ;;
+      3|cleanup) service_setup_remove "$scope" && service_setup_show_status ;;
+      4|logrotate) service_setup_logrotate && service_setup_show_status ;;
+      local) service_setup_show_account "$SERVICE_SETUP_LOCAL_USER" Local ;;
+      0) return 0 ;;
+      *) service_setup_error "PM2 の項目は status、repair [local|root]、cleanup [local|root]、logrotate を指定してください。" ;;
+    esac
+    return $?
   fi
-  home=$(service_setup_user_home "$user") || return 1
-  "$NODE_PATH" "$CHINACHU_DIR/lib/pm2-runtime-migrate.js" "$CHINACHU_DIR" "$binary" "$user" references || return 1
-  if ! chinachu_installer_dependencies_ready; then
-    stage=$(runuser -u "$owner" -- "$CHINACHU_DIR/chinachu" installer dependencies-prepare) || return 1
-  fi
-  if ! chinachu_installer_node_ready || [ -n "$stage" ]; then
-    service_setup_guard_activity || return 1
-    SERVICE_SETUP_PM2_BIN="$binary"
-    active=$(service_setup_pm2_as_user "$user" jlist) || return 1
-    names=$(upgrade_pm2_online_names "$active") || return 1
-    [ -z "$names" ] || service_setup_pm2_as_user "$user" stop $names || return 1
-    if [ -n "$stage" ]; then
-      runuser -u "$owner" -- "$CHINACHU_DIR/chinachu" installer dependencies-publish "$stage" || return 1
-    fi
-    runuser -u "$owner" -- "$CHINACHU_DIR/chinachu" installer node || return 1
-    runuser -u "$owner" -- "$CHINACHU_DIR/chinachu" installer verify || return 1
-  fi
-  ln -sfn -- "$binary" "$NAVE_DIR/pm2-cli" || return 1
-  { printf '#!/bin/bash\nexec %q %q "$@"\n' "$NAVE_DIR/node" "$NAVE_DIR/pm2-cli"; } > "$NAVE_DIR/pm2" || return 1
-  chmod 755 "$NAVE_DIR/pm2" || return 1
-  chown "$owner" "$NAVE_DIR/pm2" || return 1
-  printf '%s' "$active" | "$NODE_PATH" "$CHINACHU_DIR/lib/pm2-runtime-migrate.js" "$CHINACHU_DIR" "$binary" "$user" repair-prune
-}
-
-service_setup_ensure_local_startup () {
-  service_setup_runtime_repair local
-}
-
-service_setup_json_has_chinachu () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.exit(list.some(x => x && (x.name === "chinachu-operator" || x.name === "chinachu-wui")) ? 0 : 1);
-  '
-}
-
-service_setup_json_is_array () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    try {
-      const value = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-      process.exit(Array.isArray(value) ? 0 : 1);
-    } catch (_) { process.exit(1); }
-  '
-}
-
-service_setup_json_chinachu_names () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.stdout.write(["chinachu-operator", "chinachu-wui"].filter(name => list.some(x => x && x.name === name)).join(" "));
-  '
-}
-
-service_setup_json_other_names () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    const names = [...new Set(list.filter(x => x && x.name && x.name !== "chinachu-operator" && x.name !== "chinachu-wui").map(x => x.name))];
-    process.stdout.write(names.join(" "));
-  '
-}
-
-service_setup_json_app_names () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    const names = [...new Set(list.filter(x => x && x.name && !(x.pm2_env && x.pm2_env.pmx_module)).map(x => x.name))].sort();
-    process.stdout.write(names.join(", "));
-  '
-}
-
-service_setup_json_persistence_fields () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const active = JSON.parse(process.argv[1]), saved = JSON.parse(process.argv[2]);
-    const names = list => new Set(list.filter(x => x && x.name && !(x.pm2_env && x.pm2_env.pmx_module)).map(x => x.name));
-    const a = names(active), s = names(saved), only = (left, right) => [...left].filter(x => !right.has(x)).sort().join(", ");
-    process.stdout.write([...a].sort().join(", ") + "\n" + [...s].sort().join(", ") + "\n" + only(a, s) + "\n" + only(s, a));
-  ' "$1" "$2"
-}
-
-service_setup_json_has_online_chinachu_pair () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.exit(["chinachu-operator", "chinachu-wui"].every(name => {
-      const item = list.find(x => x && x.name === name);
-      return item && item.pm2_env && item.pm2_env.status === "online" && Number(item.pid) > 0;
-    }) ? 0 : 1);
-  '
-}
-
-service_setup_json_has_chinachu_pair () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.exit(["chinachu-operator", "chinachu-wui"].every(name => list.some(x => x && x.name === name)) ? 0 : 1);
-  '
-}
-
-service_setup_json_active_only_is_chinachu () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const active = JSON.parse(process.argv[1]), saved = JSON.parse(process.argv[2]);
-    const names = list => new Set(list.filter(x => x && x.name && !(x.pm2_env && x.pm2_env.pmx_module)).map(x => x.name));
-    const a = names(active), sv = names(saved), chinachu = new Set(["chinachu-operator", "chinachu-wui"]);
-    const activeOnly = [...a].filter(name => !sv.has(name));
-    process.exit(activeOnly.length > 0 && activeOnly.every(name => chinachu.has(name)) ? 0 : 1);
-  ' "$1" "$2"
-}
-
-service_setup_module_configured () {
-  local config="$1"
-  [ -r "$config" ] || return 1
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    try {
-      const value = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      process.exit(value && value["module-db-v2"] && value["module-db-v2"]["pm2-logrotate"] ? 0 : 1);
-    } catch (_) { process.exit(1); }
-  ' "$config"
-}
-
-service_setup_json_has_pid () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.exit(list.some(x => x && Number(x.pid) === Number(process.argv[1]) &&
-      (x.name === "chinachu-operator" || x.name === "chinachu-wui")) ? 0 : 1);
-  ' "$1"
-}
-
-service_setup_json_preserves_other_names () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const fs = require("fs"), expected = JSON.parse(process.argv[1]);
-    const actual = JSON.parse(fs.readFileSync(0, "utf8").trim() || "[]");
-    const otherNames = list => new Set(list.filter(x => x && x.name && x.name !== "chinachu-operator" && x.name !== "chinachu-wui").map(x => x.name));
-    const wanted = otherNames(expected), found = otherNames(actual);
-    process.exit([...wanted].every(name => found.has(name)) ? 0 : 1);
-  ' "$1"
-}
-
-service_setup_json_verify_online () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    for (const name of ["chinachu-operator", "chinachu-wui"]) {
-      const item = list.find(x => x && x.name === name);
-      if (!item || !item.pm2_env || item.pm2_env.status !== "online" || !Number.isInteger(item.pid) || item.pid <= 0) process.exit(1);
-    }
-    process.stdout.write(["chinachu-operator", "chinachu-wui"].map(name => {
-      const item = list.find(x => x.name === name);
-      return name + ":" + Number(item.pm2_env.restart_time || 0);
-    }).join(","));
-  '
-}
-
-service_setup_dump_has_chinachu () {
-  [ -r "$1" ] || return 1
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    try {
-      const list = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      process.exit(list.some(x => x && (x.name === "chinachu-operator" || x.name === "chinachu-wui")) ? 0 : 1);
-    } catch (_) { process.exit(2); }
-  ' "$1"
-}
-
-service_setup_identity_for_user () {
-  local user="$1" uid gid group
-  uid=$(id -u "$user") || return 1
-  gid=$(id -g "$user") || return 1
-  group=$(id -gn "$user" 2>/dev/null) || group="$gid"
-  printf '%s\n%s\n%s\n' "$uid" "$gid" "$group"
-}
-
-service_setup_resolve_config_identity () {
-  local identity
-  identity=$("$BOOTSTRAP_NODE_COMMAND" -e '
-    const config = JSON.parse(require("fs").readFileSync("config.json", "utf8"));
-    const gid = (typeof config.gid === "string" || typeof config.gid === "number") ? config.gid : "video";
-    if (typeof config.uid !== "string" && typeof config.uid !== "number") process.exit(1);
-    process.stdout.write(String(config.uid) + "\n" + String(gid));
-  ') || return 1
-  SERVICE_SETUP_CONFIG_UID=$(printf '%s\n' "$identity" | sed -n '1p')
-  SERVICE_SETUP_CONFIG_GID=$(printf '%s\n' "$identity" | sed -n '2p')
-  SERVICE_SETUP_RUNTIME_USER=$(id -un "$SERVICE_SETUP_CONFIG_UID" 2>/dev/null) || return 1
-  [ "$SERVICE_SETUP_RUNTIME_USER" != root ] || return 1
-  SERVICE_SETUP_EXPECTED_UID=$(id -u "$SERVICE_SETUP_RUNTIME_USER") || return 1
-  SERVICE_SETUP_EXPECTED_GID=$(getent group "$SERVICE_SETUP_CONFIG_GID" | awk -F: 'NR == 1 { print $3 }')
-  [ -n "$SERVICE_SETUP_EXPECTED_GID" ] || return 1
-}
+  printf '\nChinachu PM2 サービス管理\n'
+  while true; do
+    service_setup_show_status
+    printf '\n1) PM2 の設定・修復（Local / Root）\n2) 状態を再確認\n3) Chinachu の PM2 登録を解除・整理（旧実行環境を含む）\n4) ログローテーション（任意）\n0) 戻る\n'
+    read -r -p '> ' choice || return 0
+    case "$choice" in
+      1) service_setup_repair || installer_warning "設定・修復は完了していません。" ;;
+      2) ;;
+      3) service_setup_remove || installer_warning "解除・整理は完了していません。" ;;
+      4) service_setup_logrotate || installer_warning "ログローテーションの設定は完了していません。" ;;
+      0|'') return 0 ;;
+      *) printf 'メニューの番号を指定してください。\n' ;;
+    esac
+  done
+)
 
 service_setup_chinachu_pids () {
   "$BOOTSTRAP_NODE_COMMAND" -e '
@@ -304,1056 +1061,50 @@ service_setup_chinachu_pids () {
     };
     for (const entry of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(entry) || Number(entry) === process.pid) continue;
+      let argv;
+      try { argv = fs.readFileSync("/proc/" + entry + "/cmdline", "utf8").split("\0").filter(Boolean); }
+      catch (error) {
+        if (["ENOENT", "ESRCH"].includes(error.code)) continue;
+        throw error;
+      }
+      const scripts = scriptsFromArgv(argv);
+      if (!scripts.length) continue;
       try {
-        const argv = fs.readFileSync("/proc/" + entry + "/cmdline", "utf8").split("\0").filter(Boolean);
-        const scripts = scriptsFromArgv(argv);
-        if (!scripts.length) continue;
-        const cwd = fs.realpathSync("/proc/" + entry + "/cwd");
+        const cwd = scripts.some(script => !path.isAbsolute(script)) ? fs.realpathSync("/proc/" + entry + "/cwd") : root;
         if (scripts.some(script => {
           const resolved = path.isAbsolute(script) ? path.resolve(script) : path.resolve(cwd, script);
           return targets.has(resolved);
         })) found.push(entry);
-      } catch (_) {}
+      } catch (error) {
+        if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
+      }
     }
     if (found.length) process.stdout.write(found.join("\n") + "\n");
-    process.exit(found.length ? 0 : 1);
   ' "$CHINACHU_DIR"
 }
 
-service_setup_known_log_files () {
-  printf '%s\n' \
-    "$CHINACHU_DIR/log/chinachu-wui.stdout.log" \
-    "$CHINACHU_DIR/log/chinachu-wui.stderr.log" \
-    "$CHINACHU_DIR/log/chinachu-operator.stdout.log" \
-    "$CHINACHU_DIR/log/chinachu-operator.stderr.log"
-}
-
-service_setup_known_pid_files () {
-  find "$CHINACHU_DIR/data" -maxdepth 1 -type f \( \
-    -name 'chinachu-operator.pid' -o -name 'chinachu-operator-[0-9]*.pid' -o \
-    -name 'chinachu-wui.pid' -o -name 'chinachu-wui-[0-9]*.pid' \
-  \) -print 2>/dev/null
-}
-
-service_setup_count_artifacts () {
-  local file count=0
-  if [ "$1" = log ]; then
-    while IFS= read -r file; do [ ! -e "$file" ] || count=$((count + 1)); done < <(service_setup_known_log_files)
-  else
-    while IFS= read -r file; do [ ! -e "$file" ] || count=$((count + 1)); done < <(service_setup_known_pid_files)
-  fi
-  printf '%s\n' "$count"
-}
-
-# Capture active and saved state independently. Prefix is LOCAL or ROOT.
-service_setup_capture_pm2_environment () {
-  local prefix="$1" user="$2" home dump module_conf module_path active='[]' saved='[]'
-  local active_known=true saved_known=true daemon_active=false logrotate_installed=false logrotate_partial=false
-  home=$(service_setup_user_home "$user") || return 1
-  dump="$home/.pm2/dump.pm2"
-  module_conf="$home/.pm2/module_conf.json"
-  module_path="$home/.pm2/modules/pm2-logrotate/node_modules/pm2-logrotate"
-  if service_setup_pm2_daemon_active "$user"; then
-    daemon_active=true
-    if [ -n "$SERVICE_SETUP_PM2_BIN" ] && active=$(service_setup_pm2_as_user "$user" jlist 2>/dev/null) && printf '%s' "$active" | service_setup_json_is_array; then :; else active='[]'; active_known=false; fi
-  elif [ -e "$home/.pm2/pm2.pid" ] || [ -S "$home/.pm2/rpc.sock" ] || [ -S "$home/.pm2/pub.sock" ]; then
-    # PID namespaces can hide an otherwise reachable daemon. RPC never starts one.
-    active_known=false
-    local owner
-    owner=$(id -u "$user") || return 1
-    if [ -n "$SERVICE_SETUP_PM2_BIN" ] && [ -n "$BOOTSTRAP_NODE_COMMAND" ] &&
-       [ -r "$CHINACHU_DIR/lib/pm2-runtime-client.js" ] &&
-       active=$("$BOOTSTRAP_NODE_COMMAND" "$CHINACHU_DIR/lib/pm2-runtime-client.js" inspect "$SERVICE_SETUP_PM2_BIN" "$home/.pm2" "$owner" 2>/dev/null) &&
-       printf '%s' "$active" | service_setup_json_is_array; then
-      active_known=true
-      daemon_active=true
-    else
-      active='[]'
-    fi
-  fi
-  if [ -e "$dump" ]; then
-    if [ -r "$dump" ]; then
-      saved=$(<"$dump")
-      if ! printf '%s' "$saved" | service_setup_json_is_array; then saved='[]'; saved_known=false; fi
-    else
-      saved_known=false
-    fi
-  fi
-  if service_setup_module_configured "$module_conf" && [ -r "$module_path/package.json" ]; then
-    logrotate_installed=true
-  elif service_setup_module_configured "$module_conf" || [ -e "$module_path/package.json" ]; then
-    logrotate_partial=true
-  fi
-  printf -v "SERVICE_SETUP_${prefix}_USER" '%s' "$user"
-  printf -v "SERVICE_SETUP_${prefix}_HOME" '%s' "$home"
-  printf -v "SERVICE_SETUP_${prefix}_DUMP" '%s' "$dump"
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE" '%s' "$active"
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE_KNOWN" '%s' "$active_known"
-  printf -v "SERVICE_SETUP_${prefix}_SAVED" '%s' "$saved"
-  printf -v "SERVICE_SETUP_${prefix}_SAVED_KNOWN" '%s' "$saved_known"
-  printf -v "SERVICE_SETUP_${prefix}_DAEMON_ACTIVE" '%s' "$daemon_active"
-  printf -v "SERVICE_SETUP_${prefix}_MODULE_CONF" '%s' "$module_conf"
-  printf -v "SERVICE_SETUP_${prefix}_MODULE_PATH" '%s' "$module_path"
-  printf -v "SERVICE_SETUP_${prefix}_LOGROTATE_INSTALLED" '%s' "$logrotate_installed"
-  printf -v "SERVICE_SETUP_${prefix}_LOGROTATE_PARTIAL" '%s' "$logrotate_partial"
-}
-
-service_setup_state_value_has_chinachu () {
-  printf '%s' "${!1}" | service_setup_json_has_chinachu
-}
-
-service_setup_capture_state () {
-  SERVICE_SETUP_LOG_COUNT=$(service_setup_count_artifacts log)
-  SERVICE_SETUP_PID_COUNT=$(service_setup_count_artifacts pid)
-  SERVICE_SETUP_PROCESS_PIDS=$(service_setup_chinachu_pids 2>/dev/null) || SERVICE_SETUP_PROCESS_PIDS=""
-  service_setup_capture_pm2_environment LOCAL "$SERVICE_SETUP_LOCAL_USER" || return 1
-  if [ "$1" = true ]; then service_setup_capture_pm2_environment ROOT root || return 1; fi
-}
-
-service_setup_state_has_trace () {
-  [ "$SERVICE_SETUP_LOCAL_ACTIVE_KNOWN" = true ] || return 0
-  [ "$SERVICE_SETUP_LOCAL_SAVED_KNOWN" = true ] || return 0
-  service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_ACTIVE && return 0
-  service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_SAVED && return 0
-  if [ "$SERVICE_SETUP_INCLUDE_ROOT" = true ]; then
-    [ "$SERVICE_SETUP_ROOT_ACTIVE_KNOWN" = true ] || return 0
-    [ "$SERVICE_SETUP_ROOT_SAVED_KNOWN" = true ] || return 0
-    service_setup_state_value_has_chinachu SERVICE_SETUP_ROOT_ACTIVE && return 0
-    service_setup_state_value_has_chinachu SERVICE_SETUP_ROOT_SAVED && return 0
-  fi
-  [ -z "$SERVICE_SETUP_PROCESS_PIDS" ] || return 0
-  [ "$SERVICE_SETUP_LOG_COUNT" -eq 0 ] || return 0
-  [ "$SERVICE_SETUP_PID_COUNT" -eq 0 ] || return 0
-  return 1
-}
-
-service_setup_all_pm2_state_known () {
-  [ "$SERVICE_SETUP_LOCAL_ACTIVE_KNOWN" = true ] && [ "$SERVICE_SETUP_LOCAL_SAVED_KNOWN" = true ] || return 1
-  if [ "$SERVICE_SETUP_INCLUDE_ROOT" = true ]; then
-    [ "$SERVICE_SETUP_ROOT_ACTIVE_KNOWN" = true ] && [ "$SERVICE_SETUP_ROOT_SAVED_KNOWN" = true ] || return 1
-  fi
-}
-
-service_setup_print_pm2_state () {
-  local label="$1" prefix="$2"
-  local active_var="SERVICE_SETUP_${prefix}_ACTIVE" active_known_var="SERVICE_SETUP_${prefix}_ACTIVE_KNOWN"
-  local saved_var="SERVICE_SETUP_${prefix}_SAVED" saved_known_var="SERVICE_SETUP_${prefix}_SAVED_KNOWN" value others
-  printf '%s PM2\n' "$label"
-  if [ "${!active_known_var}" = true ]; then
-    value=$(printf '%s' "${!active_var}" | service_setup_json_chinachu_names) || return 1
-    printf '  Active : %s\n' "${value:-なし}"
-    others=$(printf '%s' "${!active_var}" | service_setup_json_other_names) || return 1
-    [ -z "$others" ] || printf '  Active（その他・保持）: %s\n' "$others"
-  else
-    printf '  Active : 確認不能\n'
-  fi
-  if [ "${!saved_known_var}" = true ]; then
-    value=$(printf '%s' "${!saved_var}" | service_setup_json_chinachu_names) || return 1
-    printf '  Saved  : %s\n' "${value:-なし}"
-    others=$(printf '%s' "${!saved_var}" | service_setup_json_other_names) || return 1
-    [ -z "$others" ] || printf '  Saved（その他・保持） : %s\n' "$others"
-  else
-    printf '  Saved  : 確認不能\n'
-  fi
-}
-
-service_setup_print_state () {
-  printf '\nChinachu PM2サービス設定\n────────────────────────────────\n\n'
-  service_setup_print_pm2_state Local LOCAL || return 1
-  if [ "$SERVICE_SETUP_INCLUDE_ROOT" = true ]; then printf '\n'; service_setup_print_pm2_state Root ROOT || return 1; fi
-}
-
-service_setup_render_status_environment () {
-  local label="$1" prefix="$2"
-  local user_var="SERVICE_SETUP_${prefix}_USER" daemon_var="SERVICE_SETUP_${prefix}_DAEMON_ACTIVE"
-  local user="${!user_var}"
-
-  printf '[%s PM2: %s]\n' "$label" "$user"
-  if [ "${!daemon_var}" != true ]; then
-    printf 'PM2 daemonは起動していません。\n'
-    return 0
-  fi
-
-  service_setup_pm2_as_user "$user" status
-}
-
-service_setup_display_status () {
-  local title="$1"
-  printf '\n%s\n────────────────────────────────\n\n' "$title"
-  if service_setup_is_tty; then
-    service_setup_render_status_environment Local LOCAL || return 1
-    printf '\n────────────────────────────────\n\n'
-    service_setup_render_status_environment Root ROOT || return 1
-  else
-    service_setup_print_pm2_state Local LOCAL || return 1
-    printf '\n────────────────────────────────\n\n'
-    service_setup_print_pm2_state Root ROOT || return 1
-  fi
-}
-
-service_setup_load_persistence_fields () {
-  local prefix="$1" active_var="SERVICE_SETUP_${1}_ACTIVE" saved_var="SERVICE_SETUP_${1}_SAVED" fields
-  fields=$(service_setup_json_persistence_fields "${!active_var}" "${!saved_var}") || return 1
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE_NAMES" '%s' "$(printf '%s\n' "$fields" | sed -n '1p')"
-  printf -v "SERVICE_SETUP_${prefix}_SAVED_NAMES" '%s' "$(printf '%s\n' "$fields" | sed -n '2p')"
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE_ONLY" '%s' "$(printf '%s\n' "$fields" | sed -n '3p')"
-  printf -v "SERVICE_SETUP_${prefix}_SAVED_ONLY" '%s' "$(printf '%s\n' "$fields" | sed -n '4p')"
-}
-
-service_setup_print_persistence_environment () {
-  local label="$1" prefix="$2" user_var="SERVICE_SETUP_${2}_USER"
-  local active_names_var="SERVICE_SETUP_${2}_ACTIVE_NAMES" saved_names_var="SERVICE_SETUP_${2}_SAVED_NAMES"
-  local active_only_var="SERVICE_SETUP_${2}_ACTIVE_ONLY" saved_only_var="SERVICE_SETUP_${2}_SAVED_ONLY"
-  printf '%s PM2 (%s)\n' "$label" "${!user_var}"
-  printf '  Active : %s\n  Saved  : %s\n' "${!active_names_var:-なし}" "${!saved_names_var:-なし}"
-  if [ -z "${!active_only_var}" ] && [ -z "${!saved_only_var}" ]; then
-    printf '  状態   : 一致（保存済み）\n'
-  else
-    printf '  状態   : 差異あり\n'
-    [ -z "${!active_only_var}" ] || printf '  Activeのみ : %s\n' "${!active_only_var}"
-    [ -z "${!saved_only_var}" ] || printf '  Savedのみ  : %s（保持対象）\n' "${!saved_only_var}"
-  fi
-}
-
-service_setup_persistence_save_environment () {
-  local prefix="$1" user_var="SERVICE_SETUP_${1}_USER" dump_var="SERVICE_SETUP_${1}_DUMP"
-  local active_var="SERVICE_SETUP_${1}_ACTIVE" dump="${!dump_var}" user="${!user_var}"
-  # Save the intended process set directly; no PM2-wide save or backup copy.
-  printf '%s' "${!active_var}" | "$BOOTSTRAP_NODE_COMMAND" -e '
-    const fs = require("fs"), [dump, uid, gid] = process.argv.slice(1);
-    const active = JSON.parse(fs.readFileSync(0, "utf8"));
-    const originalStat = fs.existsSync(dump) ? fs.statSync(dump) : null;
-    const saved = originalStat ? JSON.parse(fs.readFileSync(dump, "utf8")) : [];
-    if (!Array.isArray(active) || !Array.isArray(saved)) throw new Error("Invalid PM2 process list");
-    const current = active.filter(item => !(item.pm2_env || item).pmx_module).map(item => {
-      const env = structuredClone(item.pm2_env || item);
-      delete env.pm_id; delete env.instances; delete env.prev_restart_delay;
-      return env;
-    });
-    const names = new Set(current.map(item => item.name));
-    for (const item of saved) {
-      if (!item || !item.name || ["chinachu-operator", "chinachu-wui"].includes(item.name) || names.has(item.name)) continue;
-      current.push(item); names.add(item.name);
-    }
-    const temp = dump + ".persistence." + process.pid;
-    try {
-      fs.writeFileSync(temp, JSON.stringify(current, null, 2) + "\n", {flag:"wx", mode:originalStat ? originalStat.mode & 0o777 : 0o600});
-      if (process.getuid() === 0) fs.chownSync(temp, originalStat ? originalStat.uid : Number(uid), originalStat ? originalStat.gid : Number(gid));
-      fs.renameSync(temp, dump);
-    } finally {if (fs.existsSync(temp)) fs.unlinkSync(temp);}
-  ' "$dump" "$(id -u "$user")" "$(id -g "$user")" || return 1
-  service_setup_capture_pm2_environment "$prefix" "$user" && service_setup_load_persistence_fields "$prefix" || return 1
-  local active_only_var="SERVICE_SETUP_${prefix}_ACTIVE_ONLY"
-  [ -z "${!active_only_var}" ] || return 1
-  printf -v "SERVICE_SETUP_${prefix}_PERSISTENCE_SAVED" '%s' true
-}
-
-service_setup_persistence_review () {
-  local prefix label answer_var answer active_only_var saved_only_var
-  printf '\nPM2の保存状態\n────────────────────────────────\n\n'
-  for prefix in LOCAL ROOT; do
-    service_setup_load_persistence_fields "$prefix" || return 1
-    [ "$prefix" = LOCAL ] && label=Local || label=Root
-    service_setup_print_persistence_environment "$label" "$prefix"
-    printf '\n'
-  done
-  for prefix in LOCAL ROOT; do
-    active_only_var="SERVICE_SETUP_${prefix}_ACTIVE_ONLY"; saved_only_var="SERVICE_SETUP_${prefix}_SAVED_ONLY"
-    [ -n "${!active_only_var}" ] || continue
-    printf '現在Activeですが、%s PM2のsaved stateに存在しないprocessがあります。\n  + %s\n' "$prefix" "${!active_only_var}"
-    [ -z "${!saved_only_var}" ] || printf '次のsaved-only processは保持します。\n  = %s\n' "${!saved_only_var}"
-    answer_var="SERVICE_SETUP_${prefix}_SAVE_ANSWER"; answer="${!answer_var}"
-    if service_setup_is_tty && [ -z "$answer" ]; then read -r -p '現在のPM2状態を保存しますか？ [Y/n] ' answer; fi
-    if service_setup_is_tty || [ -n "$answer" ]; then
-      case "$answer" in n | N | no | NO ) ;; * ) service_setup_persistence_save_environment "$prefix" || return 1 ;; esac
-    else
-      printf '保存する場合はsudo ./chinachu service setupをTTYで実行してください。\n'
-    fi
-  done
-}
-
-service_setup_print_logrotate_environment () {
-  local label="$1" prefix="$2" user_var="SERVICE_SETUP_${2}_USER" installed_var="SERVICE_SETUP_${2}_LOGROTATE_INSTALLED"
-  local partial_var="SERVICE_SETUP_${2}_LOGROTATE_PARTIAL" active_var="SERVICE_SETUP_${2}_ACTIVE" names
-  names=$(printf '%s' "${!active_var}" | service_setup_json_app_names) || return 1
-  printf '%s PM2 (%s)\n' "$label" "${!user_var}"
-  printf '  対象process    : %s\n' "${names:-なし}"
-  if [ "${!installed_var}" = true ]; then
-    printf '  pm2-logrotate : 設定済み\n'
-  elif [ "${!partial_var}" = true ]; then
-    printf '  pm2-logrotate : 不整合（自動変更しません）\n'
-  else
-    printf '  pm2-logrotate : 未設定\n'
-  fi
-}
-
-service_setup_install_logrotate () {
-  local prefix="$1" user_var="SERVICE_SETUP_${1}_USER" daemon_var="SERVICE_SETUP_${1}_DAEMON_ACTIVE"
-  local installed_var="SERVICE_SETUP_${1}_LOGROTATE_INSTALLED" partial_var="SERVICE_SETUP_${1}_LOGROTATE_PARTIAL"
-  local user="${!user_var}"
-  [ "${!installed_var}" != true ] || return 0
-  [ "${!partial_var}" != true ] || return 1
-  [ "${!daemon_var}" = true ] || return 1
-  service_setup_pm2_as_user "$user" install pm2-logrotate@3.0.0 || return 1
-  service_setup_capture_pm2_environment "$prefix" "$user" || return 1
-  [ "${!installed_var}" = true ] || return 1
-  printf -v "SERVICE_SETUP_${prefix}_LOGROTATE_CHANGED" '%s' true
-}
-
-service_setup_log_rotation_review () {
-  local local_has_chinachu=false local_answer root_answer root_names mirakurun=false
-  service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_ACTIVE && local_has_chinachu=true
-  root_names=$(printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE" | service_setup_json_app_names) || return 1
-  printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE" | "$BOOTSTRAP_NODE_COMMAND" -e '
+service_setup_json_has_pid () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
     const list = JSON.parse(require("fs").readFileSync(0, "utf8").trim() || "[]");
-    process.exit(list.some(x => x && x.name === "mirakurun-server") ? 0 : 1);
-  ' && mirakurun=true
-  printf '\nPM2ログローテーション\n────────────────────────────────\n\n'
-  service_setup_print_logrotate_environment Local LOCAL || return 1
-  printf '\n'
-  service_setup_print_logrotate_environment Root ROOT || return 1
-  [ "$mirakurun" != true ] || printf '  外部process     : mirakurun-server（PM2 Legacy・保持対象）\n'
-  SERVICE_SETUP_LOCAL_LOGROTATE_CHANGED=false; SERVICE_SETUP_ROOT_LOGROTATE_CHANGED=false
-  if [ "$local_has_chinachu" = true ] && [ "$SERVICE_SETUP_LOCAL_LOGROTATE_INSTALLED" != true ]; then
-    if [ "$SERVICE_SETUP_LOCAL_LOGROTATE_PARTIAL" = true ]; then
-      service_setup_error 'Local PM2のpm2-logrotate状態が不整合なため自動導入しません。'
-      return 1
-    fi
-    local_answer="$SERVICE_SETUP_LOCAL_LOGROTATE_ANSWER"
-    if service_setup_is_tty && [ -z "$local_answer" ]; then read -r -p 'Local PM2のChinachuログにlog rotationを設定しますか？ [Y/n] ' local_answer; fi
-    if service_setup_is_tty || [ -n "$local_answer" ]; then
-      case "$local_answer" in n | N | no | NO ) ;; * ) service_setup_install_logrotate LOCAL || { service_setup_error 'Local PM2へのpm2-logrotate導入に失敗しました。Chinachu registrationは変更しません。'; return 1; } ;; esac
-    fi
-  fi
-  if [ -n "$root_names" ] && [ "$SERVICE_SETUP_ROOT_LOGROTATE_INSTALLED" != true ]; then
-    if [ "$SERVICE_SETUP_ROOT_LOGROTATE_PARTIAL" = true ]; then
-      service_setup_error 'Root PM2のpm2-logrotate状態が不整合なため自動導入しません。'
-      return 1
-    fi
-    printf '\nRoot PM2全体にlog rotationを適用する場合の対象:\n'
-    printf '  - %s\n' "$(printf '%s' "$root_names" | sed 's/, /\n  - /g')"
-    [ "$mirakurun" != true ] || printf '  ※ mirakurun-serverはPM2 Legacy外部processです。Mirakurun本体の設定は変更しません。\n'
-    printf '  ※ pm2-logrotateはRoot PM2配下のその他processにも作用します。\n'
-    root_answer="$SERVICE_SETUP_ROOT_LOGROTATE_ANSWER"
-    if service_setup_is_tty && [ -z "$root_answer" ]; then read -r -p 'Root PM2全体へ適用しますか？ [y/N] ' root_answer; fi
-    if service_setup_is_tty || [ -n "$root_answer" ]; then
-      case "$root_answer" in y | Y | yes | YES ) service_setup_install_logrotate ROOT || { service_setup_error 'Root PM2へのpm2-logrotate導入に失敗しました。既存registrationは変更しません。'; return 1; } ;; esac
-    fi
-  fi
-}
-
-service_setup_installer_offer () {
-  local source="$1" answer
-  if [ "$source" = auto ] && [ "$(id -u)" -ne 0 ]; then
-    sudo -- "$CHINACHU_DIR/chinachu" installer pm2 auto
-    return $?
-  fi
-  resolve_bootstrap_node || return 1
-  SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
-  SERVICE_SETUP_PM2_BIN=$(service_setup_find_pm2 2>/dev/null) || SERVICE_SETUP_PM2_BIN=''
-  if [ -n "$SERVICE_SETUP_PM2_BIN" ]; then
-    service_setup_capture_state "$([ "$(id -u)" -eq 0 ] && echo true || echo false)" || return 1
-    if printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE$SERVICE_SETUP_LOCAL_SAVED" | grep -q 'chinachu-'; then
-      service_setup_runtime_repair local || return 1
-      return 0
-    fi
-    if [ "$(id -u)" -eq 0 ] && printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE$SERVICE_SETUP_ROOT_SAVED" | grep -q 'chinachu-'; then
-      service_setup_runtime_repair root || return 1
-      return 0
-    fi
-  fi
-  if [ "$(id -u)" -eq 0 ]; then
-    printf '\n────────────────────────────────\nChinachuのPM2サービス設定・確認\n────────────────────────────────\n\n'
-    if [ "$source" = auto ]; then
-      service_setup_run_setup local
-    else
-      chinachu_service_setup
-    fi
-    return $?
-  fi
-  if [ "$source" != menu ]; then
-    if ! service_setup_is_tty; then
-      installer_warning "非対話実行ではPM2 Service Setupを自動実行しません。"
-      printf '必要な場合は次を実行してください。\n\n  sudo ./chinachu service setup\n'
-      printf 'PM2を使用しない場合は、手動起動または利用者管理のsystemd等を別途設定してください。\n'
-      return 0
-    fi
-    answer="$SERVICE_SETUP_INSTALLER_ANSWER"
-    if [ -z "$answer" ]; then read -r -p 'ChinachuのPM2サービス設定を行いますか？ [Y/n] ' answer; fi
-    case "$answer" in
-      n | N | no | NO )
-        printf 'ChinachuのPM2 Service Setupをスキップしました。\n'
-        printf '必要に応じて、手動起動または利用者管理のsystemd等を別途設定してください。\n'
-        return 0
-        ;;
-    esac
-  fi
-  printf '\nChinachu PM2 Service Setup\n--------------------------------\n\n'
-  printf '一般ユーザーとrootのPM2登録状態を確認します。\n'
-  printf '状態確認およびサービス設定には管理者権限が必要です。\n\n'
-  printf '続行すると、sudoのパスワード入力を求められる場合があります。\n'
-  if ! service_setup_is_tty; then
-    installer_warning "非対話実行ではsudo認証を開始しません。"
-    printf 'TTYから ./chinachu installer service を実行してください。\n'
-    return 0
-  fi
-  if ! command -v sudo > /dev/null 2>&1; then
-    installer_warning "sudoを利用できないためPM2 Service Setupを起動しません。"
-    printf '利用可能になった後、次を実行してください。\n\n  sudo ./chinachu service setup\n'
-    return 0
-  fi
-  sudo -- "$CHINACHU_DIR/chinachu" service setup
-}
-
-service_setup_validate_processes () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const path = require("path"), apps = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).apps;
-    if (!Array.isArray(apps) || apps.length !== 2) process.exit(1);
-    for (const name of ["chinachu-operator", "chinachu-wui"]) {
-      const app = apps.find(x => x.name === name);
-      if (!app || app.cwd !== "." || app.exec_interpreter !== ".nave/node" || app.autorestart !== true || app.treekill !== true || app.kill_timeout !== 12000) process.exit(1);
-      for (const key of ["out_file", "error_file"]) if (path.isAbsolute(app[key])) process.exit(1);
-      if (typeof app.pid_file !== "undefined" && path.isAbsolute(app.pid_file)) process.exit(1);
-    }
-  ' "$CHINACHU_DIR/processes.json"
-}
-
-service_setup_wait_online () {
-  local attempts=20 output
-  while [ "$attempts" -gt 0 ]; do
-    output=$(service_setup_pm2 jlist) || return 1
-    if printf '%s' "$output" | service_setup_json_verify_online > /dev/null; then printf '%s' "$output"; return 0; fi
-    attempts=$((attempts - 1)); sleep 0.5
-  done
-  return 1
-}
-
-service_setup_verify_effective_identity () {
-  local output="$1" pid name uid gid groups
-  for name in chinachu-operator chinachu-wui; do
-    pid=$(printf '%s' "$output" | "$BOOTSTRAP_NODE_COMMAND" -e '
-      const list = JSON.parse(require("fs").readFileSync(0, "utf8"));
-      const item = list.find(x => x && x.name === process.argv[1]);
-      if (!item || !item.pid) process.exit(1); process.stdout.write(String(item.pid));
-    ' "$name") || return 1
-    [ -r "/proc/$pid/status" ] || return 1
-    uid=$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status") || return 1
-    gid=$(awk '/^Gid:/ { print $2 }' "/proc/$pid/status") || return 1
-    groups=$(awk '/^Groups:/ { print NF - 1 }' "/proc/$pid/status") || return 1
-    [ "$uid" = "$SERVICE_SETUP_EXPECTED_UID" ] && [ "$gid" = "$SERVICE_SETUP_EXPECTED_GID" ] && [ "$groups" -gt 0 ] || return 1
-  done
-}
-
-service_setup_verify_wui_listen () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const config = JSON.parse(require("fs").readFileSync("config.json", "utf8"));
-    if (config.wuiOpenServer !== true) process.exit(0);
-    const net = require("net"), selection = require("./lib/wui-open-host").resolveOpenServerHost(config.wuiOpenHost);
-    if (!selection || !selection.host) process.exit(1);
-    const deadline = Date.now() + 10000;
-    const connect = () => {
-      const socket = net.connect({ host: selection.host, port: config.wuiOpenPort || 20772 });
-      const timer = setTimeout(() => socket.destroy(new Error("timeout")), 1000);
-      socket.once("connect", () => { clearTimeout(timer); socket.end(); });
-      socket.once("close", failed => { if (!failed) process.exit(0); if (Date.now() >= deadline) process.exit(1); setTimeout(connect, 250); });
-      socket.once("error", () => {});
-    }; connect();
-  '
-}
-
-service_setup_scheduler_log_size () {
-  if [ -f "$CHINACHU_DIR/log/scheduler" ]; then wc -c < "$CHINACHU_DIR/log/scheduler"; else printf '0\n'; fi
-}
-
-service_setup_verify_scheduler_log () {
-  local offset="$1" file="$CHINACHU_DIR/log/scheduler" size start
-  [ -f "$file" ] || return 0
-  size=$(wc -c < "$file") || return 1
-  if [ "$size" -ge "$offset" ]; then start=$((offset + 1)); else start=1; fi
-  ! tail -c "+$start" "$file" | grep -E 'Mirakurun -> Error:|ERROR: Scheduler is already running|uncaughtException|FATAL:' > /dev/null
-}
-
-service_setup_verify_pm2_logs () {
-  local file attempts=20 missing
-  while [ "$attempts" -gt 0 ]; do
-    missing=false
-    while IFS= read -r file; do [ -e "$file" ] || missing=true; done < <(service_setup_known_log_files)
-    [ "$missing" = false ] && break
-    attempts=$((attempts - 1)); sleep 0.1
-  done
-  while IFS= read -r file; do [ -e "$file" ] || return 1; done < <(service_setup_known_log_files)
-}
-
-service_setup_verify_process_ownership () {
-  local output="$1" pid
-  while read -r pid; do
-    [ -z "$pid" ] || printf '%s' "$output" | service_setup_json_has_pid "$pid" || return 1
-  done < <(service_setup_chinachu_pids 2>/dev/null)
-}
-
-service_setup_rollback_registration () {
-  local output
-  [ "$SERVICE_SETUP_CREATED" = true ] || return 0
-  output=$(service_setup_pm2 jlist 2>/dev/null) || output='[]'
-  if printf '%s' "$output" | service_setup_json_has_chinachu; then
-    service_setup_pm2 delete chinachu-operator chinachu-wui > /dev/null 2>&1 || return 1
-    SERVICE_SETUP_ROLLED_BACK=true
-  else
-    SERVICE_SETUP_ROLLED_BACK=false
-  fi
-}
-
-service_setup_print_setup_result () {
-  printf '\n処理結果\n────────────────────────────────\n'
-  printf 'PM2 registration : %s\nPM2 saved state  : %s\nRollback         : %s\n次の操作         : %s\n' "$1" "$2" "$3" "$4"
-}
-
-service_setup_fail_before_start () {
-  service_setup_error "$1"
-  service_setup_print_setup_result '未実施' '変更なし' '不要' '原因を解消してService Setupを再実行'
-  return 1
-}
-
-service_setup_fail_after_start () {
-  local rollback='不要' saved='変更なし'
-  if service_setup_rollback_registration; then [ "$SERVICE_SETUP_ROLLED_BACK" != true ] || rollback='実施済み'; else rollback='失敗（手動確認が必要）'; fi
-  service_setup_error "$1"
-  service_setup_print_setup_result 'rollback後は未登録' "$saved" "$rollback" 'PM2状態を確認してService Setupを再実行'
-  return 1
-}
-
-service_setup_register () {
-  local mode="$1" output before after scheduler_size
-  resolve_bootstrap_node || return 1
-  SERVICE_SETUP_PM2_BIN=$(service_setup_find_pm2) || {
-    [ "$(id -u)" -eq 0 ] || { service_setup_fail_before_start "PM2が見つかりません。"; return 1; }
-    local owner
-    owner=$(stat -c %U -- "$CHINACHU_DIR") || return 1
-    runuser -u "$owner" -- env PATH="$(dirname -- "$NODE_PATH"):$PATH" "$NPM_PATH" install --global --prefix "$NAVE_DIR/installed/$NODE_VER" pm2@7.0.4 || return 1
-    SERVICE_SETUP_PM2_BIN=$(service_setup_find_pm2) || return 1
-  }
-  SERVICE_SETUP_CREATED=false; SERVICE_SETUP_ROLLED_BACK=false
-  if [ "$mode" = local ]; then
-    SERVICE_SETUP_PM2_USER=$(service_setup_origin_user) || { service_setup_fail_before_start "local方式の一般ユーザーを特定できません。"; return 1; }
-    SERVICE_SETUP_RUNTIME_USER="$SERVICE_SETUP_PM2_USER"
-    SERVICE_SETUP_EXPECTED_UID=$(id -u "$SERVICE_SETUP_RUNTIME_USER") || return 1
-    SERVICE_SETUP_EXPECTED_GID=$(id -g "$SERVICE_SETUP_RUNTIME_USER") || return 1
-    BOOTSTRAP_RUNTIME_USER_OVERRIDE="$SERVICE_SETUP_RUNTIME_USER"
-  elif [ "$mode" = root ]; then
-    [ "$(id -u)" -eq 0 ] || { service_setup_fail_before_start "root管理方式はsudoで実行してください。"; return 1; }
-    SERVICE_SETUP_PM2_USER=root; BOOTSTRAP_RUNTIME_USER_OVERRIDE=""
-  else
-    service_setup_fail_before_start "実行方式はlocalまたはrootを指定してください."; return 1
-  fi
-  chinachu_runtime_bootstrap || { service_setup_fail_before_start "Runtime Bootstrapに失敗しました。"; return 1; }
-  chinachu_installer_verify || { service_setup_fail_before_start "Verifyに失敗しました。"; return 1; }
-  service_setup_validate_processes || { service_setup_fail_before_start "processes.jsonがService Setup要件を満たしません。"; return 1; }
-  if [ "$mode" = root ]; then service_setup_resolve_config_identity || { service_setup_fail_before_start "config.jsonのuid/gidを一般ユーザーへ解決できません。"; return 1; }; fi
-  if [ "$(id -u)" -eq 0 ]; then SERVICE_SETUP_INCLUDE_ROOT=true; else SERVICE_SETUP_INCLUDE_ROOT=false; fi
-  SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user 2>/dev/null) || SERVICE_SETUP_LOCAL_USER="$SERVICE_SETUP_PM2_USER"
-  service_setup_capture_state "$SERVICE_SETUP_INCLUDE_ROOT" || { service_setup_fail_before_start "PM2状態を確認できません。"; return 1; }
-  if service_setup_state_has_trace; then service_setup_fail_before_start "既存構成または関連artifactがあります。先にsudo ./chinachu service setupで解除・整理してください。"; return 1; fi
-  scheduler_size=$(service_setup_scheduler_log_size) || return 1
-  SERVICE_SETUP_CREATED=true
-  service_setup_pm2 start "$CHINACHU_DIR/processes.json" || { service_setup_fail_after_start "PM2 registration/startに失敗しました。"; return 1; }
-  output=$(service_setup_wait_online) || { service_setup_fail_after_start "operator/WUIがONLINEになりませんでした。"; return 1; }
-  before=$(printf '%s' "$output" | service_setup_json_verify_online) || { service_setup_fail_after_start "active registrationを確認できません。"; return 1; }
-  service_setup_verify_effective_identity "$output" || { service_setup_fail_after_start "effective UID/GIDまたはsupplementary groupsが一致しません。"; return 1; }
-  service_setup_verify_wui_listen || { service_setup_fail_after_start "WUI LISTENを確認できません。"; return 1; }
-  service_setup_verify_pm2_logs || { service_setup_fail_after_start "PM2 log生成を確認できません。"; return 1; }
-  service_setup_verify_process_ownership "$output" || { service_setup_fail_after_start "PM2外のChinachu child processを検出しました。"; return 1; }
-  sleep "${SERVICE_SETUP_STABILITY_SECONDS:-10}"
-  output=$(service_setup_pm2 jlist) || { service_setup_fail_after_start "安定性確認に失敗しました。"; return 1; }
-  after=$(printf '%s' "$output" | service_setup_json_verify_online) || { service_setup_fail_after_start "operator/WUIが停止しました。"; return 1; }
-  [ "$before" = "$after" ] || { service_setup_fail_after_start "restart countが増加しました。"; return 1; }
-  service_setup_verify_scheduler_log "$scheduler_size" || { service_setup_fail_after_start "scheduler初回実行で致命的errorを検出しました。"; return 1; }
-  SERVICE_SETUP_CREATED=false
-  return 0
+    process.exit(list.some(x => x && Number(x.pid) === Number(process.argv[1]) &&
+      (x.name === "chinachu-operator" || x.name === "chinachu-wui")) ? 0 : 1);
+  ' "$1"
 }
 
 service_setup_guard_activity () {
   "$BOOTSTRAP_NODE_COMMAND" -e '
     const fs = require("fs"), now = Date.now(), guard = Number(process.argv[1]) * 1000;
     const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
-    if (read("data/recording.json").length) { console.error("録画中のため解除・整理を中止します。"); process.exit(1); }
-    if (read("data/reserves.json").some(x => x && Number(x.end || x.start) >= now && Number(x.start) <= now + guard)) {
-      console.error("直近予約があるため解除・整理を中止します。"); process.exit(1);
+    const arrays = ["recording", "recorded", "reserves", "reserves2"].map(name => read("data/" + name + ".json"));
+    if (!arrays.every(Array.isArray)) throw new Error("録画・予約データの形式が不正です");
+    const [recording, , reserves] = arrays;
+    const refuse = text => { fs.writeSync(2, text + "\n"); process.exit(1); };
+    if (recording.length) refuse("録画中のためサービス操作を中止します。");
+    if (arrays.flat().some(item => item?.operatorResumePending === true && (!Number.isFinite(Number(item.end)) || Number(item.end) > now))) {
+      refuse("録画の再開待ちがあるためサービス操作を中止します。");
+    }
+    if (reserves.some(x => x && !x.isSkip && Number(x.end || x.start) >= now && Number(x.start) <= now + guard)) {
+      refuse("直近予約があるためサービス操作を中止します。");
     }
   ' "${SERVICE_SETUP_RESERVATION_GUARD_SECONDS:-300}"
-}
-
-service_setup_write_exclusive_as_user () {
-  local user="$1" target="$2"
-  if [ "$user" = "$(id -un)" ]; then
-    "$BOOTSTRAP_NODE_COMMAND" -e 'require("fs").writeFileSync(process.argv[1], require("fs").readFileSync(0), { flag: "wx", mode: 0o600 })' "$target"
-  else
-    runuser -u "$user" -- "$BOOTSTRAP_NODE_COMMAND" -e 'require("fs").writeFileSync(process.argv[1], require("fs").readFileSync(0), { flag: "wx", mode: 0o600 })' "$target"
-  fi
-}
-
-service_setup_backup_environment () {
-  local prefix="$1" user_var="SERVICE_SETUP_${1}_USER" home_var="SERVICE_SETUP_${1}_HOME"
-  local dump_var="SERVICE_SETUP_${1}_DUMP" active_var="SERVICE_SETUP_${1}_ACTIVE"
-  local user="${!user_var}" home="${!home_var}" dump="${!dump_var}" stamp backup active_backup
-  stamp=$(date -u +%Y%m%dT%H%M%SZ).$$
-  printf -v "SERVICE_SETUP_${prefix}_DUMP_BACKUP" '%s' ''
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE_BACKUP" '%s' ''
-  if { service_setup_state_value_has_chinachu "$active_var" || service_setup_state_value_has_chinachu "SERVICE_SETUP_${prefix}_SAVED"; } && [ -e "$dump" ]; then
-    backup="$dump.chinachu-backup.$stamp"
-    [ ! -e "$backup" ] && cp --preserve=mode,ownership,timestamps -- "$dump" "$backup" || return 1
-    printf -v "SERVICE_SETUP_${prefix}_DUMP_BACKUP" '%s' "$backup"
-  fi
-  if service_setup_state_value_has_chinachu "$active_var"; then
-    active_backup="$home/.pm2/chinachu-active-backup.$stamp.json"
-    printf '%s' "${!active_var}" | service_setup_write_exclusive_as_user "$user" "$active_backup" || return 1
-    printf -v "SERVICE_SETUP_${prefix}_ACTIVE_BACKUP" '%s' "$active_backup"
-  fi
-}
-
-service_setup_merge_dump_without_chinachu () {
-  "$BOOTSTRAP_NODE_COMMAND" -e '
-    const fs = require("fs"), isChinachu = x => x && (x.name === "chinachu-operator" || x.name === "chinachu-wui");
-    const read = file => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-    const current = read(process.argv[1]).filter(x => !isChinachu(x));
-    const original = read(process.argv[2]).filter(x => !isChinachu(x));
-    const names = new Set(current.filter(Boolean).map(x => x.name));
-    for (const item of original) if (!item || !item.name || !names.has(item.name)) current.push(item);
-    fs.writeFileSync(process.argv[3], JSON.stringify(current, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-  ' "$1" "$2" "$3"
-}
-
-service_setup_remove_saved_chinachu () {
-  local prefix="$1" dump_var="SERVICE_SETUP_${1}_DUMP" backup_var="SERVICE_SETUP_${1}_DUMP_BACKUP"
-  local dump="${!dump_var}" backup="${!backup_var}" temporary="$dump.clean.$$"
-  [ -n "$backup" ] || return 0
-  service_setup_merge_dump_without_chinachu "$dump" "$backup" "$temporary" || return 1
-  chown --reference="$dump" "$temporary" 2>/dev/null || true
-  chmod --reference="$dump" "$temporary" 2>/dev/null || true
-  mv -- "$temporary" "$dump"
-}
-
-service_setup_cleanup_environment () {
-  local prefix="$1" user_var="SERVICE_SETUP_${1}_USER" active_var="SERVICE_SETUP_${1}_ACTIVE"
-  local user="${!user_var}" names saved_var="SERVICE_SETUP_${1}_SAVED" saved_has_chinachu=false
-  names=$(printf '%s' "${!active_var}" | service_setup_json_chinachu_names) || return 1
-  service_setup_state_value_has_chinachu "$saved_var" && saved_has_chinachu=true
-  printf -v "SERVICE_SETUP_${prefix}_ACTIVE_CHANGED" '%s' false
-  printf -v "SERVICE_SETUP_${prefix}_SAVED_CHANGED" '%s' false
-  printf -v "SERVICE_SETUP_${prefix}_SAVE_EXECUTED" '%s' false
-  if [ -n "$names" ]; then
-    service_setup_pm2_as_user "$user" stop $names || return 1
-    service_setup_pm2_as_user "$user" delete $names || return 1
-    service_setup_pm2_as_user "$user" save || return 1
-    printf -v "SERVICE_SETUP_${prefix}_ACTIVE_CHANGED" '%s' true
-    printf -v "SERVICE_SETUP_${prefix}_SAVE_EXECUTED" '%s' true
-  fi
-  if [ -n "$names" ] || [ "$saved_has_chinachu" = true ]; then
-    service_setup_remove_saved_chinachu "$prefix" || return 1
-  fi
-  [ "$saved_has_chinachu" != true ] || printf -v "SERVICE_SETUP_${prefix}_SAVED_CHANGED" '%s' true
-}
-
-service_setup_processes_are_attributed () {
-  local pid
-  while read -r pid; do
-    [ -z "$pid" ] && continue
-    printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE" | service_setup_json_has_pid "$pid" && continue
-    printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE" | service_setup_json_has_pid "$pid" && continue
-    return 1
-  done <<< "$SERVICE_SETUP_PROCESS_PIDS"
-}
-
-service_setup_backup_logs () {
-  local file target stamp index=0
-  SERVICE_SETUP_LOG_BACKUPS=()
-  stamp=$(date -u +%Y%m%dT%H%M%SZ).$$
-  while IFS= read -r file; do
-    [ -e "$file" ] || continue
-    index=$((index + 1)); target="$file.pm2-backup-$stamp.$index"
-    [ ! -e "$target" ] || return 1
-    mv -- "$file" "$target" || return 1
-    SERVICE_SETUP_LOG_BACKUPS+=("$file|$target")
-  done < <(service_setup_known_log_files)
-}
-
-service_setup_restore_logs () {
-  local pair original backup status=0
-  for pair in "${SERVICE_SETUP_LOG_BACKUPS[@]}"; do
-    original=${pair%%|*}; backup=${pair#*|}
-    if [ -e "$backup" ] && [ ! -e "$original" ]; then mv -- "$backup" "$original" || status=1; else status=1; fi
-  done
-  return "$status"
-}
-
-service_setup_pid_is_stale () {
-  local file="$1" name pid
-  name=$(basename "$file"); name=${name#chinachu-}; name=${name%.pid}
-  name=$(printf '%s' "$name" | sed 's/-[0-9][0-9]*$//')
-  read -r pid < "$file" || return 1
-  [ -n "$pid" ] || return 0
-  if kill -0 "$pid" 2>/dev/null; then
-    [ -r "/proc/$pid/cmdline" ] || return 1
-    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -F -- "app-$name.js" > /dev/null && return 1
-  fi
-  return 0
-}
-
-service_setup_remove_stale_pids () {
-  local file count=0
-  while IFS= read -r file; do
-    [ -e "$file" ] || continue
-    service_setup_pid_is_stale "$file" || return 1
-  done < <(service_setup_known_pid_files)
-  while IFS= read -r file; do
-    [ -e "$file" ] || continue
-    rm -- "$file" || return 1
-    count=$((count + 1))
-  done < <(service_setup_known_pid_files)
-  SERVICE_SETUP_PID_REMOVED_COUNT="$count"
-}
-
-service_setup_restore_environment () {
-  local prefix="$1" user_var="SERVICE_SETUP_${1}_USER" dump_var="SERVICE_SETUP_${1}_DUMP"
-  local dump_backup_var="SERVICE_SETUP_${1}_DUMP_BACKUP" active_backup_var="SERVICE_SETUP_${1}_ACTIVE_BACKUP"
-  local user="${!user_var}" dump="${!dump_var}" dump_backup="${!dump_backup_var}" active_backup="${!active_backup_var}"
-  if [ -n "$active_backup" ]; then service_setup_pm2_as_user "$user" start "$active_backup" --only chinachu-operator,chinachu-wui > /dev/null 2>&1 || return 1; fi
-  if [ -n "$dump_backup" ]; then cp --preserve=mode,ownership,timestamps -- "$dump_backup" "$dump" || return 1; fi
-}
-
-service_setup_cleanup_rollback () {
-  local status=0
-  service_setup_restore_environment LOCAL || status=1
-  service_setup_restore_environment ROOT || status=1
-  [ "${#SERVICE_SETUP_LOG_BACKUPS[@]}" -eq 0 ] || service_setup_restore_logs || status=1
-  return "$status"
-}
-
-service_setup_print_cleanup_result () {
-  local registration='変更なし（元からChinachu登録なし）' saved='変更なし（元からChinachu entryなし）'
-  local persistence='未実施' logs='変更なし' pids='変更なし' rollback="${1:-不要}"
-  if [ "$SERVICE_SETUP_LOCAL_ACTIVE_CHANGED" = true ] || [ "$SERVICE_SETUP_ROOT_ACTIVE_CHANGED" = true ]; then registration='Chinachu registrationを解除'; fi
-  if [ "$SERVICE_SETUP_LOCAL_SAVED_CHANGED" = true ] || [ "$SERVICE_SETUP_ROOT_SAVED_CHANGED" = true ]; then saved='Chinachu entryを除去'; fi
-  if [ "$SERVICE_SETUP_LOCAL_SAVE_EXECUTED" = true ] || [ "$SERVICE_SETUP_ROOT_SAVE_EXECUTED" = true ] ||
-     [ "$SERVICE_SETUP_LOCAL_PERSISTENCE_SAVED" = true ] || [ "$SERVICE_SETUP_ROOT_PERSISTENCE_SAVED" = true ]; then
-    persistence='pm2 save実行'
-  fi
-  [ "${#SERVICE_SETUP_LOG_BACKUPS[@]}" -eq 0 ] || logs="${#SERVICE_SETUP_LOG_BACKUPS[@]}件をbackupへ退避"
-  [ "${SERVICE_SETUP_PID_REMOVED_COUNT:-0}" -eq 0 ] || pids="${SERVICE_SETUP_PID_REMOVED_COUNT}件を削除"
-  printf '\n処理結果\n────────────────────────────────\n\n'
-  printf 'PM2 registration : %s\nPM2 saved state  : %s\nPM2 persistence  : %s\nPM2 log          : %s\nPM2 PID          : %s\n最終状態         : CLEAN\nRollback         : %s\n' \
-    "$registration" "$saved" "$persistence" "$logs" "$pids" "$rollback"
-}
-
-service_setup_cleanup () {
-  local answer needs_guard=false rollback local_active_before local_saved_before root_active_before root_saved_before
-  [ "$(id -u)" -eq 0 ] || return 1
-  service_setup_all_pm2_state_known || { service_setup_error "PM2 active/saved stateに確認不能な項目があるため、安全に解除・整理できません。"; return 1; }
-  service_setup_processes_are_attributed || { service_setup_error "PM2 registrationへ対応付けできない実processがあります。自動kill・整理は行いません。"; return 1; }
-  [ -z "$SERVICE_SETUP_PROCESS_PIDS" ] || needs_guard=true
-  if [ "$needs_guard" = true ]; then service_setup_guard_activity || return 1; fi
-  if [ -t 0 ]; then read -r -p 'Chinachu operator / WUIのPM2構成と既知artifactを解除・整理しますか？ [y/N] ' answer; else answer="${SERVICE_SETUP_CLEANUP_ANSWER:-n}"; fi
-  case "$answer" in y | Y | yes | YES ) ;; * ) printf '解除・整理を実施しません。\n'; return 0 ;; esac
-  local_active_before="$SERVICE_SETUP_LOCAL_ACTIVE"; local_saved_before="$SERVICE_SETUP_LOCAL_SAVED"
-  root_active_before="$SERVICE_SETUP_ROOT_ACTIVE"; root_saved_before="$SERVICE_SETUP_ROOT_SAVED"
-  SERVICE_SETUP_LOG_BACKUPS=(); SERVICE_SETUP_PID_REMOVED_COUNT=0
-  SERVICE_SETUP_LOCAL_ACTIVE_CHANGED=false; SERVICE_SETUP_LOCAL_SAVED_CHANGED=false; SERVICE_SETUP_LOCAL_SAVE_EXECUTED=false
-  SERVICE_SETUP_ROOT_ACTIVE_CHANGED=false; SERVICE_SETUP_ROOT_SAVED_CHANGED=false; SERVICE_SETUP_ROOT_SAVE_EXECUTED=false
-  SERVICE_SETUP_LOCAL_PERSISTENCE_SAVED=false; SERVICE_SETUP_ROOT_PERSISTENCE_SAVED=false
-  service_setup_backup_environment LOCAL || return 1
-  service_setup_backup_environment ROOT || return 1
-  if ! service_setup_cleanup_environment LOCAL || ! service_setup_cleanup_environment ROOT || ! service_setup_backup_logs; then
-    if service_setup_cleanup_rollback; then rollback='実施済み'; else rollback='失敗（手動確認が必要）'; fi
-    service_setup_print_setup_result '解除失敗' 'rollback結果を確認' "$rollback" 'PM2状態を確認'
-    return 1
-  fi
-  service_setup_capture_state true || { service_setup_cleanup_rollback; return 1; }
-  if service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_ACTIVE || service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_SAVED ||
-     service_setup_state_value_has_chinachu SERVICE_SETUP_ROOT_ACTIVE || service_setup_state_value_has_chinachu SERVICE_SETUP_ROOT_SAVED; then
-    service_setup_cleanup_rollback
-    service_setup_error "Chinachu registrationがactiveまたはsaved stateに残っています。"
-    return 1
-  fi
-  if ! printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE" | service_setup_json_preserves_other_names "$local_active_before" ||
-     ! printf '%s' "$SERVICE_SETUP_LOCAL_SAVED" | service_setup_json_preserves_other_names "$local_saved_before" ||
-     ! printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE" | service_setup_json_preserves_other_names "$root_active_before" ||
-     ! printf '%s' "$SERVICE_SETUP_ROOT_SAVED" | service_setup_json_preserves_other_names "$root_saved_before"; then
-    service_setup_cleanup_rollback
-    service_setup_error "Chinachu以外のPM2 registrationが維持されていることを確認できません。"
-    return 1
-  fi
-  service_setup_remove_stale_pids || { service_setup_cleanup_rollback; return 1; }
-  service_setup_capture_state true || { service_setup_cleanup_rollback; return 1; }
-  printf '\nChinachu PM2構成の解除・整理が完了しました。\n────────────────────────────────\n\n'
-  printf '変更していないもの: 録画file、config/rules、runtime data、Mirakurun、その他PM2 process\n'
-  if ! service_setup_persistence_review; then
-    service_setup_print_cleanup_result '不要（cleanup完了、persistence失敗）'
-    return 1
-  fi
-  service_setup_display_status '適用後のPM2状態' || return 1
-  service_setup_print_cleanup_result '不要'
-}
-
-service_setup_has_healthy_existing () {
-  local local_pair=false root_pair=false
-  printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE" | service_setup_json_has_online_chinachu_pair && local_pair=true
-  printf '%s' "$SERVICE_SETUP_ROOT_ACTIVE" | service_setup_json_has_online_chinachu_pair && root_pair=true
-  [ "$local_pair" != "$root_pair" ] || return 1
-  service_setup_processes_are_attributed || return 1
-  if [ "$local_pair" = true ]; then
-    service_setup_state_value_has_chinachu SERVICE_SETUP_ROOT_SAVED && return 1
-    SERVICE_SETUP_EXISTING_MODE=local
-  else
-    service_setup_state_value_has_chinachu SERVICE_SETUP_LOCAL_SAVED && return 1
-    SERVICE_SETUP_EXISTING_MODE=root
-  fi
-}
-
-service_setup_local_saved_pair () {
-  [ "$SERVICE_SETUP_LOCAL_SAVED_KNOWN" = true ] || return 1
-  printf '%s' "$SERVICE_SETUP_LOCAL_SAVED" | service_setup_json_has_chinachu_pair
-}
-
-service_setup_local_persistence_needs_repair () {
-  printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE" | service_setup_json_has_online_chinachu_pair || return 1
-  service_setup_local_saved_pair || return 0
-  service_setup_pm2_startup_enabled "$SERVICE_SETUP_LOCAL_USER" || return 0
-  return 1
-}
-
-service_setup_repair_local_persistence () {
-  local active_var saved_var
-  [ "$(id -u)" -eq 0 ] || return 1
-  SERVICE_SETUP_PM2_BIN=${SERVICE_SETUP_PM2_BIN:-$(service_setup_find_pm2 2>/dev/null)}
-  [ -n "$SERVICE_SETUP_PM2_BIN" ] || { service_setup_error 'PM2が見つかりません。'; return 1; }
-
-  active_var=SERVICE_SETUP_LOCAL_ACTIVE
-  saved_var=SERVICE_SETUP_LOCAL_SAVED
-
-  if ! service_setup_local_saved_pair; then
-    if ! service_setup_json_active_only_is_chinachu "${!active_var}" "${!saved_var}"; then
-      service_setup_error 'Chinachu以外の未保存PM2 processがあるため、自動でpm2 saveを実行しません。'
-      return 1
-    fi
-    service_setup_persistence_save_environment LOCAL || {
-      service_setup_error 'Local PM2の保存状態を修復できませんでした。'
-      return 1
-    }
-  fi
-
-  service_setup_ensure_local_startup "$SERVICE_SETUP_LOCAL_USER" || {
-    service_setup_error 'Local PM2のOS自動起動設定を構成できませんでした。'
-    return 1
-  }
-
-  service_setup_capture_state true || return 1
-  printf '%s' "$SERVICE_SETUP_LOCAL_ACTIVE" | service_setup_json_has_online_chinachu_pair || {
-    service_setup_error '修復後にChinachu operator / WUIがONLINEではありません。'
-    return 1
-  }
-  service_setup_local_saved_pair || {
-    service_setup_error '修復後のPM2 saved stateにChinachu operator / WUIを確認できません。'
-    return 1
-  }
-  service_setup_pm2_startup_enabled "$SERVICE_SETUP_LOCAL_USER" || {
-    service_setup_error '修復後にLocal PM2のOS自動起動設定を確認できません。'
-    return 1
-  }
-
-  printf '\nLocal PM2の保存・OS自動起動設定を修復しました。\n'
-}
-
-service_setup_maintenance () {
-  service_setup_persistence_review || return 1
-  service_setup_log_rotation_review || return 1
-  service_setup_capture_state true || return 1
-  service_setup_display_status '適用後のPM2状態'
-}
-
-service_setup_run_setup () {
-  local mode="$1" prefix other_prefix active_var saved_var other_active_var other_saved_var before after
-
-  service_setup_register "$mode" || return 1
-  service_setup_capture_state true || return 1
-
-  if [ "$mode" = local ]; then
-    prefix=LOCAL; other_prefix=ROOT
-  else
-    prefix=ROOT; other_prefix=LOCAL
-  fi
-
-  active_var="SERVICE_SETUP_${prefix}_ACTIVE"
-  saved_var="SERVICE_SETUP_${prefix}_SAVED"
-
-  # Automatically save the newly registered Chinachu apps, but do not
-  # silently persist unrelated active-only PM2 applications.
-  if ! service_setup_json_active_only_is_chinachu "${!active_var}" "${!saved_var}"; then
-    service_setup_error 'Chinachu以外の未保存PM2 processがあるため、自動でpm2 saveを実行しません。'
-    printf 'Chinachuは現在ONLINEですが、PM2の保存状態を手動で確認してください。\n'
-    return 1
-  fi
-
-  service_setup_persistence_save_environment "$prefix" || {
-    service_setup_error 'PM2の設定保存に失敗しました。Chinachu active registrationは維持します。'
-    return 1
-  }
-
-  service_setup_capture_state true || return 1
-  saved_var="SERVICE_SETUP_${prefix}_SAVED"
-  if ! printf '%s' "${!saved_var}" | service_setup_json_has_chinachu_pair; then
-    service_setup_error 'pm2 save後の保存状態にChinachu operator / WUIを確認できません。'
-    return 1
-  fi
-
-  service_setup_runtime_repair "$mode" || return 1
-
-  service_setup_log_rotation_review || return 1
-  service_setup_capture_state true || return 1
-
-  active_var="SERVICE_SETUP_${prefix}_ACTIVE"
-  before=$(printf '%s' "${!active_var}" | service_setup_json_verify_online) || {
-    service_setup_error '登録完了後のChinachu ONLINE状態を確認できません。'
-    return 1
-  }
-
-  printf '\nChinachu PM2サービスの登録が完了しました。\n'
-  if service_setup_is_tty; then
-    printf '数秒後に最終状態を確認します...\n'
-    sleep "${SERVICE_SETUP_FINAL_VERIFY_SECONDS:-3}"
-  fi
-
-  service_setup_capture_state true || return 1
-  active_var="SERVICE_SETUP_${prefix}_ACTIVE"
-  saved_var="SERVICE_SETUP_${prefix}_SAVED"
-  other_active_var="SERVICE_SETUP_${other_prefix}_ACTIVE"
-  other_saved_var="SERVICE_SETUP_${other_prefix}_SAVED"
-
-  after=$(printf '%s' "${!active_var}" | service_setup_json_verify_online) || {
-    service_setup_error '最終確認でChinachu operator / WUIがONLINEではありません。'
-    return 1
-  }
-  [ "$before" = "$after" ] || {
-    service_setup_error '最終確認までの間にChinachuのrestart countが増加しました。'
-    return 1
-  }
-  printf '%s' "${!saved_var}" | service_setup_json_has_chinachu_pair || {
-    service_setup_error '最終確認でPM2の保存状態にChinachu operator / WUIを確認できません。'
-    return 1
-  }
-  if printf '%s' "${!other_active_var}" | service_setup_json_has_chinachu ||
-     printf '%s' "${!other_saved_var}" | service_setup_json_has_chinachu; then
-    service_setup_error '最終確認でChinachu構成がLocal/Root双方に存在します。'
-    return 1
-  fi
-  service_setup_processes_are_attributed || {
-    service_setup_error '最終確認でPM2 registrationへ対応付けできないChinachu processを検出しました。'
-    return 1
-  }
-
-  if [ "$mode" = local ]; then
-    service_setup_pm2_startup_enabled "$SERVICE_SETUP_LOCAL_USER" || {
-      service_setup_error '最終確認でLocal PM2のOS自動起動設定を確認できません。'
-      return 1
-    }
-    printf '✓ 最終確認: ONLINE / PM2保存済み / 自動起動設定済み\n'
-  else
-    printf '✓ 最終確認: ONLINE / PM2保存済み\n'
-  fi
-  service_setup_display_status '最終確認後のPM2状態'
-}
-
-service_setup_run_menu () {
-  local choice loop_menu=false show_state=true result mode_label
-  resolve_bootstrap_node || return 1
-  SERVICE_SETUP_PM2_BIN=$(service_setup_find_pm2 2>/dev/null) || SERVICE_SETUP_PM2_BIN=""
-  SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || { service_setup_error "有効な非root SUDO_USERを特定できません。"; return 1; }
-  SERVICE_SETUP_INCLUDE_ROOT=true
-
-  # Real TTY use behaves like a menu: after one operation, return here.
-  # Scripted/non-interactive test paths remain one-shot so injected choices
-  # cannot accidentally repeat forever.
-  if service_setup_is_tty && [ -z "$SERVICE_SETUP_MENU_CHOICE" ]; then loop_menu=true; fi
-
-  while true; do
-    service_setup_capture_state true || return 1
-    if [ "$show_state" = true ]; then
-      service_setup_display_status '現在のPM2状態' || return 1
-    fi
-    choice="$SERVICE_SETUP_MENU_CHOICE"
-
-    if service_setup_has_healthy_existing; then
-      [ "$SERVICE_SETUP_EXISTING_MODE" = local ] && mode_label='現在のユーザー方式' || mode_label='従来方式'
-      if [ "$SERVICE_SETUP_EXISTING_MODE" = local ] && service_setup_local_persistence_needs_repair; then
-        printf '\nChinachu PM2サービスは起動していますが、保存またはOS自動起動設定に不足があります。\n\n'
-        printf '1) Local PM2の保存・OS自動起動設定を修復\n'
-        printf '2) Chinachu PM2構成を解除・整理\n'
-        printf '0) Exit\n'
-        if service_setup_is_tty && [ -z "$choice" ]; then read -r -p '> ' choice; fi
-        case "$choice" in
-          1 ) service_setup_repair_local_persistence; result=$? ;;
-          2 ) service_setup_cleanup; result=$? ;;
-          0 | '' ) return 0 ;;
-          * ) return 1 ;;
-        esac
-      else
-        printf '\nChinachu PM2サービスは設定済みです（%s）。\n\n' "$mode_label"
-        printf '1) Chinachu PM2構成を解除・整理\n0) Exit\n'
-        if service_setup_is_tty && [ -z "$choice" ]; then read -r -p '> ' choice; fi
-        case "$choice" in
-          1 ) service_setup_cleanup; result=$? ;;
-          0 | '' ) return 0 ;;
-          * ) return 1 ;;
-        esac
-      fi
-    elif service_setup_state_has_trace; then
-      printf '\n既存のChinachu PM2構成または関連fileを検出しました。\n'
-      printf '\n1) 既存Chinachu PM2構成を解除・整理\n0) Exit\n'
-      if service_setup_is_tty && [ -z "$choice" ]; then read -r -p '> ' choice; fi
-      case "$choice" in
-        1 ) service_setup_cleanup; result=$? ;;
-        0 | '' ) return 0 ;;
-        * ) return 1 ;;
-      esac
-    else
-      printf '\n既存のChinachu PM2構成はありません。\n\n'
-      printf '実行方式を選択してください。\n\n'
-      printf '1) 現在のユーザーで実行 [推奨]\n'
-      printf '   PM2とChinachuを現在のユーザーで実行します。\n'
-      printf '   PM2 / Chinachu: %s\n\n' "$SERVICE_SETUP_LOCAL_USER"
-      printf '2) config.jsonで指定したユーザー／グループで実行（従来方式）\n'
-      printf '   PM2はrootで管理し、Chinachuはconfig.jsonのuid/gidで実行します。\n'
-      printf '   例: uid=chinachu / gid=video\n\n'
-      printf '0) Exit\n'
-      if service_setup_is_tty && [ -z "$choice" ]; then read -r -p '> ' choice; fi
-      case "$choice" in
-        1 ) service_setup_run_setup local; result=$? ;;
-        2 ) service_setup_run_setup root; result=$? ;;
-        0 | '' ) return 0 ;;
-        * ) return 1 ;;
-      esac
-    fi
-
-    [ "$result" -eq 0 ] || return "$result"
-    [ "$loop_menu" = true ] || return 0
-
-    # Each operation prints its result/current state. Re-enter the menu using
-    # freshly captured state without duplicating the PM2 tables.
-    show_state=false
-  done
-}
-
-chinachu_service_setup () {
-  if [ "$(id -u)" -ne 0 ]; then
-    printf 'PM2 Service Setupではroot/local双方の状態確認が必要です。\n\n次を実行してください。\n\n  sudo ./chinachu service setup\n'
-    return 0
-  fi
-  case "$1" in
-    '' ) service_setup_run_menu ;;
-    local | root )
-      service_setup_origin_user > /dev/null || { service_setup_error "有効な非root SUDO_USERが必要です。"; return 1; }
-      SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
-      SERVICE_SETUP_INCLUDE_ROOT=true
-      service_setup_run_setup "$1" "$2"
-      ;;
-    * ) service_setup_error "不明なService Setup modeです: $1"; return 1 ;;
-  esac
 }
