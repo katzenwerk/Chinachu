@@ -71,6 +71,72 @@ test('registers and saves a dedicated setup using PM2 and reuses an existing ext
 		assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean), expected);
 		if (shared) assert.match(result.stdout, /共有 PM2/);
 	}
+
+	const moduleEntry = (status, pid) => ({name: 'pm2-logrotate', pid, pm2_env: {status, pmx_module: true}});
+	const online = moduleEntry('online', 200);
+	const stopped = moduleEntry('stopped', 0);
+	for (const {mode, account, module, choice, expected, status = 0} of [
+		{mode: 'repair', account: 'fixture', expected: ['repair:fixture', 'inspect:fixture', 'confirm:install:y', 'fixture:install pm2-logrotate']},
+		{mode: 'repair', account: 'root', choice: 'n', expected: ['repair:root', 'inspect:root', 'confirm:install:y']},
+		{mode: 'repair', account: 'root', module: online, expected: ['repair:root', 'inspect:root']},
+		{mode: 'repair', account: 'fixture', module: stopped, expected: ['repair:fixture', 'inspect:fixture', 'confirm:restart:n']},
+		{mode: 'manual', account: 'root', module: stopped, choice: 'y', expected: ['inspect:root', 'confirm:restart:n', 'root:restart pm2-logrotate']},
+		{mode: 'noninteractive', account: 'fixture', expected: ['repair:fixture']},
+		{mode: 'failed', account: 'fixture', expected: ['repair:fixture'], status: 1}
+	]) {
+		const result = shell(root, String.raw`
+			mode="$1"; account="$2"; initial="$3"; running="$4"; answer="$5"
+			UPGRADE_USER=fixture; SERVICE_SETUP_LOCAL_USER=fixture
+			mkdir -p lib
+			id() { stat -c %u "$CHINACHU_DIR"; }
+			function [ {
+				if [[ "$*" = '-t 0 ]' ]]; then [[ "$mode" != noninteractive ]]
+				else builtin [ "$@"; fi
+			}
+			service_setup_registration_ready() { :; }
+			service_setup_prepare_manager() {
+				case "$1" in LOCAL) manager_user=fixture ;; ROOT) manager_user=root ;; *) return 97 ;; esac
+			}
+			service_setup_plan() { [ "$1" = repair ]; }
+			service_setup_apply() {
+				printf 'repair:%s\n' "$manager_user" >> calls
+				[ "$mode" != failed ]
+			}
+			service_setup_daemon_pid() {
+				printf 'inspect:%s\n' "$1" >> calls
+				[ "$1" = "$account" ]
+			}
+			service_setup_read_manager() { [ "$1" = "$account" ] && manager_active=$(cat active); }
+			service_setup_check_startup() { [ "$1" = "$account" ]; }
+			service_setup_pm2_as_user() {
+				[ "$1" = "$account" ] || return 97
+				local user="$1"; shift
+				printf '%s:%s\n' "$user" "$*" >> calls
+				printf '%s\n' "$running" > active
+			}
+			confirm_installer_action() {
+				local action default="$2" reply="$answer"
+				case "$1" in *導入*) action=install ;; *起動*) action=restart ;; *) return 97 ;; esac
+				[ -n "$default" ] || default=n
+				[ -n "$reply" ] || reply="$default"
+				printf 'confirm:%s:%s\n' "$action" "$default" >> calls
+				[ "$reply" = y ]
+			}
+			: > calls
+			printf '%s\n' "$initial" > active
+			if [ "$mode" = manual ]; then
+				service_setup_logrotate <<< 2
+			elif [ "$account" = root ]; then
+				service_setup_repair root
+			else
+				service_setup_repair local
+			fi
+		`, mode, account, JSON.stringify(module ? [...existing, module] : existing),
+			JSON.stringify([...existing, online]), choice || '');
+		assert.equal(result.status, status, result.stdout + result.stderr);
+		assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n'), expected);
+		assert.equal(result.stdout.includes('ログローテーションの管理先'), mode === 'manual');
+	}
 });
 
 test('reuses external PM2 and replaces a recognized Local PM2 link during user npm setup', t => {
@@ -139,10 +205,18 @@ test('requires explicit cleanup for legacy PM2 and preserves other applications 
 		...item, pm2_env: {...item.pm2_env, exec_interpreter: 'node'}
 	}));
 	const other = {name: 'mirakurun'};
+	const rotate = {name: 'pm2-logrotate', pmx_module: true, pm_exec_path: 'logrotate', env: {retain: 7}};
+	const backupRotate = {...rotate, env: {retain: 14}};
 	for (const scenario of [
 		{mode: 'repair', active: legacy, saved: legacy, refused: /解除・整理.*Full/},
 		{mode: 'legacy', active: legacy, saved: legacy},
 		{mode: 'saved-only', active: [], saved: legacy},
+		{mode: 'saved-logrotate', active: [], saved: [...legacy, rotate], backup: [backupRotate, legacy[1]],
+			expectedSaved: [rotate], expectedBackup: [backupRotate]},
+		{mode: 'saved-recovery', active: [], saved: null, backup: [...legacy, backupRotate],
+			expectedSaved: [backupRotate], expectedBackup: [backupRotate]},
+		{mode: 'saved-backup-recovery', active: [], saved: [...legacy, rotate], backup: null,
+			expectedSaved: [rotate], expectedBackup: [rotate]},
 		{mode: 'shared-live', active: [...legacy, other], saved: [other]},
 		{mode: 'shared-saved', active: [...legacy, other], saved: [other], backup: legacy, refused: /共有 PM2/},
 		{mode: 'custom', active: legacy, saved: legacy, refused: /独自/},
@@ -189,7 +263,7 @@ EOF
 				[ "$1" = fixture ] || return 0
 				manager_active=$(cat active)
 				service_setup_read_saved "$CHINACHU_DIR/home" || return 1
-				[ "$fixture_mode" != saved-only ] && [ ! -e daemon-killed ] || return 0
+				[[ "$fixture_mode" != saved-* ]] && [ ! -e daemon-killed ] || return 0
 				manager_pid=2147483646
 				if [[ "$fixture_mode" != external && "$fixture_mode" != shared-live ]]; then manager_legacy_pid="$manager_pid"; fi
 			}
@@ -200,6 +274,9 @@ EOF
 			service_setup_find_legacy_cli() { :; }
 			service_setup_shell() { return 1; }
 			service_setup_as_account() {
+				if [ "$1:$2:$3:$5" = "fixture:$BOOTSTRAP_NODE_COMMAND:-e:$PWD/home/.pm2/dump.pm2" ]; then
+					shift; "$@"; return $?
+				fi
 				[ "$1:$2:$3:$4" = 'fixture:rm:-f:--' ] &&
 					[ "$5" = "$PWD/home/.pm2/dump.pm2" ] && [ "$6" = "$5.bak" ] || return 97
 				command rm -f -- "$5" "$6"
@@ -217,8 +294,16 @@ EOF
 				esac
 			}
 			service_setup_legacy_pm2() { service_setup_pm2_as_user "$@"; }
-			service_setup_pm2_startup() { [ "$1" = unstartup ] && touch unit-removed; }
-			systemctl() { [ "$*" = daemon-reload ]; }
+			service_setup_pm2_startup() {
+				[[ "$fixture_mode" != saved-* ]] && [ "$1" = unstartup ] && touch unit-removed
+			}
+			systemctl() {
+				case "$*" in
+					'disable --now pm2-fixture.service') [[ "$fixture_mode" = saved-* ]] && touch unit-disabled ;;
+					daemon-reload) return 0 ;;
+					*) return 97 ;;
+				esac
+			}
 			upgrade_as_user() {
 				case "$1" in
 					env) [ "$5 $6 $7 $8 $9" = "uninstall --global --prefix $prefix pm2" ] &&
@@ -227,15 +312,18 @@ EOF
 					*) return 97 ;;
 				esac
 			}
-			# Only the fake startup callback can remove the unit.
+			# Simulate legacy unit removal without writing to /etc.
 			rm() {
+				if [ "$*" = '-- /etc/systemd/system/pm2-fixture.service' ] && [ -e unit-disabled ]; then
+					touch unit-removed; return $?
+				fi
 				for arg; do
 					if [[ "$arg" = /* && "$arg" != "$CHINACHU_DIR/"* ]]; then exit 97; fi
 				done
 				command rm "$@"
 			}
 			: > calls
-			rm -f unit-removed daemon-killed
+			rm -f unit-removed unit-disabled daemon-killed
 			prefix="$NAVE_DIR/installed/26.13.0"
 			pkg="$prefix/lib/node_modules/pm2"
 			mkdir -p "$pkg/bin" home/.local/bin home/.pm2
@@ -250,6 +338,7 @@ EOF
 			echo "$initial_active" > active
 			echo "$initial_saved" > home/.pm2/dump.pm2
 			echo "$initial_backup" > home/.pm2/dump.pm2.bak
+			printf 'logrotate settings\n' > home/.pm2/module_conf.json
 			mkdir -p data recorded log
 			for artifact in config.json data/recorded.json recorded/example.ts log/operator external-pm2; do
 				printf '%s\n' "$artifact" > "$artifact"
@@ -259,7 +348,8 @@ EOF
 			else
 				service_setup_remove local
 			fi
-		`, scenario.mode, JSON.stringify(scenario.active), JSON.stringify(scenario.saved), JSON.stringify(scenario.backup || []));
+		`, scenario.mode, JSON.stringify(scenario.active), JSON.stringify(scenario.saved),
+			JSON.stringify(scenario.backup === undefined ? [] : scenario.backup));
 		const {mode, refused} = scenario;
 		assert.equal(result.status, refused ? 1 : 0, mode + ': ' + result.stdout + result.stderr);
 		if (refused) assert.match(result.stderr, refused);
@@ -288,14 +378,116 @@ EOF
 		assert.deepEqual(read('active'), []);
 		assert.equal(exists('daemon-killed'), mode === 'legacy', mode);
 		assert.equal(exists('unit-removed'), mode !== 'external', mode);
-		assert.equal(calls.includes('save --force'), mode !== 'saved-only');
-		for (const file of ['home/.pm2/dump.pm2', 'home/.pm2/dump.pm2.bak']) {
+		if (mode.startsWith('saved-')) assert.deepEqual(calls, ['confirm'], mode);
+		else assert(calls.includes('save --force'), mode);
+		for (const [file, expected] of [['home/.pm2/dump.pm2', scenario.expectedSaved],
+			['home/.pm2/dump.pm2.bak', scenario.expectedBackup]]) {
 			if (mode === 'saved-only') assert(!exists(file));
-			else assert.deepEqual(read(file), []);
+			else assert.deepEqual(read(file), expected || []);
 		}
+		assert.equal(fs.readFileSync(path.join(root, 'home/.pm2/module_conf.json'), 'utf8'), 'logrotate settings\n');
 		assert(!exists('.nave/pm2'));
 		assert(!fs.lstatSync(path.join(root, '.nave/pm2-cli'), {throwIfNoEntry: false}));
 		assert(!fs.lstatSync(path.join(root, 'home/.local/bin/pm2'), {throwIfNoEntry: false}));
+	}
+
+	for (const first of ['local', 'root']) {
+		const isolated = fixture(t);
+		const second = first === 'local' ? 'root' : 'local';
+		const oldNode = path.join(isolated, '.nave/installed/24.20.0/bin/node');
+		const local = apps(isolated).map((entry, index) => ({...entry, pid: 2147483610 + index,
+			pm2_env: {...entry.pm2_env, exec_interpreter: first === 'root' ? oldNode : '.nave/node'}}));
+		const rootApps = apps(isolated).map((entry, index) => ({...entry, pid: 2147483620 + index,
+			pm2_env: {...entry.pm2_env, exec_interpreter: first === 'local' ? oldNode : '.nave/node'}}));
+		const result = shell(isolated, String.raw`
+			set -e
+			first="$1"; second="$2"; local_apps="$3"; root_apps="$4"
+			UPGRADE_USER=local; SERVICE_SETUP_LOCAL_USER=local
+			id() { stat -c %u "$CHINACHU_DIR"; }
+			installer_lifecycle_lock() { :; }
+			service_setup_guard_activity() { :; }
+			confirm_installer_action() { :; }
+			chinachu_installer_node_ready() { :; }
+			service_setup_read_unit() { :; }
+			service_setup_user_home() { printf '%s/%s\n' "$CHINACHU_DIR" "$1"; }
+			service_setup_read_manager() {
+				manager_active=$(cat "$1/active")
+				manager_legacy_pid=''; manager_pid=''
+				if [ "$manager_active" != '[]' ]; then manager_pid=2147483646; fi
+				service_setup_read_saved "$CHINACHU_DIR/$1"
+			}
+			service_setup_chinachu_pids() {
+				"$BOOTSTRAP_NODE_COMMAND" -e '
+					const fs = require("fs");
+					for (const file of ["local/active", "root/active"]) {
+						for (const item of JSON.parse(fs.readFileSync(file))) console.log(item.pid);
+					}
+				'
+				if [ -e orphan ]; then printf '2147483600\n'; fi
+			}
+			service_setup_pm2_as_user() {
+				local account="$1"; shift
+				case "$1" in
+					jlist) cat "$account/active" ;;
+					delete)
+						printf '%s:%s\n' "$account" "$*" >> calls
+						printf '[]\n' > "$account/active" ;;
+					save)
+						printf '%s:%s\n' "$account" "$*" >> calls
+						cp "$account/.pm2/dump.pm2" "$account/.pm2/dump.pm2.bak"
+						cp "$account/active" "$account/.pm2/dump.pm2" ;;
+					*) return 97 ;;
+				esac
+			}
+			upgrade_as_user() {
+				local target
+				for target; do :; done
+				[ "$1" = rm ] && [[ "$target" = "$CHINACHU_DIR/"* ]] && "$@"
+			}
+			grep() {
+				[ "$1" != -rFl ] && command grep "$@"
+			}
+			systemctl() { return 97; }
+			: > calls
+			mkdir -p data "$NAVE_DIR/installed/24.20.0" local/.pm2 root/.pm2
+			printf '# Chinachu managed PM2\n' > "$NAVE_DIR/pm2"
+			printf '%s\n' "$local_apps" > local/active
+			printf '%s\n' "$root_apps" > root/active
+			for account in local root; do
+				cp "$account/active" "$account/.pm2/dump.pm2"
+				cp "$account/active" "$account/.pm2/dump.pm2.bak"
+			done
+			common_pid=data/chinachu-operator.pid
+			"$BOOTSTRAP_NODE_COMMAND" -p 'JSON.parse(require("fs").readFileSync(process.argv[1]))[0].pid' "$second/active" > "$common_pid"
+			cp "$common_pid" common-pid-original
+			cp "$second/active" remaining-active
+			service_setup_remove "$first"
+			[ "$(cat "$first/active" "$first/.pm2/dump.pm2" "$first/.pm2/dump.pm2.bak")" = "$(printf '[]\n[]\n[]')" ]
+			cmp "$second/active" remaining-active
+			cmp "$second/.pm2/dump.pm2" remaining-active
+			cmp "$second/.pm2/dump.pm2.bak" remaining-active
+			cmp "$common_pid" common-pid-original
+			[ -e "$NAVE_DIR/pm2" ]
+			[ -d "$NAVE_DIR/installed/24.20.0" ]
+			if grep -q "^$second:" calls; then exit 97; fi
+			echo first-removed
+
+			touch orphan
+			if service_setup_remove "$second"; then exit 98; fi
+			[ -e "$common_pid" ]
+			[ -e "$NAVE_DIR/pm2" ]
+			rm orphan
+			service_setup_remove "$second"
+			[ ! -e "$common_pid" ]
+			[ ! -e "$NAVE_DIR/pm2" ]
+			[ ! -d "$NAVE_DIR/installed/24.20.0" ]
+			echo last-removed
+		`, first, second, JSON.stringify(local), JSON.stringify(rootApps));
+		assert.equal(result.status, 0, first + ': ' + result.stdout + result.stderr);
+		assert.match(result.stdout, /他方の PM2 が参照しているため、共通の旧実行環境を保持/);
+		assert.match(result.stdout, /first-removed/);
+		assert.match(result.stdout, /last-removed/);
+		assert.match(result.stderr, /Chinachu プロセスが残っています: 2147483600/);
 	}
 });
 

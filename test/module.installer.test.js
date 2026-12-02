@@ -100,7 +100,7 @@ describe('Installer bootstrap', function() {
 			assert.doesNotMatch(menu.stdout, /^\d+\) FFmpeg/m);
 
 			const orderSourceable = writeSourceableLauncher(orderFixture);
-			// Fail on any attempt by Full to load PM2 management.
+			// Non-interactive Full must not load PM2 management.
 			fs.writeFileSync(path.join(orderFixture, 'lib/service-setup.sh'), 'echo unexpected-pm2 >> "$ORDER_LOG"; return 1\n');
 			for (const [ffmpeg, verify, status, events] of [
 				[1, 0, 1, ['packages']],

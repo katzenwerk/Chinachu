@@ -2,7 +2,7 @@
 
 ## Installing and Updating Chinachu
 
-Fixed PM2 management issues introduced in thorn.34-44 with the move to Node.js 26.
+Fixed PM2 management issues introduced with the move to Node.js 26 in thorn.34 and affecting releases through thorn.44.
 
 **If you are already running Chinachu with PM2, we recommend re-registering the services after updating, even if everything appears to be working normally.**
 
@@ -12,15 +12,26 @@ When no recordings are in progress or about to start:
 2. Select **3. Remove / Cleanup**.
 3. Select **1. Setup / Repair**.
 
-If prompted to run `./chinachu installer full`, follow the instructions and then return to Setup / Repair.
+If prompted to run `./chinachu installer full`, exit the menu and run Full. Press **Enter** at the end of Full to continue directly to PM2 setup.
 
-Your existing settings, recordings, and logs will be preserved.
+Your existing settings, recordings, logs, and log rotation settings will be preserved.
 
-Chinachu now uses an externally installed PM2 instead of maintaining its own internal PM2 installation.
+Chinachu now uses an externally installed PM2 instead of maintaining its own internal PM2 installation, restoring service management through standard PM2 commands.
+
+After a successful interactive Full, the Installer asks whether to set up PM2. Choose **n** if you manage Operator and WUI through systemd or another service manager.
+
+After successful PM2 setup or repair, the Installer offers to install `pm2-logrotate` if it is not already installed. Installation is recommended and selected by default. Existing log rotation settings are preserved.
 
 ## Series Management
 
 - Japanese Wikipedia dictionary updates now work without Python. Existing dictionary data, downloads, and update progress are kept.
+- Show series identifiers such as `TID` and `BG` in reservation and recorded-result lists, and a Ⓢ indicator on recording cards and upcoming reservations on Home. Selecting Ⓢ opens the associated series and, when the episode is confirmed, the corresponding episode.
+- Extend the Home recording-card context menu to match Recorded Results, allowing users to open the associated series and correct series and episode associations.
+
+## Recording Filenames
+
+- Add an optional setting to use confirmed series titles, episode numbers, and subtitles in filenames at recording start. Disabled by default. Fall back to EPG-based naming if the filename exceeds 255 bytes, including the extension and any `【録画中】` prefix.
+- Add bulk filename cleanup across all series after file location checks and path repairs in Cleaner. Preview and apply the proposed changes, skipping filenames that exceed 255 bytes including the extension.
 
 ## Tests
 

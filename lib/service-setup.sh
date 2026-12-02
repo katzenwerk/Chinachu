@@ -558,6 +558,41 @@ service_setup_plan () {
   done
 }
 
+service_setup_remove_saved_chinachu () {
+  local home remaining
+  home=$(service_setup_user_home "$manager_user") || return 1
+  remaining=$("$BOOTSTRAP_NODE_COMMAND" -e '
+    const lists = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    process.stdout.write(JSON.stringify(lists.map(list => list.filter(item =>
+      !["chinachu-operator", "chinachu-wui"].includes(item.name)))));
+  ' <<< "[$manager_saved,$manager_backup]") || return 1
+  if [ "$remaining" = '[[],[]]' ]; then
+    service_setup_as_account "$manager_user" rm -f -- "$home/.pm2/dump.pm2" "$home/.pm2/dump.pm2.bak"
+    return $?
+  fi
+
+  # Keep each dump's entries, using read_saved's fallback for a damaged dump.
+  service_setup_as_account "$manager_user" "$BOOTSTRAP_NODE_COMMAND" -e '
+    const fs = require("fs"), path = require("path");
+    const [primary, backup] = JSON.parse(fs.readFileSync(0, "utf8"));
+    const dump = process.argv[1];
+    for (const [file, list] of [[dump + ".bak", backup], [dump, primary]]) {
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (!stat.isFile()) process.exit(1);
+      const directory = fs.mkdtempSync(file + ".chinachu-");
+      const replacement = path.join(directory, "dump");
+      try {
+        fs.writeFileSync(replacement, JSON.stringify(list) + "\n", { mode: stat.mode & 0o777 });
+        fs.chmodSync(replacement, stat.mode & 0o777);
+        fs.renameSync(replacement, file);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  ' "$home/.pm2/dump.pm2" <<< "$remaining"
+}
+
 service_setup_unregister () {
   local names saved fallback home unit remaining old_pid="$manager_legacy_pid" pid_before="$manager_pid" rc=0 attempt
   local replace_unit="$setup_replace_unit" pm2=service_setup_pm2_as_user startup_cli=''
@@ -572,9 +607,6 @@ service_setup_unregister () {
   if [ -n "$names$old_pid" ]; then service_setup_guard_activity || return 1; fi
   if [ -n "$old_pid" ] && service_setup_find_legacy_cli >/dev/null 2>&1; then
     pm2=service_setup_legacy_pm2 startup_cli=legacy
-  elif [ -z "$manager_pid" ] && service_setup_find_legacy_cli >/dev/null 2>&1 &&
-       ! service_setup_shell "$manager_user" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
-    startup_cli=legacy
   fi
   if [ -n "$names" ]; then "$pm2" "$manager_user" delete $names || return 1; fi
   $setup_dedicated || return 0
@@ -586,15 +618,7 @@ service_setup_unregister () {
       # PM2 owns the saved lists; saving twice replaces the previous fallback too.
       "$pm2" "$manager_user" save --force && "$pm2" "$manager_user" save --force || return 1
     else
-      # Do not start a stopped daemon just to remove Chinachu-only saved lists.
-      # Do not remove saved entries for any other application or module.
-      "$BOOTSTRAP_NODE_COMMAND" -e '
-        const lists = JSON.parse(require("fs").readFileSync(0, "utf8"));
-        if (!lists.flat().every(x => ["chinachu-operator", "chinachu-wui"].includes(x?.name))) process.exit(1);
-      ' <<< "[$manager_saved,$manager_backup]" || {
-        service_setup_error '停止中の共有 PM2 保存一覧を管理者が確認してください。'; return 1; }
-      home=$(service_setup_user_home "$manager_user") || return 1
-      service_setup_as_account "$manager_user" rm -f -- "$home/.pm2/dump.pm2" "$home/.pm2/dump.pm2.bak" || return 1
+      service_setup_remove_saved_chinachu || return 1
     fi
   fi
   if $setup_replace_unit || [ -n "$old_pid" ]; then
@@ -610,8 +634,7 @@ service_setup_unregister () {
     home=$(service_setup_user_home "$manager_user") || return 1
     if [ -n "$unit" ]; then
       service_setup_standard_unit "$manager_user" "$home" <<< "$unit" || return 1
-      if [ -n "$manager_pid" ] || [ "$startup_cli" = legacy ] ||
-         service_setup_shell "$manager_user" "$SERVICE_SETUP_EXTERNAL_CLI"'find_pm2 >/dev/null'; then
+      if [ -n "$manager_pid" ]; then
         service_setup_pm2_startup unstartup "$startup_cli" || return 1
       else
         systemctl disable --now "pm2-$manager_user.service" &&
@@ -651,7 +674,8 @@ service_setup_start_stopped () (
 )
 
 service_setup_cleanup_pm2 () {
-  local home user unit prefix cli target link dir proc exe states='' units='' old_pending=false
+  local home user unit prefix cli target link dir proc exe pid states='' units='' old_pending=false
+  local removed_user="${1:-}" other_active='[]'
   local -a packages=("$NAVE_DIR"/installed/*/lib/node_modules/pm2/package.json)
   local -a old_nodes=("$NAVE_DIR"/installed/24.*)
   local -a remove_nodes=()
@@ -664,8 +688,17 @@ service_setup_cleanup_pm2 () {
   # Check both standard PM2 accounts before removing shared checkout files.
   for user in "$SERVICE_SETUP_LOCAL_USER" root; do
     local manager_active manager_saved manager_backup manager_legacy_pid manager_pid
-    service_setup_read_manager "$user" repair && [ -z "$manager_legacy_pid" ] || return 1
+    service_setup_read_manager "$user" repair || return 1
     unit=$(service_setup_read_unit "$user") || return 1
+    if [ -n "$removed_user" ] && [ "$user" != "$removed_user" ]; then
+      # The other account can still be using the shared runtime.
+      if [ -n "$manager_legacy_pid" ] || [[ "$unit" = *"$NAVE_DIR/"* ]] ||
+         service_setup_legacy_references runtime <<< "[$manager_active,$manager_saved,$manager_backup]"; then
+        return 2
+      fi
+      other_active="$manager_active"
+    fi
+    [ -z "$manager_legacy_pid" ] || return 1
     if [[ "$unit" = *"$NAVE_DIR/"* ]] ||
        service_setup_legacy_references <<< "[$manager_active,$manager_saved,$manager_backup]"; then
       service_setup_error "$user の PM2 に旧実行環境の参照が残っています。"
@@ -700,7 +733,11 @@ service_setup_cleanup_pm2 () {
         fi
         for proc in /proc/[0-9]*/exe; do
           exe=$(readlink -- "$proc" 2>/dev/null) || continue
-          if [[ "$exe" = "$dir/"* ]]; then break; fi
+          if [[ "$exe" = "$dir/"* ]]; then
+            pid=${proc#/proc/}
+            if service_setup_json_has_pid "${pid%/exe}" <<< "$other_active"; then return 2; fi
+            break
+          fi
           exe=''
         done
         if [[ "$exe" = "$dir/"* ]]; then
@@ -877,10 +914,12 @@ service_setup_show_status () {
 }
 
 service_setup_logrotate () (
-  local choice user active names
-  printf '\nログローテーションの管理先\n1) Local PM2（%s）\n2) Root PM2\n0) 戻る\n' "$SERVICE_SETUP_LOCAL_USER"
-  [ -t 0 ] && read -r -p '> ' choice || return 1
-  case "$choice" in 1) user="$SERVICE_SETUP_LOCAL_USER" ;; 2) user=root ;; 0|'') return 0 ;; *) return 1 ;; esac
+  local choice user="${1:-}" active names
+  if [ -z "$user" ]; then
+    printf '\nログローテーションの管理先\n1) Local PM2（%s）\n2) Root PM2\n0) 戻る\n' "$SERVICE_SETUP_LOCAL_USER"
+    [ -t 0 ] && read -r -p '> ' choice || return 1
+    case "$choice" in 1) user="$SERVICE_SETUP_LOCAL_USER" ;; 2) user=root ;; 0|'') return 0 ;; *) return 1 ;; esac
+  fi
   service_setup_daemon_pid "$user" >/dev/null || { service_setup_error "PM2 が停止しています。先に設定・修復を行ってください。"; return 1; }
   service_setup_read_manager "$user" && service_setup_check_startup "$user" || return 1
   active="$manager_active"
@@ -898,7 +937,7 @@ service_setup_logrotate () (
     return 0
   fi
   printf 'pm2-logrotate は %s の PM2 全体のログに作用します。\n' "$user"
-  confirm_installer_action 'pm2-logrotate を導入しますか？' || return 0
+  confirm_installer_action 'pm2-logrotate を導入しますか？' y || return 0
   installer_lifecycle_lock && service_setup_pm2_as_user "$user" install pm2-logrotate &&
     service_setup_read_manager "$user" && service_setup_has_logrotate online <<< "$manager_active" || {
     service_setup_error "pm2-logrotate の稼働を確認できません。"; return 1; }
@@ -908,16 +947,22 @@ service_setup_repair () (
   local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]' manager_backup='[]'
   local manager_pid='' manager_legacy_pid='' online_names=''
   local setup_dedicated setup_replace_unit setup_refresh_backup setup_stopped manager_saved_damaged
+  local installer_lock
   [ "$(stat -c %u -- "$CHINACHU_DIR")" = "$(id -u "$UPGRADE_USER")" ] ||
     { service_setup_error "Chinachu の所有者として実行してください。"; return 1; }
   installer_lifecycle_lock && service_setup_registration_ready || return 1
   service_setup_prepare_manager "${1^^}" && service_setup_plan repair || return 1
   service_setup_apply || return 1
   installer_success "PM2 の設定・修復が完了しました。"
+  if [ -t 0 ]; then
+    exec {installer_lock}<&-
+    service_setup_logrotate "$manager_user" || installer_warning "ログローテーションの設定は完了していません。"
+  fi
 )
 
 service_setup_cleanup_result () {
-  local home unit names pids file dir result=0 allow_cleanup="${1:-true}"
+  local home unit names pids pid file result=0 allow_cleanup="${1:-true}"
+  local other_user=root other_active='[]' remaining_pids=''
   printf '\n解除・整理の最終点検（%s）\n' "$manager_user"
   if service_setup_read_manager "$manager_user" cleanup; then
     names="$(service_setup_chinachu_names <<< "$manager_active") $(service_setup_chinachu_names <<< "$manager_saved") $(service_setup_chinachu_names <<< "$manager_backup")"
@@ -926,27 +971,35 @@ service_setup_cleanup_result () {
       result=1
     else
       installer_success "Chinachu の稼働登録・主保存・予備保存なし"
-      # PID files belonging to these removed registrations are no longer used.
-      # Only remove known names when no process of this checkout remains.
       pids=$(service_setup_chinachu_pids) || result=1
-      if [ "$result" = 0 ] && [ -z "$pids" ]; then
+      [ "$manager_user" != root ] || other_user="$SERVICE_SETUP_LOCAL_USER"
+      other_active=$(service_setup_read_manager "$other_user" cleanup && printf '%s' "$manager_active") || other_active='[]'
+      for pid in $pids; do
+        service_setup_json_has_pid "$pid" <<< "$other_active" ||
+          remaining_pids="${remaining_pids:+$remaining_pids }$pid"
+      done
+      if [ -n "$remaining_pids" ]; then
+        installer_warning "Chinachu プロセスが残っています: $remaining_pids"; result=1
+      fi
+      if [ "$result" = 0 ]; then
         home=$(service_setup_user_home "$manager_user") || return 1
         for file in "$CHINACHU_DIR"/data/chinachu-{operator,wui}.pid "$CHINACHU_DIR"/data/chinachu-{operator,wui}-[0-9]*.pid "$home"/.pm2/pids/chinachu-{operator,wui}-[0-9]*.pid; do
           [ -f "$file" ] && [ ! -L "$file" ] || continue
           [[ "${file##*/}" =~ ^chinachu-(operator|wui)(-[0-9]+)?[.]pid$ ]] || continue
+          # The checkout-wide PID files can still belong to the other account.
+          if [[ "$file" = "$CHINACHU_DIR/"* ]] && [ -n "$pids" ]; then continue; fi
           if ! $allow_cleanup; then installer_warning "PID ファイルを保持: $file"; result=1; continue; fi
           # Do not remove a PID file still referring to a live Chinachu app.
-          local pid=''
+          pid=''
           read -r pid < "$file" || :
           if [[ "$pid" =~ ^[0-9]+$ ]] && [ -d "/proc/$pid" ] &&
              [[ "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" = *app-operator.js* || "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" = *app-wui.js* ]]; then
+            if service_setup_json_has_pid "$pid" <<< "$other_active"; then continue; fi
             installer_warning "使用中の PID ファイルを保持: $file"; result=1; continue
           fi
           if [[ "$file" = "$CHINACHU_DIR/"* ]]; then upgrade_as_user rm -- "$file" || result=1
           else service_setup_as_account "$manager_user" rm -- "$file" || result=1; fi
         done
-      elif [ -n "$pids" ]; then
-        installer_warning "Chinachu プロセスが残っています: $pids"; result=1
       fi
     fi
     if [ -n "$manager_legacy_pid" ]; then installer_warning "旧 PM2 デーモンが残っています。"; result=1
@@ -958,6 +1011,12 @@ service_setup_cleanup_result () {
     if [[ "$unit" = *"$NAVE_DIR/"* ]]; then installer_warning "旧 PM2 の自動起動設定が残っています。"; result=1
     elif [ -n "$unit" ]; then printf '外部 PM2 の自動起動設定を保持しました。\n'; fi
   else result=1; fi
+  printf '録画・設定・ログ、外部 PM2 本体とログローテーションの設定は削除対象外です。\n'
+  return "$result"
+}
+
+service_setup_cleanup_runtime_result () {
+  local home file dir result=0
   home=$(service_setup_user_home "$SERVICE_SETUP_LOCAL_USER") || return 1
   for file in "$NAVE_DIR/pm2" "$NAVE_DIR/pm2-cli" "$NAVE_DIR"/installed/*/lib/node_modules/pm2/package.json; do
     if [[ "$file" = "$NAVE_DIR"/installed/24.*/* ]] && ! chinachu_installer_node_ready; then continue; fi
@@ -974,7 +1033,6 @@ service_setup_cleanup_result () {
       installer_warning "旧 Node.js が残っています: $dir"; result=1
     fi
   done
-  printf '録画・設定・ログ、外部 PM2 本体とログローテーションの設定は削除対象外です。\n'
   return "$result"
 }
 
@@ -993,10 +1051,17 @@ service_setup_remove () (
     service_setup_error "解除処理が完了していません。上記の結果を確認してから再実行してください。"
     return 1
   fi
-  if $setup_dedicated; then
-    service_setup_cleanup_pm2 || result=1
-  fi
   service_setup_cleanup_result || result=1
+  if [ "$result" = 0 ] && $setup_dedicated; then
+    rc=0
+    service_setup_cleanup_pm2 "$manager_user" || rc=$?
+    if [ "$rc" = 2 ]; then
+      printf '他方の PM2 が参照しているため、共通の旧実行環境を保持しました。\n'
+    else
+      service_setup_cleanup_runtime_result || result=1
+      if [ "$rc" != 0 ]; then result=1; fi
+    fi
+  fi
   [ "$result" = 0 ] || { service_setup_error "整理できなかった項目を確認してください。"; return 1; }
   installer_success "Chinachu の PM2 登録の解除・整理が完了しました。"
 )

@@ -143,13 +143,25 @@ chinachu_installer () {
   esac
 }
 
-chinachu_installer_auto_full () (
-  local stage='' node_needed=false
-  local UPGRADE_USER BOOTSTRAP_RUNTIME_USER_OVERRIDE
+chinachu_installer_auto_full () {
   if [ "$(id -u)" -ne 0 ]; then
     sudo -- "$CHINACHU_DIR/chinachu" installer full "$@"
     return $?
   fi
+
+  # Release the runtime installation lock before PM2 setup takes its own lock.
+  chinachu_installer_prepare_full "$@" || return $?
+  [ -t 0 ] || return 0
+  if confirm_installer_action 'PM2でサービスを管理しますか？' y; then
+    chinachu_installer_pm2_service repair
+  else
+    printf '\nsystemd などで管理する場合は、Operator と WUI のサービスを設定して起動してください。\n'
+  fi
+}
+
+chinachu_installer_prepare_full () (
+  local stage='' node_needed=false
+  local UPGRADE_USER BOOTSTRAP_RUNTIME_USER_OVERRIDE
   installer_step 1 6 "事前確認"
   UPGRADE_USER=$(detect_installer_user) && [ "$UPGRADE_USER" != root ] ||
     { upgrade_error "インストールを行う一般ユーザーを特定できません。"; return 1; }
@@ -185,7 +197,6 @@ chinachu_installer_auto_full () (
   installer_step 6 6 "実行環境の検証"
   chinachu_installer_verify ffmpeg-checked || return 1
   installer_success "Chinachu のインストール・修復が完了しました。"
-  printf '\nPM2 によるサービス管理は任意です。必要に応じてインストーラーの項目 6 で設定してください。\n'
   chinachu_auth_setup_hint "$BOOTSTRAP_RUNTIME_USER"
 )
 
@@ -673,11 +684,12 @@ print_repository_ffmpeg_paths () {
 }
 
 confirm_installer_action () {
-  local answer
+  local answer default="${2:-n}" choices='[y/N]'
 
   [ -t 0 ] || return 1
-  read -r -p "$1 [y/N] " answer || return 1
-  case "$answer" in
+  if [ "$default" = y ]; then choices='[Y/n]'; fi
+  read -r -p "$1 $choices " answer || return 1
+  case "${answer:-$default}" in
     y | Y | yes | YES ) return 0 ;;
     * ) return 1 ;;
   esac
