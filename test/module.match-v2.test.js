@@ -109,6 +109,7 @@ describe('Match v2 writer and migration', function () {
 		const saved = persisted.find(entry => entry.recording?.recordedId === 'recorded-a');
 		assert.equal(saved.recordedDurationSeconds, recorded.recordedDurationSeconds);
 		assert.deepStrictEqual(saved.savedTsAnalysis, { schemaVersion: 1, status: 'complete', file: { path: '/fixture/a.m2ts' } });
+		assert.equal(recorded.savedTsAnalysis.registeredPath, '/fixture/a.m2ts');
 		assert.equal(saved.ruleUid, 'rule-a');
 		assert.equal(results.find(entry => entry.recording?.recordedId === 'recorded-b').ruleUid, 'rule-b');
 	});
@@ -158,6 +159,15 @@ describe('Match v2 writer and migration', function () {
 
 	it('reads the ledgers in handoff order under the common lock and preserves concurrent deletion history', function () {
 		const latest = [v2({ deletion: { deletedAt: nowMs - 1000, reason: 'manual' } })];
+		const oldPath = '/fixture/legacy.m2ts';
+		const legacyDeletion = { deletedAt: nowMs - 1000, reason: 'manual' };
+		const legacyReserve = {
+			...base, id: 'legacy-recorded', channel: { id: 'channel-legacy' },
+			cleanupState: 'deleted', deletedAt: legacyDeletion.deletedAt, cleanupReason: legacyDeletion.reason
+		};
+		const mixed = Object.freeze(v2({
+			key: matching.makeCanonicalKey(legacyReserve), recorded: oldPath, recording: {}, reserve: legacyReserve
+		}));
 		const handoff = { ...base, id: 'handoff', channel: { id: 'channel-handoff' }, recorded: '/fixture/handoff.m2ts' };
 		let recording = [handoff];
 		let recorded = [{ ...base, recorded: '/fixture/a.m2ts' }];
@@ -181,7 +191,7 @@ describe('Match v2 writer and migration', function () {
 					recording = [];
 					return snapshot;
 				}
-				return JSON.parse(JSON.stringify(latest));
+				return JSON.parse(JSON.stringify(latest)).concat(mixed);
 			},
 			writeArrayAtomic(file, value) {
 				assert.equal(locked, true);
@@ -210,6 +220,12 @@ describe('Match v2 writer and migration', function () {
 		]);
 		assert.deepStrictEqual(saved.find(entry => entry.key === key).deletion, latest[0].deletion);
 		assert.equal(saved.find(entry => entry.key === matching.makeCanonicalKey(handoff)).status, 'RECORDED');
+		const legacyRow = saved.find(entry => entry.key === mixed.key);
+		assert.deepStrictEqual(legacyRow.deletion, legacyDeletion);
+		assert.deepStrictEqual(legacyRow.recording, { recordedId: legacyReserve.id });
+		assert.equal(legacyRow.ruleUid, legacyReserve.ruleUid);
+		assert.equal(Object.hasOwn(legacyRow, 'recorded'), false);
+		assert.equal(mixed.recorded, oldPath);
 		assert.throws(() => matching.writeMatchLedgerLocked({
 			output: '/fixture/match.json',
 			reservationStore: { withLock() { throw new Error('fixture lock failed'); } }
@@ -235,6 +251,24 @@ describe('Match v2 writer and migration', function () {
 			recordingList: [{ ...base }],
 			nowMs
 		})[0].deletion, null);
+
+		const wrongId = { ...base, id: 'other-recording' };
+		const matchingAlias = { ...wrongId, origId: base.id };
+		const cases = [
+			['same key with a different ID', v2(), [wrongId], [], 'recorded-missing'],
+			['key and ID on different candidates', v2(), [wrongId, wrongCanonical], [], 'recorded-missing'],
+			['ID alias after conflicting candidates', v2(), [wrongCanonical, wrongId, matchingAlias, matchingAlias], [], null],
+			['candidate without a key', v2(), [{ id: base.id }], [], null],
+			['candidate without an ID', v2(), [{ ...base, id: undefined }], [], null],
+			['entry without a key', v2({ key: '' }), [wrongCanonical], [], null],
+			['malformed legacy key is treated as absent', v2({ key: '', program: { ...base, seconds: 0.5 } }), [wrongCanonical], [], null],
+			['entry without a recording ID', v2({ recording: {} }), [], [], null],
+			['active recording after a conflicting recorded row', v2(), [wrongId], [matchingAlias], null]
+		];
+		for (const [description, entry, recordedList, recordingList, reason] of cases) {
+			const [output] = matchV2.markRecordedMissing([entry], recordedList, { recordedReadOk: true, nowMs, recordingList });
+			assert.equal(output.deletion?.reason ?? null, reason, description);
+		}
 	});
 
 	it('converts mixed legacy data once, preserves explicit deletion and keeps the original backup', function () {

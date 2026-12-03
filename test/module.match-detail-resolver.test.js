@@ -144,8 +144,10 @@ describe('Match detail resolver', function() {
 		const legacyOnly = resolver.resolveMatchDetail(legacy, {});
 		assert.strictEqual(legacyOnly.resolution.source, 'match');
 		assert.strictEqual(legacyOnly.program.recorded, undefined);
+		legacyOnly.program.channel.name = 'Edited channel';
+		assert.strictEqual(legacy.recordingResult.snapshot.channel.name, 'Channel A');
 
-		const resultDetail = resolver.resolveMatchDetail({
+		const entryWithAnalysis = {
 			key,
 			status: 'RECORDED',
 			recordingResult: {
@@ -156,13 +158,23 @@ describe('Match detail resolver', function() {
 				}
 			},
 			savedTsAnalysis: { registeredPath: '/fixture/result.ts', file: { path: '/fixture/fingerprint.ts' } }
-		}, {});
+		};
+		const resultDetail = resolver.resolveMatchDetail(entryWithAnalysis, {});
 		assert.strictEqual(resultDetail.resolution.source, 'match');
 		assert.strictEqual(resultDetail.program.snapshot.recorded, undefined);
 		assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.registeredPath, undefined);
 		assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
 		assert.strictEqual(resultDetail.program.savedTsAnalysis.registeredPath, undefined);
 		assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+		assert.strictEqual(resultDetail.match.savedTsAnalysis.registeredPath, undefined);
+
+		resultDetail.program.snapshot.savedTsAnalysis.file.path = '/fixture/edited-snapshot.ts';
+		resultDetail.program.savedTsAnalysis.file.path = '/fixture/edited-program.ts';
+		assert.strictEqual(resultDetail.match.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+		resultDetail.match.savedTsAnalysis.file.path = '/fixture/edited-match.ts';
+		assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/edited-program.ts');
+		assert.strictEqual(entryWithAnalysis.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+		assert.strictEqual(entryWithAnalysis.recordingResult.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
 	});
 
 	it('does not join another programme when neither canonical key nor a unique safe ID matches', function() {

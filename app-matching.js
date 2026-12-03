@@ -55,14 +55,6 @@ function getRetentionDays(config, name, defaultDays) {
 	return value;
 }
 
-function cloneJson(value) {
-	if (value == null || typeof value !== "object") {
-		return value;
-	}
-
-	return JSON.parse(JSON.stringify(value));
-}
-
 function getChannelId(program) {
 	var channel = program && program.channel || {};
 	return channel.id || program && program.channelId || "";
@@ -250,73 +242,55 @@ function isRecordedStatus(status) {
 	return status === "RECORDED" || status === "RECORDED_UNTRACKED";
 }
 
-function isClearlyDifferentRecording(oldEntry, newEntry) {
-	var oldValue = matchDetailResolver.normalizeMatchEntry(oldEntry);
-	var newValue = matchDetailResolver.normalizeMatchEntry(newEntry);
-	var oldId = (oldValue.recording || oldValue.fileMissing || {}).recordedId;
-	var newId = (newValue.recording || newValue.fileMissing || {}).recordedId;
-
-	return !!(oldId && newId && oldId !== newId);
-}
-
-function isSameRecordedEntry(oldEntry, newEntry) {
-	var oldValue = matchDetailResolver.normalizeMatchEntry(oldEntry);
-	var newValue = matchDetailResolver.normalizeMatchEntry(newEntry);
+function isSameRecordedEntry(oldValue, newValue) {
 	var oldId = (oldValue.recording || oldValue.fileMissing || {}).recordedId;
 	var newId = (newValue.recording || newValue.fileMissing || {}).recordedId;
 
 	return !!(oldValue.key && newValue.key && oldValue.key === newValue.key && oldId && newId && oldId === newId);
 }
 
-function canRecoverRecordedMissing(oldEntry, newEntry, options) {
-	var oldValue = matchDetailResolver.normalizeMatchEntry(oldEntry);
-	return !!(oldValue.deletion && oldValue.deletion.reason === "recorded-missing" &&
-		options && options.recordedReadOk === true && isSameRecordedEntry(oldEntry, newEntry));
-}
-
-function preserveDeletion(oldEntry, newEntry, options) {
-	var oldValue = matchDetailResolver.normalizeMatchEntry(oldEntry);
-	var output;
-
-	if (!oldValue.deletion || Number(newEntry && newEntry.schemaVersion) !== matchV2.SCHEMA_VERSION) {
-		return newEntry;
-	}
-	if (canRecoverRecordedMissing(oldEntry, newEntry, options)) {
-		return newEntry;
-	}
-
-	output = Object.assign({}, newEntry);
-	output.deletion = cloneJson(oldValue.deletion);
-	return output;
-}
-
 function mergeOldNew(oldEntry, newEntry, logger, config, options) {
-	var missingFact = matchDetailResolver.normalizeMatchEntry(oldEntry).fileMissing;
-	if ((missingFact || matchDetailResolver.isExplicitDeletion(oldEntry)) && isClearlyDifferentRecording(oldEntry, newEntry)) return newEntry;
-	if (missingFact && !isClearlyDifferentRecording(oldEntry, newEntry) && !matchDetailResolver.sameRecordingTarget(missingFact, matchDetailResolver.normalizeMatchEntry(newEntry).recording)) return oldEntry;
+	var normalization = { includeAnalysis: false };
+	var oldValue = matchDetailResolver.normalizeMatchEntry(oldEntry, normalization);
+	var oldMissing = oldValue.fileMissing;
+	var oldDeletion = oldValue.deletion;
+	var explicitDeletion = oldDeletion && oldDeletion.reason !== "recorded-missing";
+	var bothRecorded = isRecordedStatus(oldEntry.status) && isRecordedStatus(newEntry && newEntry.status);
+	var newValue, differentRecording;
+	if (oldMissing || explicitDeletion || bothRecorded) {
+		newValue = matchDetailResolver.normalizeMatchEntry(newEntry, normalization);
+		var oldId = (oldValue.recording || oldMissing || {}).recordedId;
+		var newId = (newValue.recording || newValue.fileMissing || {}).recordedId;
+		differentRecording = oldId && newId && oldId !== newId;
+	}
+
+	if ((oldMissing || explicitDeletion) && differentRecording) return newEntry;
+	if (oldMissing && !matchDetailResolver.sameRecordingTarget(oldMissing, newValue.recording)) return oldEntry;
 	// Confirmed deletion is terminal for this recording, not for a later distinct recording.
-	if (matchDetailResolver.isExplicitDeletion(oldEntry) && !isClearlyDifferentRecording(oldEntry, newEntry)) {
+	if (explicitDeletion) {
 		var deletedEntry = Object.assign({}, oldEntry); delete deletedEntry.fileMissing; return deletedEntry;
 	}
-	var oldRuleUid = matchDetailResolver.normalizeMatchEntry(oldEntry).ruleUid;
 	if (Number(newEntry && newEntry.schemaVersion) === matchV2.SCHEMA_VERSION &&
-		!newEntry.ruleUid && oldRuleUid) {
-		newEntry = Object.assign({}, newEntry, { ruleUid: oldRuleUid });
+		!newEntry.ruleUid && oldValue.ruleUid) {
+		newEntry = Object.assign({}, newEntry, { ruleUid: oldValue.ruleUid });
 	}
 
-	if (isRecordedStatus(oldEntry.status) && isRecordedStatus(newEntry.status)) {
-		var oldDeletion = matchDetailResolver.normalizeMatchEntry(oldEntry).deletion;
+	if (bothRecorded) {
 		// A missing ledger reference cannot be recovered by a different recording ID.
-		if (oldDeletion && oldDeletion.reason === "recorded-missing" &&
-			isClearlyDifferentRecording(oldEntry, newEntry)) {
-			return oldEntry;
-		}
-		if (!isClearlyDifferentRecording(oldEntry, newEntry)) {
-			var continuedEntry = preserveDeletion(oldEntry, newEntry, options);
-			var oldMissing = matchDetailResolver.normalizeMatchEntry(oldEntry).fileMissing;
-			if (oldMissing && isSameRecordedEntry(oldEntry, continuedEntry)) {
-				continuedEntry = Object.assign({}, continuedEntry, { fileMissing: cloneJson(oldMissing) });
-			} else { delete continuedEntry.fileMissing; }
+		if (oldDeletion && oldDeletion.reason === "recorded-missing" && differentRecording) return oldEntry;
+		if (!differentRecording) {
+			var continuedEntry = newEntry;
+			var recoverMissing = oldDeletion && oldDeletion.reason === "recorded-missing" &&
+				options && options.recordedReadOk === true && isSameRecordedEntry(oldValue, newValue);
+			if (oldDeletion && !recoverMissing && Number(newEntry.schemaVersion) === matchV2.SCHEMA_VERSION) {
+				continuedEntry = Object.assign({}, newEntry, { deletion: oldDeletion });
+			}
+			if (oldMissing && isSameRecordedEntry(oldValue, newValue)) {
+				continuedEntry = Object.assign({}, continuedEntry, { fileMissing: oldMissing });
+			} else if (Object.hasOwn(continuedEntry, 'fileMissing')) {
+				continuedEntry = Object.assign({}, continuedEntry);
+				delete continuedEntry.fileMissing;
+			}
 			if (Number(continuedEntry.schemaVersion) === matchV2.SCHEMA_VERSION &&
 				oldEntry.status === "RECORDED" && continuedEntry.status === "RECORDED_UNTRACKED") {
 				continuedEntry = Object.assign({}, continuedEntry, { status: "RECORDED" });
@@ -325,8 +299,8 @@ function mergeOldNew(oldEntry, newEntry, logger, config, options) {
 		}
 
 		if (logger) {
-			logger("NEW_RECORDED_EVENT: " + (matchDetailResolver.normalizeMatchEntry(oldEntry).recording || {}).recordedId +
-				" -> " + (matchDetailResolver.normalizeMatchEntry(newEntry).recording || {}).recordedId);
+			logger("NEW_RECORDED_EVENT: " + (oldValue.recording || {}).recordedId +
+				" -> " + (newValue.recording || {}).recordedId);
 		}
 		return newEntry;
 	}
@@ -434,6 +408,7 @@ function buildMatchLedger(options) {
 	var recordingList = Array.isArray(options.recordingList) ? options.recordingList : [];
 	var recordingKeys = new Set(recordingList.map(makeCanonicalKey).filter(Boolean));
 	var reserves2All = Array.isArray(options.reserves2List) ? options.reserves2List : [];
+	var recordedReadOk = options.recordedReadOk === true;
 	var nowMs = safeInt(options.nowMs, Date.now());
 	var keepDays = safeInt(options.keepDays, DEFAULT_RETENTION_DAYS);
 	var keepMonths = safeInt(options.keepMonths, DEFAULT_KEEP_MONTHS);
@@ -605,24 +580,34 @@ function buildMatchLedger(options) {
 		var newEntry = windowByKey[key];
 
 		mergedByKey[key] = oldEntry ? mergeOldNew(oldEntry, newEntry, logger, config, {
-			recordedReadOk: options.recordedReadOk === true
+			recordedReadOk: recordedReadOk
 		}) : newEntry;
 	});
 
 	var results = Object.keys(mergedByKey).map(function (key) {
-		return matchDetailResolver.withoutRecordingPaths(mergedByKey[key]);
+		var entry = mergedByKey[key];
+		if (!recordedReadOk || typeof entry.recorded !== "string") return entry;
+		// A legacy recording path would otherwise hide the reserve during normalization.
+		var output = Object.assign({}, entry);
+		delete output.recorded;
+		return output;
 	}).filter(function (entry) {
 		return getMatchEntryStartMs(entry) >= keepCutoffMs;
 	}).sort(function (a, b) {
 		return getMatchEntryStartMs(a) - getMatchEntryStartMs(b);
 	});
 
-	results = matchV2.markRecordedMissing(results, recordedAll, {
-		recordedReadOk: options.recordedReadOk === true,
-		recordingList: recordingList,
-		nowMs: nowMs,
-		graceMs: options.recordedMissingGraceMs
-	});
+	if (recordedReadOk) {
+		// The v2 conversion also strips recording paths from the output.
+		results = matchV2.markRecordedMissing(results, recordedAll, {
+			recordedReadOk: true,
+			recordingList: recordingList,
+			nowMs: nowMs,
+			graceMs: options.recordedMissingGraceMs
+		});
+	} else {
+		results = results.map(matchDetailResolver.withoutRecordingPaths);
+	}
 
 	return {
 		results: results,

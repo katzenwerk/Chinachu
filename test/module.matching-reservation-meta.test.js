@@ -48,5 +48,23 @@ describe('Matching v2 reservation identity', function() {
 		assert.deepStrictEqual(rebuilt.recording, { recordedId: recorded.id });
 		assert.strictEqual(rebuilt.program, undefined);
 		assert.strictEqual(rebuilt.recordingResult, undefined);
+
+		const analysis = Object.freeze({ registeredPath: '/fixture/legacy.ts', file: { path: '/fixture/fingerprint.ts' } });
+		const snapshot = Object.freeze({ recorded: '/fixture/legacy.ts', savedTsAnalysis: analysis });
+		const legacy = Object.freeze({
+			key: matching.makeCanonicalKey(program), status: 'RECORDED', path: '/fixture/legacy.ts',
+			program: Object.freeze({ ...program, recorded: '/fixture/legacy.ts' }),
+			recordingResult: Object.freeze({ id: recorded.id, snapshot }), savedTsAnalysis: analysis
+		});
+		const [fallback] = ledger({ oldResults: [legacy], recordedReadOk: false });
+		assert.equal(fallback.status, 'RECORDED');
+		assert.equal(fallback.deletion, undefined);
+		assert.equal(fallback.path, undefined);
+		assert.equal(fallback.program.recorded, undefined);
+		assert.equal(fallback.recordingResult.snapshot.recorded, undefined);
+		assert.deepStrictEqual(fallback.recordingResult.snapshot.savedTsAnalysis, { file: analysis.file });
+		assert.deepStrictEqual(fallback.savedTsAnalysis, { file: analysis.file });
+		assert.equal(snapshot.recorded, '/fixture/legacy.ts');
+		assert.equal(analysis.registeredPath, '/fixture/legacy.ts');
 	});
 });
