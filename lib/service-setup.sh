@@ -273,7 +273,7 @@ service_setup_read_manager () {
         local unit candidates p parent relevant=false
         unit=$(service_setup_read_unit "$user") || return 1
         service_setup_read_saved "$home" || return 1
-        if [ -n "$manager_legacy_pid" ] || [[ "$unit" = *"$NAVE_DIR/"* ]] ||
+        if [ -n "$manager_legacy_pid" ] || service_setup_unit_uses_nave "$unit" ||
            [ -n "$(service_setup_chinachu_names <<< "$manager_saved")$(service_setup_chinachu_names <<< "$manager_backup")" ]; then
           relevant=true
         else
@@ -349,10 +349,17 @@ service_setup_select_manager () {
   fi
 }
 
+service_setup_unit_uses_nave () {
+  local contents="$1"
+  # A PATH entry can refer to .nave itself without a trailing slash.
+  [[ "$contents" = *"$NAVE_DIR/"* || "$contents" = *"$NAVE_DIR:"* ||
+     "$contents" = *"$NAVE_DIR\""* || "$contents"$'\n' = *"$NAVE_DIR"$'\n'* ]]
+}
+
 service_setup_check_startup () {
   local unit="pm2-$1.service" contents
   contents=$(systemctl cat --no-pager "$unit" 2>/dev/null) || return 0
-  if [[ "$contents" = *"$NAVE_DIR/"* ]]; then service_setup_migration_required "$1"; return 1; fi
+  if service_setup_unit_uses_nave "$contents"; then service_setup_migration_required "$1"; return 1; fi
 }
 
 service_setup_chinachu_names () {
@@ -547,7 +554,7 @@ service_setup_account_legacy_needed () {
   local manager_active manager_saved manager_backup manager_pid manager_legacy_pid manager_saved_damaged manager_saved_primary
   service_setup_read_manager "$user" "$mode" || return 2
   unit=$(service_setup_read_unit "$user") || return 2
-  if [ -n "$manager_legacy_pid" ] || [[ "$unit" = *"$NAVE_DIR/"* ]]; then return 0; fi
+  if [ -n "$manager_legacy_pid" ] || service_setup_unit_uses_nave "$unit"; then return 0; fi
   service_setup_helper refs <<< "[$manager_active,$manager_saved,$manager_backup]" || rc=$?
   return "$rc"
 }
@@ -799,7 +806,7 @@ service_setup_show_account () {
     else
       enabled=$(systemctl is-enabled "pm2-$user.service" 2>/dev/null) || :
       case "$enabled" in enabled) printf '  自動起動: 有効\n' ;; disabled) printf '  自動起動: 無効\n' ;; *) printf '  自動起動: %s\n' "${enabled:-確認不能}" ;; esac
-      if [[ "$unit" = *"$NAVE_DIR/"* ]]; then printf '  自動起動設定: 旧 Chinachu 内部環境を参照\n'; fi
+      if service_setup_unit_uses_nave "$unit"; then printf '  自動起動設定: 旧 Chinachu 内部環境を参照\n'; fi
     fi
   else
     installer_warning "自動起動設定を確認できません。"
@@ -889,8 +896,8 @@ service_setup_legacy_account_plan () {
   service_setup_helper refs <<< "[$manager_active,$manager_saved,$manager_backup]" || rc=$?
   case "$rc" in 0) refs=true ;; 1) ;; *) return 1 ;; esac
   account_plan='' unit_plan='[]' restart_account=false
-  if ! $refs && [ -z "$manager_legacy_pid" ] && [[ "$unit" != *"$NAVE_DIR/"* ]]; then return 0; fi
-  if [ -z "$manager_pid" ] && [[ "$unit" != *"$NAVE_DIR/"* ]]; then
+  if ! $refs && [ -z "$manager_legacy_pid" ] && ! service_setup_unit_uses_nave "$unit"; then return 0; fi
+  if [ -z "$manager_pid" ] && ! service_setup_unit_uses_nave "$unit"; then
     rc=0; service_setup_helper foreign-refs <<< "[$manager_saved,$manager_backup]" || rc=$?
     case "$rc" in
       1) account_plan=$(service_setup_state | service_setup_helper plan '' '') || return 1; return 0 ;;
@@ -900,7 +907,7 @@ service_setup_legacy_account_plan () {
   fi
   service_setup_prepare_account "$user" && service_setup_external_commands "$user" || return 1
   account_plan=$(service_setup_state | service_setup_account_helper "$user" plan "$external_node" "$external_cli") || return 1
-  if [[ "$unit" = *"$NAVE_DIR/"* ]]; then
+  if service_setup_unit_uses_nave "$unit"; then
     unit_plan=$(service_setup_helper unit-plan "$user" "$external_node" "$external_cli" <<< "$unit") || return 1
     [ "$unit_plan" != '[]' ] || { service_setup_error "$user の旧起動設定を確認してください。"; return 1; }
   fi

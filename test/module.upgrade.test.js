@@ -36,6 +36,7 @@ installer_check_environment() { return 0; }
 installer_lifecycle_lock() { return 0; }
 upgrade_verify_repository_owner() { return 0; }
 resolve_bootstrap_node() { return 0; }
+service_setup_legacy_needed() { return 1; }
 service_setup_select_manager() {
  if [ "$scenario" != same ]; then manager_prefix=LOCAL; manager_user=fixture; online_names='chinachu-operator'; fi
 }

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const tools = [
 	'awk', 'basename', 'bash', 'cat', 'chmod', 'cmp', 'cp', 'cut', 'dirname', 'env', 'flock', 'grep', 'gzip',
-	'ln', 'mkdir', 'mktemp', 'mv', 'nice', 'ps', 'readlink', 'rm', 'rmdir', 'sed', 'sha256sum', 'sleep', 'stat',
+	'ln', 'mkdir', 'mktemp', 'mv', 'nice', 'ps', 'readlink', 'realpath', 'rm', 'rmdir', 'sed', 'sha256sum', 'sleep', 'stat',
 	'tar', 'touch', 'tr', 'wc'
 ];
 

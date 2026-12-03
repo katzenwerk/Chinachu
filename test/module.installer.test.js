@@ -100,12 +100,18 @@ describe('Installer bootstrap', function() {
 			assert.doesNotMatch(menu.stdout, /^\d+\) FFmpeg/m);
 
 			const orderSourceable = writeSourceableLauncher(orderFixture);
-			// Non-interactive Full must not load PM2 management.
-			fs.writeFileSync(path.join(orderFixture, 'lib/service-setup.sh'), 'echo unexpected-pm2 >> "$ORDER_LOG"; return 1\n');
+			// Full may inspect PM2 before preparing the runtime. Non-interactive
+			// use on a clean installation must not configure or repair it.
+			fs.writeFileSync(path.join(orderFixture, 'lib/service-setup.sh'), [
+				'service_setup_origin_user() { echo fixture; }',
+				'service_setup_select_manager() { echo inspect-pm2 >> "$ORDER_LOG"; }',
+				'service_setup_legacy_needed() { return 1; }',
+				'service_setup_configure_locked() { echo unexpected-pm2 >> "$ORDER_LOG"; return 1; }'
+			].join('\n'));
 			for (const [ffmpeg, verify, status, events] of [
-				[1, 0, 1, ['packages']],
-				[0, 1, 1, ['packages', 'node-prepare', 'bootstrap', 'verify']],
-				[0, 0, 0, ['packages', 'node-prepare', 'bootstrap', 'verify']]
+				[1, 0, 1, ['inspect-pm2', 'packages']],
+				[0, 1, 1, ['inspect-pm2', 'packages', 'node-prepare', 'bootstrap', 'verify']],
+				[0, 0, 0, ['inspect-pm2', 'packages', 'node-prepare', 'bootstrap', 'verify']]
 			]) {
 				const result = runShell(orderFixture, ['-c', [
 					'. "$1"',
@@ -113,6 +119,7 @@ describe('Installer bootstrap', function() {
 					'PACKAGES_STATUS="$2"; VERIFY_STATUS="$3"',
 					'id() { echo 0; }; detect_installer_user() { echo fixture; }',
 					'installer_check_environment() { :; }; installer_lifecycle_lock() { :; }',
+					'resolve_bootstrap_node() { :; }; chinachu_installer_require_stopped() { :; }',
 					'chinachu_installer_ffmpeg() { echo packages >> "$ORDER_LOG"; return "$PACKAGES_STATUS"; }',
 					'chinachu_installer_node_ready() { :; }; chinachu_installer_dependencies_ready() { :; }',
 					'upgrade_as_user() { echo "$3" >> "$ORDER_LOG"; }',
@@ -220,7 +227,6 @@ describe('Installer bootstrap', function() {
 set -e
 . "$1"
 CHINACHU_DIR="$2"; NAVE_DIR="$2/.nave"; export NAVE_DIR
-probe_node="$3"
 NODE_PATH="$NAVE_DIR/installed/$NODE_VER/bin/node"
 NPM_PATH="$NAVE_DIR/installed/$NODE_VER/bin/npm"
 mkdir -p "$NAVE_DIR/installed/24.20.0/bin"
@@ -259,21 +265,30 @@ if chinachu_installer_node_prepare 26.12.0; then exit 72; fi
 printf 'NAVE_ROOT="$NAVE_DIR/installed"\\nNAVE_SRC="$NAVE_DIR/src"\\nosarch() { echo linux-x64; }\\nget() { return 1; }\\n' > "$NAVE_DIR/nave.sh"
 if chinachu_installer_node_prepare 26.12.1; then exit 73; fi
 [ "$(readlink "$NAVE_DIR/node")" = "$selected_node" ]
-# A dead stale PID does not block repair. A live or unverifiable PID does.
+# A stale PM2 PID does not block repair. A live application in the
+# checkout does, independently of PM2's saved state.
 . "$1"
 mkdir -p "$CHINACHU_DIR/home/.pm2/pids"
 pid_file="$CHINACHU_DIR/home/.pm2/pids/chinachu-operator-2.pid"
-getent() { printf 'fixture:x:1000:1000::%s/home:/bin/bash\\n' "$CHINACHU_DIR"; }
-resolve_bootstrap_node() { BOOTSTRAP_NODE_COMMAND="$probe_node"; }
 printf '2147483646\\n' > "$pid_file"
 chinachu_installer_require_stopped
-printf '%s\\n' "$BASHPID" > "$pid_file"
+app_name=app-
+app_name+=operator.js
+bash -c 'exec -a "$1" sleep 30' bash "$app_name" &
+fixture_pid=$!
+trap 'kill "$fixture_pid" 2>/dev/null || :; wait "$fixture_pid" 2>/dev/null || :' EXIT
+for attempt in {1..50}; do
+  [ "$(ps -o comm= -p "$fixture_pid")" = sleep ] && break
+  sleep 0.02
+done
+[ "$(ps -o comm= -p "$fixture_pid")" = sleep ]
 if chinachu_installer_require_stopped; then exit 74; fi
-printf '2147483646\\n' > "$pid_file"
-probe_node=/bin/false
-if chinachu_installer_require_stopped; then exit 76; fi
+kill "$fixture_pid"
+wait "$fixture_pid" || :
+trap - EXIT
+chinachu_installer_require_stopped
 [ "$(readlink "$NAVE_DIR/node")" = "$selected_node" ]
-`, 'bash', source, root, process.execPath]);
+`, 'bash', source, root]);
 			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
 		} finally { fs.rmSync(root, {recursive: true, force: true}); }
 	});
