@@ -87,9 +87,10 @@ service_setup_check_startup() { return 0; }
 upgrade_confirm() { echo confirm >> calls; }
 service_setup_pm2_as_user() {
  case "$2" in
-  stop) echo "stop:$3" >> calls; [ "$scenario" != stop-failure ];;
-  restart) echo "restart:$NODE_VER:$3" >> calls;;
+  stop) echo "stop:$3" >> calls; echo "intermediate PM2 table"; [ "$scenario" != stop-failure ];;
+  restart) echo "restart:$NODE_VER:$3" >> calls; echo "intermediate PM2 table";;
   jlist) if grep -q '^restart:' calls; then echo chinachu-operator; fi;;
+  status) echo status >> calls; echo "final PM2 table";;
  esac
 }
 service_setup_daemon_pid() { return 0; }
@@ -129,6 +130,8 @@ chinachu_upgrade --allow-source-build
 		const events = fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
 		assert.equal(result.status, ['runtime', 'docs', 'same'].includes(scenario) ? 0 : 1,
 			scenario + ': ' + result.stdout + result.stderr);
+		assert.doesNotMatch(result.stdout, /intermediate PM2 table/);
+		assert.equal((result.stdout.match(/final PM2 table/g) || []).length, scenario === 'runtime' ? 1 : 0);
 		if (scenario === 'runtime') {
 			assert.match(result.stdout, /Chinachu バージョン　1\.0\.0 → 1\.0\.1/);
 			assert.match(result.stdout, /指定の Node\.js　v25\.0\.0 → v27\.12\.0/);
@@ -164,7 +167,7 @@ chinachu_upgrade --allow-source-build
 				else {
 					expected.push('bootstrap:LOCAL');
 					if (scenario !== 'bootstrap-failure') expected.push('verify:LOCAL');
-					if (scenario === 'runtime') expected.push('restart:27.12.0:chinachu-operator');
+				if (scenario === 'runtime') expected.push('restart:27.12.0:chinachu-operator', 'status');
 				}
 			}
 			assert.deepEqual(events, expected, scenario);

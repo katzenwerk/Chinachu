@@ -223,6 +223,7 @@ chinachu_installer_auto_full () (
     manager_prefix="$full_scope" manager_user="$full_manager" online_names="$full_online"
     upgrade_restore_services || return 1
     service_setup_configure_locked "$full_scope" prepared || return 1
+    service_setup_pm2_as_user "$full_manager" status || installer_warning 'PM2 の状態を表示できません。'
   elif confirm_installer_action 'PM2でサービスを管理しますか？' y; then
     service_setup_configure_locked '' prepared || return 1
   else
@@ -1036,7 +1037,7 @@ upgrade_confirm () {
 upgrade_stop_services () {
   [ -n "$online_names" ] || return 0
   upgrade_services_stopped=true
-  service_setup_pm2_as_user "$manager_user" stop $online_names
+  service_setup_pm2_as_user "$manager_user" stop $online_names >/dev/null
 }
 
 upgrade_restore_services () {
@@ -1048,7 +1049,7 @@ upgrade_restore_services () {
     running=$(upgrade_pm2_online_names "$current") || return 1
   for name in $online_names; do
     [[ " $running " = *" $name "* ]] && continue
-    service_setup_pm2_as_user "$manager_user" restart "$name" || return 1
+    service_setup_pm2_as_user "$manager_user" restart "$name" >/dev/null || return 1
   done
   current=$(service_setup_pm2_as_user "$manager_user" jlist) &&
     upgrade_pm2_state_valid "$current" active &&
@@ -1316,6 +1317,9 @@ chinachu_upgrade () (
   upgrade_runtime_state='実行環境を確認済み'
   BOOTSTRAP_NODE_COMMAND="$NODE_PATH"
   upgrade_restore_services || { upgrade_failed "更新前に稼働していたサービスの再開"; return 1; }
+  if [ "$restart_needed" = true ] && [ -n "$online_names" ]; then
+    service_setup_pm2_as_user "$manager_user" status || installer_warning 'PM2 の状態を表示できません。'
+  fi
   if [ "$head" = "$target" ]; then
     installer_success 'Git の更新はありません。実行環境と PM2 の確認が完了しました。'
   else
