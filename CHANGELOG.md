@@ -1,3 +1,53 @@
+# Chinachu 0.10.7-thorn.46
+
+## Installing and Updating Chinachu
+
+- Fix Installer and Upgrade regressions related to PM2 management and migration.
+- Detect and repair legacy PM2 references in running processes, saved registrations, and systemd startup configurations.
+- Preserve existing Local or Root PM2 management, service registrations, and running states during migration.
+- Repair dependencies on Chinachu's internal Node.js environment, including those used by other services such as Mirakurun, and restart affected services when necessary.
+- Add a dedicated legacy PM2 repair option to the Installer's PM2 management menu.
+
+**Users updating from thorn.45 or earlier are advised to run the latest `./chinachu installer full`. If using PM2, follow the Installer's instructions to repair the PM2 environment.**
+
+These PM2 issues do not affect installations managed by other service managers (such as systemd).
+
+See [README.md](README.md#updating) for update instructions.
+
+## Performance Improvements
+
+### MATCH
+
+- Optimize MATCH ledger construction by reducing redundant normalization and comparison operations.
+- Improve recording presence checks through indexed lookups, reducing processing overhead when handling large recording histories.
+
+### Series Management
+
+- Introduce incremental updates to series information, updating affected series instead of rebuilding the entire projection whenever recording or reservation data changes.
+- Reduce unnecessary full rebuilds when external programme information or dictionary data changes without affecting matching results.
+- Schedule full series refreshes twice daily, taking recording activity and upcoming reservations into account.
+- Avoid redundant full refreshes when a full rebuild has recently completed.
+- Improve the recovery of series information following incomplete updates.
+
+## Series Management
+
+- Improve the freshness of upcoming reservation information and series associations.
+- Prevent unchanged recording and reservation data from unnecessarily invalidating manual correction operations.
+- Refresh recording thumbnails and representative series images without rebuilding series associations.
+- Improve thumbnail update handling in series lists, series details, and recording notifications.
+
+## Security and Dependencies
+
+- Update `fast-xml-parser` from 5.11.1 to 5.12.1.
+- Update `glob` (Mirakurun dependency) from 14.0.3 to 14.0.6.
+- Update related transitive dependencies to address known vulnerabilities.
+
+## Tests
+
+- Update Installer, Upgrade, and PM2 management tests to cover legacy environment repair and service migration.
+- Update MATCH and series management tests to cover optimized ledger construction, incremental updates, and data consistency.
+
+
 # Chinachu 0.10.7-thorn.45
 
 ## Installing and Updating Chinachu

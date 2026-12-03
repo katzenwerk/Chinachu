@@ -12,10 +12,10 @@ See [CHANGELOG.md](CHANGELOG.md) for release history. Some features are experime
 
 - Reservation and recording timelines with tuner usage visualization
 - Configurable recording boundary priorities
-- Improved recording recovery and reliability
+- Improved recording stability and recovery
 - Automatic and manual MPEG-TS quality analysis
 - Detailed recording results and monthly CSV reports
-- Configurable notifications via Slack, Pushover, email, and external commands
+- Notifications via Slack, Pushover, email, and external commands
 
 ### Recording and series management
 
@@ -23,7 +23,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history. Some features are experime
 - Programme and episode information from Syoboi Calendar, Bangumi, and Japanese Wikipedia
 - Optional recording filenames based on confirmed series titles, episode numbers, and subtitles
 - Series-based filename cleanup and bulk renaming
-- Multiple recording destinations with storage and mount protection
+- Multiple recording destinations with free-space and mount protection
 - Automatic recording file organization into existing subfolders
 - Recording database cleanup and file path repair (Cleaner)
 
@@ -50,12 +50,11 @@ See [CHANGELOG.md](CHANGELOG.md) for release history. Some features are experime
 
 - Linux
 - Git
-- Access to a Mirakurun server (4.1.3 or later recommended)
+- Mirakurun (4.1.3 or later recommended)
 - FFmpeg / ffprobe
 - `libatomic` runtime library
-- PM2 (optional, for service management and automatic startup)
 
-On supported APT-based distributions, the Installer can install missing FFmpeg and `libatomic` packages.
+On supported APT-based Linux distributions, the Installer can install missing FFmpeg and `libatomic` packages.
 
 The `libatomic` package name varies by Linux distribution:
 
@@ -64,9 +63,9 @@ The `libatomic` package name varies by Linux distribution:
 
 Mirakurun may run on the same machine or on a separate server.
 
-Node.js and npm for Chinachu are provided by the Installer through Nave without modifying the system-wide Node.js installation.
+Node.js and npm required by Chinachu are provided by the Installer through Nave and do not need to be installed beforehand.
 
-PM2 uses an external Node.js environment. If you plan to use PM2, make Node.js and npm available in the PM2 user's shell. The Installer reuses an existing external PM2 installation or installs PM2 if needed.
+PM2 service management is optional. If you plan to use PM2, make an independent Node.js and npm environment available to the PM2 user. The Installer can install PM2 if needed.
 
 ## Installation
 
@@ -78,9 +77,11 @@ cd Chinachu
 
 The Installer prepares Node.js, npm, dependencies, configuration files, and runtime data, and verifies the installation.
 
-Existing configuration and recording data are preserved.
+Existing configuration and recording data are preserved. The same Installer can also be used to repair an existing runtime environment.
 
-When Full finishes in a terminal, press **Enter** or answer **y** to set up PM2 for Operator and WUI. Choose **Local PM2** for the recommended setup. If you use systemd or another service manager, answer **n**, then configure and start both services yourself.
+When prompted to set up PM2 after an interactive Full installation, press **Enter** or answer **y** and follow the Installer's instructions. Local PM2 is recommended for most installations.
+
+If you use systemd or another service manager, answer **n**, then configure and start Operator and WUI yourself.
 
 ### Web interface
 
@@ -92,13 +93,70 @@ http://<server-ip>:20772/
 
 Configure the Mirakurun connection, recording directories, recording rules, and other preferences through the web interface.
 
-Ensure that your recording directories are mounted and writable before starting regular recording operations.
+Ensure that your recording directories are correctly mounted and writable before starting regular recording operations.
+
+## Updating
+
+Avoid updating while recordings are in progress or about to start. If you use a service manager other than PM2, stop Chinachu services before updating.
+
+The following update procedures assume an existing Git checkout of the `thorn` branch with a configured upstream branch.
+
+### From thorn.46 onward
+
+```sh
+./chinachu upgrade
+```
+
+Upgrade updates the source code, runtime environment, and dependencies.
+
+A manual `git pull` is not required.
+
+### From thorn.45 and earlier
+
+```sh
+git pull --ff-only &&
+./chinachu installer full
+```
+
+In thorn.34 through thorn.44, PM2 was inadvertently managed within Chinachu's internal Node.js environment, making service management through standard PM2 commands difficult. thorn.45 restored the use of external PM2, but issues remained in the migration process.
+
+**PM2 users are advised to repair their PM2 environment by following the Installer's instructions when running Full.**
+
+This issue does not affect Chinachu installations managed by other service managers (such as systemd).
+
+### Migrating from gamma
+
+When migrating from `gamma` to `thorn`, back up your configuration and data beforehand.
+
+Full compatibility with older configurations is not guaranteed. Some settings and recording history may require migration.
 
 ## Service management
 
-### Local PM2 (recommended)
+### PM2 setup and repair
 
-After installing Local PM2, open a new terminal to use the `pm2` command.
+PM2 setup and repair are available through Installer option 6.
+
+```sh
+./chinachu installer 6
+```
+
+The following operations are available:
+
+1. PM2 setup (Local / Root)
+2. Status
+3. Remove / Cleanup Chinachu registrations
+4. Log rotation (optional)
+5. Legacy PM2 repair (thorn.34–44)
+
+An existing external PM2 installation is reused when available.
+
+Root PM2 requires a non-root `uid` and a valid `gid` in `config.json`. PM2 commands must also be run under the root account.
+
+For a PM2 account dedicated to Chinachu, the Installer also configures automatic startup. If PM2 is shared with other applications, review the existing saved registrations and automatic startup settings.
+
+When repairing a legacy PM2 environment, services such as Mirakurun that depend on Chinachu's internal Node.js environment may be restarted as part of the migration.
+
+### PM2 commands
 
 Check service status:
 
@@ -124,95 +182,7 @@ Service status and logs are also available directly from the web interface. When
 
 Check active recordings and upcoming reservations before restarting Operator.
 
-### Root PM2
-
-Root PM2 requires a non-root `uid` and a valid `gid` in `config.json`. Full sets these when it creates the configuration for a new installation.
-
-Run PM2 commands from the root PM2 account.
-
-```sh
-sudo -i
-pm2 status
-```
-
-### PM2 setup, repair, and removal
-
-To manage PM2 registrations after installation, run:
-
-```sh
-./chinachu installer 6
-```
-
-The Installer provides the following operations:
-
-- Setup / Repair
-- Status refresh
-- Remove / Cleanup
-- Log rotation (optional)
-
-Remove / Cleanup removes Chinachu registrations from the selected PM2 account and cleans up obsolete Chinachu-managed runtime files when they are no longer in use. Existing configuration, recordings, logs, external PM2, and log rotation settings are preserved.
-
-For a dedicated PM2 account, Setup / Repair saves the registrations and configures automatic startup. If the account is shared with other applications, consult its administrator before changing saved registrations or automatic startup settings.
-
-## Updating
-
-Check active recordings and upcoming reservations before stopping or restarting services.
-
-Starting with thorn.34, Chinachu uses Node.js 26 and requires the `libatomic` runtime library. Ensure it is available before updating from an earlier version.
-
-### From thorn.31 onward
-
-```sh
-./chinachu upgrade
-```
-
-Upgrade handles source updates, runtime dependencies, and PM2 service management. A Git checkout with a configured upstream branch is required. Manual `git pull` is not needed.
-
-### From thorn.30 and earlier
-
-Back up your configuration and data, and stop Chinachu services before updating.
-
-For an existing checkout of the `thorn` branch with its upstream configured:
-
-```sh
-git pull --ff-only &&
-./chinachu installer full
-```
-
-Follow the service setup instructions after Full. An intermediate upgrade to thorn.31 is not required.
-
-When migrating from `gamma`, back up your configuration and data before switching to `thorn`. Compatibility with older configurations is not guaranteed. Some settings and recording history may require migration.
-
-### PM2 migration
-
-thorn.45 replaces the internal PM2 environment with standard, externally installed PM2, resolving management issues introduced with the move to Node.js 26 in thorn.34.
-
-When updating from thorn.44 or earlier, existing PM2 users should re-register their services once after updating, even if they appear to be working normally.
-
-```sh
-./chinachu installer 6
-```
-
-1. Select **Remove / Cleanup** for the existing PM2 account.
-2. Select **Setup / Repair** to register the services again.
-
-If prompted to run `./chinachu installer full`, follow the Installer's instructions, including PM2 setup at the end.
-
-Existing configuration, recordings, logs, and log rotation settings are preserved. Once migrated, subsequent upgrades do not normally require PM2 re-registration.
-
-### Repairing an existing installation
-
-To repair and verify the runtime environment:
-
-```sh
-./chinachu installer full
-```
-
-For runtime-only repair, skip the optional PM2 setup. To repair only PM2 registrations, use [Installer option 6](#pm2-setup-repair-and-removal).
-
-If an incomplete update leaves services stopped, repair the installation and restart only the services that were previously running.
-
-See [CHANGELOG.md](CHANGELOG.md) for release-specific instructions and [Node.js 26 migration and technical details](docs/node26-performance.md) for advanced runtime management.
+For further runtime information, see [Node.js 26 migration and technical details](docs/node26-performance.md).
 
 ## Series management
 
@@ -222,7 +192,7 @@ Confirmed series information can be used for programme titles, episode numbers, 
 
 Series identifiers are displayed in reservation and recorded-result lists. Associated series and episodes can also be opened directly from recording cards.
 
-Automatic associations can be corrected manually.
+Automatic series and episode associations can be corrected manually.
 
 ### Recording filenames
 
@@ -247,21 +217,21 @@ The following external programme dictionaries are available under **Settings →
 
 Restart the WUI after enabling or disabling a dictionary.
 
-Bangumi and Wikipedia supplement each other when both are enabled, providing additional programme and episode information for live-action television series.
+Bangumi and Wikipedia complement each other when both are enabled, providing additional programme and episode information for live-action television series.
 
 The starting year for Wikipedia data collection can be configured in Settings. The default is 2000.
 
-Disabling a dictionary stops its acquisition, automatic matching, supplementation, and searches for new manual links.
+Disabling a dictionary stops its data acquisition, automatic matching, information supplementation, and searches for new manual associations.
 
-Existing dictionary data and update progress are preserved and reused when the dictionary is enabled again. Saved dictionary data are also available offline.
+Existing dictionary data and update progress are preserved and reused when the dictionary is enabled again. Previously acquired dictionary data can also be used offline.
 
-Existing manual corrections and original series remain available independently of these settings. Recording, reservations, and recording rules are unaffected.
+Existing manual corrections and custom series remain available independently of these settings. Recording, reservations, and recording rules are unaffected.
 
 ## Network access and authentication
 
-Chinachu is intended for private or access-controlled networks. Direct Internet exposure is not recommended.
+Chinachu is intended for use on private or access-controlled networks. Direct Internet exposure is not recommended.
 
-Optional administrator authentication and TOTP-based two-factor authentication are available.
+Optional administrator login authentication and TOTP-based two-factor authentication are available.
 
 To configure authentication:
 
@@ -269,7 +239,7 @@ To configure authentication:
 ./chinachu auth setup
 ```
 
-Then enable authentication under **設定 → ログイン認証** in the web interface.
+Then enable authentication under **設定 → ログイン認証** (Settings → Login Authentication) in the web interface.
 
 To disable two-factor authentication:
 
@@ -277,7 +247,7 @@ To disable two-factor authentication:
 ./chinachu auth disable-totp
 ```
 
-To disable authentication:
+To disable login authentication:
 
 ```sh
 ./chinachu auth disable-auth
@@ -301,7 +271,7 @@ The dictionary uses the official Action and REST APIs of [Japanese Wikipedia](ht
 
 Wikipedia text is generally available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), subject to the [Wikimedia Terms of Use](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use).
 
-The work dictionary links to the source article revision.
+The work dictionary includes links to the source article revisions.
 
 When reusing, adapting, or redistributing copyrighted content, follow the applicable attribution, change-notice, and share-alike requirements.
 
