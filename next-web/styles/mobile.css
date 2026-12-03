@@ -272,7 +272,8 @@
   .header-heading > .conflicts-mode-tabs { flex: 0 0 auto; gap: 2px; }
   .header-heading > .conflicts-mode-tabs .button { min-height: 36px; padding: 4px 8px; font-size: 12px; }
   .conflicts-intro { padding: 0; border: 0; background: transparent; box-shadow: none; }
-  .conflicts-intro > :is(h2,p),.conflicts-intro:has(.conflicts-count[hidden]),.conflicts-content:has(> .conflicts-empty) { display: none; }
+  .conflicts-intro > p { display: none; }
+  .conflicts-intro h2 { font-size: 14px; }
   .conflicts-mobile-description { display: block; }
   .conflicts-timeline-section { gap: 4px; }
   .conflicts-timeline-chart { width: 100%; min-width: 0; box-sizing: border-box; overflow: visible; }

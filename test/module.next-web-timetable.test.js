@@ -50,39 +50,54 @@ test('timetable and recording-history positions preserve intervals and tuner ide
 	const { operatorRecordingInfo } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
 	const timelineSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/conflicts-page.js'), 'utf8');
 	const context = vm.createContext({ operatorRecordingInfo });
-	vm.runInContext(timelineSource.slice(timelineSource.indexOf('function placeTimelineEntry('),
-		timelineSource.indexOf('function createTimeline(')), context);
+	vm.runInContext(timelineSource.slice(timelineSource.indexOf('function interval('), timelineSource.indexOf('function titleOf(')) +
+		timelineSource.slice(timelineSource.indexOf('function timelineEntries('), timelineSource.indexOf('function bookingLoadSegments(')) +
+		timelineSource.slice(timelineSource.indexOf('function placeTimelineEntry('), timelineSource.indexOf('function createTimeline(')), context);
 	const tuners = [{ name: 'PT3 BS 1', index: 2, types: ['BS'] }, { name: 'PT3 GR 1', index: 0, types: ['GR'] }];
 	const recording = (id, begin, end, tuner = { tunerName: 'PT3 GR 1', tunerIndex: 0 }) => ({ id,
-		start: start - 86400000, end: start - 86400000 + 60000, tuner: { name: 'dummy' },
+		start: start + begin, end: start + end, tuner: { name: 'dummy' },
 		operatorRecordingStart: start + begin, operatorRecordingEnd: start + end, mirakurunDrop: tuner });
+	const range = { start, end: start + 3 * 3600000 };
+	const prior = { ...recording('prior', -1000, 45000), operatorRecordingEnd: start + 49280 };
+	const next = { ...recording('next', 45000, 300000), operatorRecordingStart: start + 47280 };
+	const missingActual = { id: 'missing-actual', start, seconds: 60, tuner: { name: 'dummy' } };
 	const history = context.historyTracks([
-		recording('next', 47280, 300000), recording('prior', 0, 45280), recording('overlap', 40000, 50000),
-		recording('unknown', 0, 10000, {}), recording('past', 0, 10000, { tunerName: 'Old PT3', tunerIndex: 0 }),
-		{ id: 'missing-times', start, end: start + 60000, tuner: { name: 'PT3 GR 1' } },
-		recording('outside', -60000, -1)
-	], { start, end: start + 3 * 3600000 });
+		next, prior, recording('overlap', 40000, 50000),
+		missingActual, recording('past', 0, 10000, { tunerName: 'Old PT3', tunerIndex: 0 }),
+		{ id: 'missing-epg', operatorRecordingStart: start, operatorRecordingEnd: start + 60000 },
+		{ ...recording('outside', -60000, 0), operatorRecordingEnd: start + 1000 }
+	], range);
 	assert.deepStrictEqual(Array.from(history.rows, row => row.label), ['Old PT3', 'PT3 GR 1', '割当不明']);
 	assert.strictEqual(history.unavailable, 1);
 	const recordedTuner = history.rows.find(row => row.key === `recorded:${JSON.stringify(['PT3 GR 1', 0])}`);
 	assert.strictEqual(recordedTuner.tracks.length, 2);
 	assert.deepStrictEqual(Array.from(recordedTuner.tracks[0], entry => entry.program.id), ['prior', 'next']);
-	assert.strictEqual(recordedTuner.tracks[0][1].period.start - recordedTuner.tracks[0][0].period.end, 2000);
-	assert.strictEqual(recordedTuner.tracks[0][1].period.start, start + 47280);
+	assert.strictEqual(recordedTuner.tracks[0][0].period.start, start - 1000);
+	assert.strictEqual(recordedTuner.tracks[0][0].period.end, start + 45000);
+	assert.strictEqual(recordedTuner.tracks[0][1].period.start, start + 45000);
+	assert.strictEqual(recordedTuner.tracks[0][0].info.end - recordedTuner.tracks[0][1].info.start, 2000);
+	assert.strictEqual(recordedTuner.tracks[1][0].program.id, 'overlap');
+	assert.strictEqual(history.rows.at(-1).tracks[0][0].period.end, start + 60000);
+	assert.strictEqual(history.rows.at(-1).tracks[0][0].info.startLabel, '未取得');
 	assert.match(operatorRecordingInfo(recording('precise', 47280, 60000)).startLabel, /:47\.280$/);
 	assert.match(operatorRecordingInfo(recording('precise', 47280, 60000)).endLabel, /:00$/);
 	assert.strictEqual(operatorRecordingInfo({ start, end: start + 10000, tuner: { name: 'dummy' } }).startLabel, '未取得');
 	assert.strictEqual(operatorRecordingInfo({ mirakurunDrop: { tunerIndex: null } }).tunerLabel, '割当不明');
-	const partial = context.historyTracks([
-		recording('name-only', 0, 1000, { tunerName: 'same' }),
-		recording('index-only', 0, 1000, { tunerIndex: 0 }),
-		recording('both', 0, 1000, { tunerName: 'same', tunerIndex: 0 }),
-		recording('other-index', 0, 1000, { tunerName: 'same', tunerIndex: 1 })
-	], { start, end: start + 2000 });
-	assert.deepStrictEqual(Array.from(partial.rows, row => row.label), ['same', 'チューナー #0', 'same', 'same']);
-	assert.notStrictEqual(partial.rows[2].key, partial.rows[3].key);
-	assert.deepStrictEqual(Array.from(partial.rows, row => Array.from(row.tracks[0], entry => entry.program.id)),
-		[['name-only'], ['index-only'], ['both'], ['other-index']]);
+	const partial = [
+		recording('unknown', 0, 1000, {}),
+		recording('name-z', 0, 1500, { tunerName: 'Z' }),
+		recording('name-a', 1000, 2000, { tunerName: 'A' }),
+		recording('index-only', 1000, 2000, { tunerIndex: 10 }),
+		recording('index-two', 0, 1500, { tunerName: 'Z', tunerIndex: 2 }),
+		recording('index-one', 1000, 2000, { tunerName: 'Z', tunerIndex: 1 })
+	];
+	const rowIds = (from, to) => Array.from(context.historyTracks(partial, { start: start + from, end: start + to }).rows,
+		row => row.tracks[0][0].program.id);
+	assert.deepStrictEqual(rowIds(0, 2000), ['index-one', 'index-two', 'index-only', 'name-a', 'name-z', 'unknown']);
+	assert.deepStrictEqual(rowIds(1000, 2000), ['index-one', 'index-two', 'index-only', 'name-a', 'name-z']);
+	assert.deepStrictEqual(Array.from(context.timelineEntries([
+		{ ...next, isSkip: true }, prior, { ...recording('outside', -60000, 0), operatorRecordingEnd: start + 1000 }
+	], range), entry => entry.program.id), ['prior']);
 	for (const [saved, expected] of [
 		[{ tunerName: 'PT3-S3', tunerIndex: 0 }, 'PT3-S3'],
 		[{ tunerName: 'e-better DTV02A-4TS-P #1', tunerIndex: 2 }, 'e-better DTV02A-4TS-P #1'],

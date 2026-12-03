@@ -491,15 +491,17 @@ describe('Operator low-storage handling', function() {
 		assert.strictEqual(logs.length, 6);
 		assert.match(logs[5], /INFO: Storage Capacity Recovered!/);
 
-		// Start-time identification runs in file mode, without an Operator process,
-		// HTTP server, recording files, DROP sampling or polling timers.
-		const manual = { id: 'manual', isManualReserved: true, recorded: '/fixture/manual.ts', mirakurunStreamPath: '/manual',
+		// Exercise tuner identification and the recorded save in file mode.
+		const streamPath = '/proxy/api/programs/123/stream?decode=1';
+		const manual = { id: 'manual', isManualReserved: true, recorded: '/fixture/manual.ts', mirakurunStreamPath: streamPath,
 			mirakurunDrop: { dropTotal: 12, packetTotal: 100 } };
-		const ruled = { id: 'rule', ruleUid: 'rule-a', mirakurunStreamPath: '/rule' };
-		const requests = [];
+		const ruled = { id: 'rule', ruleUid: 'rule-a', mirakurunStreamPath: streamPath };
+		const requests = [], retryDelays = [];
 		let written = [], lockCalls = 0, pipeCalls = 0;
 		const metadata = vm.createContext({
+			URL, mirakurunDropSnapshots: {},
 			dropDetectionMode: 'file', mirakurunDropDetectionEnabled: false, recording: [manual, ruled],
+			async wait(delay) { retryDelays.push(delay); },
 			getMirakurunJson(endpoint, timeout) {
 				assert.strictEqual(endpoint, '/tuners'); assert.strictEqual(timeout, 1000);
 				return new Promise(resolve => requests.push(resolve));
@@ -521,6 +523,7 @@ describe('Operator low-storage handling', function() {
 		});
 		vm.runInContext(source.slice(source.indexOf('function buildMirakurunUserMap('),
 			source.indexOf('function buildMirakurunDropSnapshot(')) +
+			source.slice(source.indexOf('function applyMirakurunDropSnapshot('), source.indexOf('function markRecordingAborted(')) +
 			source.slice(source.indexOf('function queueRecordedLedgerUpdate('), source.indexOf('function finishPendingRecording(')) +
 			source.slice(source.indexOf('function saveCompletedRecording('), source.indexOf('function discardRecordingAfterManualRemoval(')), metadata);
 		const pipeStart = doRecordSource.indexOf('\tstream.pipe(recFile);');
@@ -529,40 +532,78 @@ describe('Operator low-storage handling', function() {
 		const startHook = doRecordSource.slice(pipeStart, dropAnalysisStart);
 		for (const program of [manual, ruled]) {
 			metadata.program = program;
-			metadata.stream = { headers: program === manual ? { 'x-mirakurun-tuner-user-id': 'own' } : {}, pipe() { pipeCalls++; } };
+			metadata.stream = {
+				headers: { 'x-mirakurun-tuner-user-id': program === manual ? ' 42 ' : 'unix:123456' },
+				pipe() { pipeCalls++; }
+			};
+			metadata.tunerLookup = new AbortController();
 			metadata.recFile = { once() {} };
 			vm.runInContext(startHook, metadata);
 			assert.strictEqual(Object.keys(program).includes('_operatorTunerInfoPromise'), false);
 		}
 		assert.strictEqual(pipeCalls, 2);
-		assert.strictEqual(requests.length, 2);
+		assert.strictEqual(requests.length, 1);
 		// A completion may race the metadata response. Wait before locking/saving,
 		// while leaving stream closure and Operator start/end timestamps alone.
 		const saved = metadata.saveCompletedRecording(manual, false);
 		await Promise.resolve();
 		assert.strictEqual(lockCalls, 0);
 		const tuners = [
-			{ index: 9, name: 'Other tuner', users: [{ id: 'other', url: '/manual' }] },
-			{ index: 0, name: 'PT3 GR 1', users: [{ id: 'own', url: '/manual' }, { id: 'rule-user', url: '/rule' }] }
+			{ index: 9, name: 'Other tuner', users: [{ id: 'other', url: streamPath, agent: 'Chinachu' }] },
+			{ index: 0, name: 'PT3 GR 1', users: [{ id: 42, url: '/api/programs/123/stream?decode=1', agent: 'Chinachu' }] }
 		];
-		requests.forEach(resolve => resolve({ ok: true, data: tuners }));
-		await Promise.all([manual._operatorTunerInfoPromise, ruled._operatorTunerInfoPromise]);
+		requests[0]({ ok: true, data: tuners });
+		assert.strictEqual(await manual._operatorTunerInfoPromise, 'matched');
 		assert.strictEqual(await saved, true);
 		assert.deepStrictEqual(written[0].mirakurunDrop, { dropTotal: 12, packetTotal: 100, tunerName: 'PT3 GR 1', tunerIndex: 0 });
+		assert.strictEqual(requests.length, 2);
+		requests[1]({ ok: false, error: 'timeout' });
+		await new Promise(resolve => setImmediate(resolve));
+		assert.strictEqual(requests.length, 3);
+		assert.deepStrictEqual(retryDelays, [1000, 3000]);
+		const lateTuner = { index: 3, name: 'PT3 GR 2', users: [{ id: 'unix:123456', url: streamPath, agent: 'Chinachu' }] };
+		requests[2]({ ok: true, data: [...tuners, lateTuner] });
+		assert.strictEqual(await ruled._operatorTunerInfoPromise, 'matched');
 		assert.deepStrictEqual(Object.keys(ruled.mirakurunDrop).sort(), ['tunerIndex', 'tunerName']);
-		assert.strictEqual(ruled.mirakurunDrop.tunerIndex, 0);
+		assert.strictEqual(ruled.mirakurunDrop.tunerIndex, 3);
 		assert.strictEqual('_operatorTunerInfoPromise' in written[0], false);
-		assert.strictEqual(metadata.buildMirakurunUserMap(tuners)['/manual'].tuner.index, 0); // Existing DROP lookup unchanged.
-		const unknown = { id: 'unknown', mirakurunStreamPath: '/manual' };
+		assert.strictEqual(metadata.buildMirakurunUserMap([...tuners, lateTuner])[streamPath].tuner.index, 3);
+
+		metadata.mirakurunDropSnapshots.manual = { dropTotal: 17, packetTotal: 1000, tunerName: 'Other tuner', tunerIndex: 9 };
+		metadata.applyMirakurunDropSnapshot(manual);
+		assert.strictEqual(manual.mirakurunDrop.tunerIndex, 0);
+		assert.strictEqual(manual.mirakurunDrop.dropTotal, 17);
+
+		const unknown = { id: 'unknown', mirakurunStreamPath: streamPath };
 		metadata.recording.push(unknown);
-		metadata.getMirakurunJson = async () => ({ ok: true, data: tuners });
-		await metadata.identifyRecordingTuner(unknown, { headers: {} });
-		assert.strictEqual(unknown.mirakurunDrop, undefined); // Ambiguous URL without a user ID.
-		await metadata.identifyRecordingTuner(unknown, { headers: { 'x-mirakurun-tuner-user-id': 'absent' } });
-		assert.strictEqual(unknown.mirakurunDrop, undefined);
+		const signal = new AbortController().signal;
+		const legacyStream = { req: { getHeader: () => 'Chinachu' } };
+		assert.strictEqual(metadata.findRecordingTuner([lateTuner], streamPath, null, 'Chinachu'), lateTuner);
+		assert.strictEqual(metadata.findRecordingTuner([lateTuner], streamPath, null, 'another client'), null);
+		assert.strictEqual(metadata.findRecordingTuner([lateTuner], '/api/programs/456/stream?decode=1', 'unix:123456', null), null);
+		assert.strictEqual(metadata.findRecordingTuner([lateTuner, { ...lateTuner, index: 7 }], streamPath, 'unix:123456', null), null);
+		metadata.getMirakurunJson = async () => ({ ok: true, data: [...tuners, lateTuner] });
+		assert.strictEqual(await metadata.identifyRecordingTuner(unknown, legacyStream, signal), 'unmatched');
+		assert.strictEqual(await metadata.identifyRecordingTuner(unknown,
+			{ headers: { 'x-mirakurun-tuner-user-id': 'absent' } }, signal), 'unmatched');
+		retryDelays.length = 0;
 		metadata.getMirakurunJson = async () => ({ ok: false, error: 'timeout' });
-		await metadata.identifyRecordingTuner(unknown, { headers: {} });
+		assert.strictEqual(await metadata.identifyRecordingTuner(unknown, legacyStream, signal), 'api-failed');
+		assert.deepStrictEqual(retryDelays, [1000, 3000]);
 		assert.strictEqual(unknown.mirakurunDrop, undefined);
+
+		let waiting;
+		const retryScheduled = new Promise(resolve => { waiting = resolve; });
+		metadata.wait = (delay, value, { signal }) => new Promise((resolve, reject) => {
+			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			waiting();
+		});
+		const ending = new AbortController();
+		const lookup = metadata.identifyRecordingTuner(unknown, legacyStream, ending.signal);
+		await retryScheduled;
+		metadata.getMirakurunJson = () => assert.fail('a finished recording must not request a retry');
+		ending.abort();
+		assert.strictEqual(await lookup, 'api-failed');
 	});
 
 	it('keeps expectedMount active independently of root protection', function() {

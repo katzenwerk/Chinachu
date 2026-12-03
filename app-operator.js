@@ -31,6 +31,7 @@ const util = require('util');
 const http = require('http');
 const https = require('https');
 const os = require('os');
+const { setTimeout: wait } = require('node:timers/promises');
 
 function formatJstLogTime() {
 	const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
@@ -1159,7 +1160,7 @@ function startDurationProbe(job) {
 function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) {
 	pendingRecordedLedgerWrites++;
 	const transaction = recordedLedgerWrites.then(async () => {
-		// Resolve start-time tuner metadata before taking the ledger lock.
+		// Resolve any in-flight tuner lookup before taking the ledger lock.
 		if (ready) await ready;
 		// Three bounded attempts span the existing 30s incomplete-lock grace
 		// period. Only contention is retried; parse/write/I/O failures are not.
@@ -2985,7 +2986,7 @@ function summarizeMirakurunStreamInfo(streamInfo) {
 	return summary;
 }
 
-function buildMirakurunUserMap(tuners, userId = null, unique = false) {
+function buildMirakurunUserMap(tuners) {
 	const map = {};
 
 	(tuners || []).forEach(tuner => {
@@ -2997,12 +2998,6 @@ function buildMirakurunUserMap(tuners, userId = null, unique = false) {
 			if (!user || !user.url) {
 				return;
 			}
-			if (userId !== null && user.id !== userId) return;
-			if (unique && Object.prototype.hasOwnProperty.call(map, user.url) && map[user.url]?.tuner !== tuner) {
-				map[user.url] = null;
-				return;
-			}
-
 			map[user.url] = {
 				tuner: tuner,
 				user: user
@@ -3013,20 +3008,86 @@ function buildMirakurunUserMap(tuners, userId = null, unique = false) {
 	return map;
 }
 
-// The stream response follows Mirakurun's user registration. Identify once here,
-// independently of DROP sampling; do not sample packet/drop counters in this path.
-async function identifyRecordingTuner(program, stream) {
+function recordingTunerUserId(value) {
+	if (typeof value === 'string') return value.trim() || null;
+	return Number.isSafeInteger(value) ? String(value) : null;
+}
+
+function recordingStreamEndpoint(value) {
+	if (typeof value !== 'string') return null;
+	const url = URL.parse(value, 'http://mirakurun');
+	const endpoint = url?.pathname.match(/\/programs\/\d+\/stream\/?$/)?.[0];
+	if (!endpoint) return null;
+	url.searchParams.sort();
+	return endpoint.replace(/\/$/, '') + '?' + url.searchParams.toString();
+}
+
+function findRecordingTuner(tuners, streamPath, userId, agent) {
+	const endpoint = userId === null ? null : recordingStreamEndpoint(streamPath);
+	let matched = null;
+	for (const tuner of tuners) {
+		if (!Array.isArray(tuner?.users)) continue;
+		for (const user of tuner.users) {
+			if (!user) continue;
+			if (userId !== null ? recordingTunerUserId(user.id) !== userId : user.agent !== agent) continue;
+			if (user.url !== streamPath && (endpoint === null || recordingStreamEndpoint(user.url) !== endpoint)) continue;
+			if (matched && (matched !== tuner || userId === null)) return null;
+			matched = tuner;
+		}
+	}
+	return matched;
+}
+
+let recordingTunerRequest = null;
+
+function getRecordingTunerSnapshot() {
+	if (!recordingTunerRequest) {
+		recordingTunerRequest = getMirakurunJson('/tuners', 1000).catch(() => ({ ok: false })).finally(() => {
+			recordingTunerRequest = null;
+		});
+	}
+	return recordingTunerRequest;
+}
+
+function hasRecordingTuner(info) {
+	return Boolean(typeof info?.tunerName === 'string' && info.tunerName.trim()) ||
+		(Number.isInteger(info?.tunerIndex) && info.tunerIndex >= 0);
+}
+
+// Share only requests in flight. Resolve each stream independently of DROP
+// sampling, and retry only while the recording still needs an assignment.
+async function identifyRecordingTuner(program, stream, signal) {
 	const streamPath = program.mirakurunStreamPath;
-	const userId = stream.headers?.['x-mirakurun-tuner-user-id'] || null;
-	const result = await getMirakurunJson('/tuners', 1000);
-	if (!result.ok || !Array.isArray(result.data) || !recording.includes(program) ||
-		program.mirakurunStreamPath !== streamPath) return;
-	const matched = buildMirakurunUserMap(result.data, userId, true)[streamPath];
-	if (!matched) return;
-	const tunerName = typeof matched.tuner.name === 'string' ? matched.tuner.name : undefined;
-	const tunerIndex = Number.isInteger(matched.tuner.index) && matched.tuner.index >= 0 ? matched.tuner.index : undefined;
-	if (!tunerName && tunerIndex === undefined) return;
-	program.mirakurunDrop = { ...program.mirakurunDrop, tunerName, tunerIndex };
+	const userId = recordingTunerUserId(stream.headers?.['x-mirakurun-tuner-user-id']);
+	const agent = userId === null ? stream.req?.getHeader?.('user-agent') : null;
+	if (typeof streamPath !== 'string' || !streamPath || (userId === null && !agent)) return 'unmatched';
+	const sameRecording = () => recording.includes(program) && program.mirakurunStreamPath === streamPath &&
+		(!program._stream || program._stream === stream);
+	let outcome;
+	for (const delay of [0, 1000, 3000]) {
+		if (delay) await wait(delay, undefined, { signal, ref: false }).catch(() => {});
+		if (signal.aborted || stream.destroyed || !sameRecording()) break;
+		if (hasRecordingTuner(program.mirakurunDrop)) return 'matched';
+		const result = await getRecordingTunerSnapshot();
+		if (!sameRecording() || (userId === null && (signal.aborted || stream.destroyed))) break;
+		if (!result.ok || !Array.isArray(result.data)) {
+			outcome = 'api-failed';
+			continue;
+		}
+		// A URL without a User-ID is only usable for a single local stream.
+		const ambiguous = userId === null && recording.some(other => other !== program &&
+			other?._stream && other.mirakurunStreamPath === streamPath);
+		const tuner = ambiguous ? null : findRecordingTuner(result.data, streamPath, userId, agent);
+		const tunerName = typeof tuner?.name === 'string' && tuner.name.trim() ? tuner.name : undefined;
+		const tunerIndex = Number.isInteger(tuner?.index) && tuner.index >= 0 ? tuner.index : undefined;
+		if (tunerName === undefined && tunerIndex === undefined) {
+			outcome = 'unmatched';
+			continue;
+		}
+		program.mirakurunDrop = { ...program.mirakurunDrop, tunerName, tunerIndex };
+		return 'matched';
+	}
+	return outcome;
 }
 
 function buildMirakurunDropSnapshot(program, matched) {
@@ -3138,7 +3199,10 @@ function applyMirakurunDropSnapshot(program) {
 		return;
 	}
 
-	program.mirakurunDrop = snapshot;
+	const confirmed = program.mirakurunDrop;
+	program.mirakurunDrop = hasRecordingTuner(confirmed)
+		? { ...snapshot, tunerName: confirmed.tunerName, tunerIndex: confirmed.tunerIndex }
+		: snapshot;
 	operatorLog('DROP WATCH: final tuner=' + snapshot.tunerName + ' packet=' + snapshot.packetTotal + ' drop=' + snapshot.dropTotal + ': ' + printProgram(program));
 }
 
@@ -3445,6 +3509,7 @@ function doRecord(program, stream) {
 	activeRecordingOutputs.add(recFile);
 	operatorLog('STREAM: ' + recPath);
 
+	const tunerLookup = new AbortController();
 	let finalized = false;
 	let inputEnded = false;
 	let probeDurationAfterClose = false;
@@ -3647,7 +3712,7 @@ function doRecord(program, stream) {
 	recFile.once('open', () => externalNotifier.notify('start', program, '録画出力を開始しました。'));
 	Object.defineProperty(program, '_operatorTunerInfoPromise', {
 		enumerable: false, configurable: true,
-		value: identifyRecordingTuner(program, stream)
+		value: identifyRecordingTuner(program, stream, tunerLookup.signal)
 	});
 	if (tsDropAnalyzer) {
 		// 録画pipeを先に接続し、同じchunkを読み取り専用で観測する。
@@ -3672,6 +3737,7 @@ function doRecord(program, stream) {
 		stream.removeListener('end', onInputEnd);
 		stream.removeListener('aborted', onInputAborted);
 
+		tunerLookup.abort();
 		applyMirakurunDropSnapshot(program);
 		finalizeTsDropObservation();
 

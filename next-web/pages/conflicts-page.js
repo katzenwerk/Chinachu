@@ -1,6 +1,7 @@
 import { invalidateResources, loadResource } from '../services/api-client.js';
 import { createMonthCalendar } from '../components/month-calendar.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
+import { createChannelLogo } from '../components/channel-logo.js';
 import { channelLogoUrl } from '../services/recording-model.js';
 import { reservationTags } from '../services/reservation-model.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
@@ -176,22 +177,26 @@ function historyTracks(programs, range) {
   const unknown = { key: 'unknown', label: '割当不明', tracks: [] };
   let unavailable = 0;
   const entries = programs.flatMap(program => {
-    const info = operatorRecordingInfo(program);
-    if (info.start === null || info.end === null || info.end <= info.start) { unavailable++; return []; }
-    return info.start < range.end && info.end > range.start
-      ? [{ program, info, period: { start: info.start, end: info.end } }] : [];
+    const period = interval(program);
+    if (!period) { unavailable++; return []; }
+    return period.start < range.end && period.end > range.start
+      ? [{ program, info: operatorRecordingInfo(program), period }] : [];
   }).sort((a, b) => a.period.start - b.period.start || a.period.end - b.period.end);
   for (const entry of entries) {
     const { tunerName: name, tunerIndex: index } = entry.info;
     let row = unknown;
     if (name !== null || index !== null) {
       const key = JSON.stringify([name, index]);
-      if (!rows.has(key)) rows.set(key, { key: `recorded:${key}`, label: entry.info.tunerLabel, tracks: [] });
+      if (!rows.has(key)) rows.set(key, { key: `recorded:${key}`, index, label: entry.info.tunerLabel, tracks: [] });
       row = rows.get(key);
     }
     placeTimelineEntry(row, entry);
   }
-  return { rows: [...rows.values(), ...(unknown.tracks.length ? [unknown] : [])], unavailable };
+  const ordered = [...rows.values()].sort((a, b) =>
+    (a.index ?? Infinity) - (b.index ?? Infinity) || a.label.localeCompare(b.label, 'ja') ||
+    (a.key > b.key) - (a.key < b.key));
+  if (unknown.tracks.length) ordered.push(unknown);
+  return { rows: ordered, unavailable };
 }
 
 function createTimeline(programs, target, targetPeriod, offsetHours, onShift, onContextMenu, general = null, tuners = null) {
@@ -218,7 +223,7 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
   title.textContent = `${actual ? 'チューナー別録画実績' : general === null ? '競合周辺の予約タイムライン' : '通常の予約タイムライン'}（${duration / HOUR_MS}時間表示）`;
   const legend = document.createElement('p');
   legend.className = 'conflicts-timeline-note';
-  legend.textContent = actual ? 'Operatorの録画開始・終了処理時刻です。TSパケットの先頭・末尾時刻や、チューナーの確保・解放・切替時刻ではありません。' : tuners !== null
+  legend.textContent = actual ? 'バーは番組表（EPG）の放送時刻です。Operatorの録画開始・終了時刻は番組にカーソルを合わせるか、番組詳細で確認できます。' : tuners !== null
     ? '赤い予約バー：Schedulerの競合判定。薄赤の背景・赤い本数帯：GR・BS・CSなどの対応放送波と共用関係を考慮した収容超過の推定区間。録画不能の確定ではありません。'
     : '赤い予約バー：Schedulerの競合判定。チューナー情報を取得できないため、時間帯別の収容超過は判定できません。';
   const controls = document.createElement('div');
@@ -227,6 +232,7 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
   previous.type = 'button';
   previous.className = 'button conflicts-timeline-nav';
   previous.textContent = '◀ 1時間前へ';
+  previous.setAttribute('aria-keyshortcuts', 'ArrowLeft');
   previous.addEventListener('click', () => onShift(-1));
   const rangeLabel = document.createElement('span');
   rangeLabel.className = 'conflicts-timeline-range-label';
@@ -241,6 +247,7 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
   next.type = 'button';
   next.className = 'button conflicts-timeline-nav';
   next.textContent = '1時間後へ ▶';
+  next.setAttribute('aria-keyshortcuts', 'ArrowRight');
   next.addEventListener('click', () => onShift(1));
   if (general !== null && !general.omitCalendar) {
     const startLabel = document.createElement('div');
@@ -343,18 +350,30 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
       link.style.left = position(visibleStart);
       link.style.width = `${(visibleEnd - visibleStart) / duration * 100}%`;
       const name = titleOf(entry.program);
-      link.textContent = name;
       const hover = programHoverInfo(entry.program, { channelLogoUrl: channelLogoUrl(entry.program.channel), statuses: actual ? [] : reservationTags(entry.program) });
+      if (actual) link.classList.add('is-recorded');
+      if (actual || hover.channelLogoUrl) {
+        link.classList.add('has-channel-logo');
+        const logo = createChannelLogo({ name: hover.channelName, url: hover.channelLogoUrl });
+        logo.element.removeAttribute('title');
+        const title = document.createElement('span');
+        title.className = 'conflicts-timeline-program-title';
+        title.textContent = name;
+        link.append(logo.element, title);
+      } else {
+        link.textContent = name;
+      }
       if (actual) {
         link.dataset.historySignature = JSON.stringify([name, entry.program.channel, entry.info, entry.program.category]);
-        hover.description = `放送局・チャンネル：${channelOf(entry.program)}${entry.program.channel?.channel ? ` / ${entry.program.channel.channel}` : ''}\n使用チューナー：${entry.info.tunerLabel}\n録画開始（Operator）：${entry.info.startLabel}\n録画終了（Operator）：${entry.info.endLabel}`;
-        // Do not present the programme's scheduled interval as an actual interval.
-        hover.start = null; hover.end = null;
+        const channelNumber = entry.program.channel?.channel;
+        hover.description = `放送局：${hover.channelName}\n放送波：${hover.type || '未取得'}\nチャンネル番号：${channelNumber === '' || channelNumber == null ? '未取得' : channelNumber}\n使用チューナー：${entry.info.tunerLabel}\n録画開始（Operator）：${entry.info.startLabel}\n録画終了（Operator）：${entry.info.endLabel}`;
+        hover.start = entry.period.start;
+        hover.end = entry.period.end;
       }
       setProgramHover(link, hover);
       if (id) link.href = programDetailUrl({ id });
       link.setAttribute('aria-label', `${name}、${timeRange(entry.period)}、${channelOf(entry.program)}${entry.program.isConflict ? '、競合判定' : ''}`);
-      if (actual) link.setAttribute('aria-label', `${name}、${hover.description.replaceAll('\n', '、')}`);
+      if (actual) link.setAttribute('aria-label', `${name}、${timeRange(entry.period)}、${hover.description.replaceAll('\n', '、')}`);
       if (id && actual) link.addEventListener('click', event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -393,9 +412,10 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
   wrapper.append(scroller);
   const footer = document.createElement('p');
   footer.className = 'conflicts-timeline-note conflicts-timeline-footer';
-  footer.textContent = actual ? `左クリック：番組詳細　右クリック：録画結果の操作${history.unavailable ? `。実績時刻が不足または不正な録画 ${history.unavailable}件は非表示です。` : ''}` : general === null
+  const operations = actual ? `左クリック：番組詳細　右クリック：録画結果の操作。${history.unavailable ? `EPG時刻が不足または不正な録画 ${history.unavailable}件は非表示です。` : ''}` : general === null
     ? '左クリック：番組詳細　右クリック：番組表と同じ操作メニュー。薄赤の背景は、対応放送波と共用を考慮した収容超過の推定区間です。'
     : '左クリック：番組詳細　右クリック：番組表と同じ操作メニュー。予約本数は使用台数や録画実績とは異なります。';
+  footer.textContent = `${operations} 左右の矢印キー（←・→）で1時間ずつ移動できます。`;
   explanation.append(footer);
   return wrapper;
 }
@@ -458,6 +478,7 @@ function appendBookingLoadRows(chart, entries, segments, range, ticks, position)
 function createConflictCard(program, period, programs, offsetHours, onShift, onContextMenu, tuners) {
   const card = document.createElement('section');
   card.className = 'panel conflict-card';
+  card.dataset.programId = String(program.id || '');
   const heading = document.createElement('div');
   heading.className = 'conflict-card-heading';
   const identity = document.createElement('div');
@@ -517,7 +538,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       count.hidden = mode === 'history';
       heading.textContent = mode === 'history' ? '録画実績タイムライン' : '予約タイムライン';
       description.textContent = mode === 'history'
-        ? '録画履歴に保存されたチューナーごとに、Operatorの録画開始・終了時刻を表示します。'
+        ? '録画履歴に保存されたチューナー情報を使用します。'
         : reservationDescription;
       historyHost.hidden = mode !== 'history';
       if (mode === 'history') { renderHistory(); void refreshHistory(); }
@@ -537,9 +558,12 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   const count = document.createElement('strong');
   count.className = 'conflicts-count';
   count.textContent = '確認中';
+  const introHeading = document.createElement('div');
+  introHeading.className = 'conflicts-intro-heading';
+  introHeading.append(heading, count);
   const description = document.createElement('p');
   description.textContent = reservationDescription;
-  intro.append(heading, count, description);
+  intro.append(introHeading, description);
   const content = document.createElement('div');
   content.className = 'conflicts-content';
   const status = document.createElement('p');
@@ -558,6 +582,30 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     historyMenu.close();
     overviewStart = timestamp;
     if (mode === 'history') renderHistory(); else render();
+  }
+
+  function handleTimelineKey(event) {
+    const { key, target } = event;
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!(target instanceof Element) || target.isContentEditable || target.closest('input, textarea, select')) return;
+    if (page.closest('[inert]') || document.querySelector('dialog[open], [role="dialog"]:not([hidden]), [role="menu"]:not([hidden])')) return;
+
+    const focusedTimeline = target.closest('.conflicts-timeline-section');
+    const overviewHost = mode === 'history' ? historyHost : overview;
+    const scope = page.contains(focusedTimeline) ? focusedTimeline : overviewHost;
+    const selector = `button[aria-keyshortcuts="${key}"]`;
+    const button = scope.querySelector(selector);
+    if (!button) return;
+
+    const programId = scope.closest('.conflict-card')?.dataset.programId;
+    event.preventDefault();
+    button.click();
+    // The reservation views replace their contents when the hour changes.
+    if (!target.isConnected) {
+      const updated = programId === undefined ? overviewHost : conflictCards.get(programId)?.element;
+      updated?.querySelector(selector)?.focus({ preventScroll: true });
+    }
   }
 
   function renderHistory() {
@@ -589,6 +637,11 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
         if (!retained) return row;
         const comparison = retained.cloneNode(true);
         comparison.querySelectorAll('[aria-describedby="program-hover"]').forEach(target => target.removeAttribute('aria-describedby'));
+        // Logo loading toggles visibility independently of the timeline data.
+        comparison.querySelectorAll('.channel-logo-image[src]').forEach(image => {
+          image.hidden = true;
+          image.nextElementSibling.hidden = true;
+        });
         if (comparison.outerHTML === row.outerHTML) return retained;
         closeRemovedHover(retained);
         return row;
@@ -783,20 +836,11 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       closeRemovedHover(entry.element);
       entry.element.remove(); conflictCards.delete(id); timelineOffsets.delete(id);
     }
-    if (!conflicts.length) {
-      if (content.querySelector('.conflicts-message')?.textContent !== '現在、未終了の競合予約はありません。') {
-        const empty = document.createElement('p');
-        empty.className = 'panel conflicts-message conflicts-empty';
-        empty.textContent = '現在、未終了の競合予約はありません。';
-        content.replaceChildren(empty);
-      }
-    } else {
-      content.querySelector('.conflicts-message')?.remove();
-      let cursor = content.firstChild;
-      for (const element of desired) {
-        if (element === cursor) cursor = cursor.nextSibling;
-        else content.insertBefore(element, cursor);
-      }
+    content.querySelector('.conflicts-message')?.remove();
+    let cursor = content.firstChild;
+    for (const element of desired) {
+      if (element === cursor) cursor = cursor.nextSibling;
+      else content.insertBefore(element, cursor);
     }
 
     const currentHour = Math.floor(now / HOUR_MS) * HOUR_MS;
@@ -867,6 +911,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     historyHost.querySelectorAll('.conflicts-timeline-explanation').forEach(element => { element.open = !mobileMedia.matches; });
   };
   mobileMedia.addEventListener('change', updateTimelineLayout);
+  document.addEventListener('keydown', handleTimelineKey);
   syncModeTabs();
   const unsubscribe = subscribeReservationNotifications(() => refresh(true));
   const unsubscribeRecorded = subscribeRecordedNotifications(() => {
@@ -887,6 +932,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     historyCalendar?.destroy();
     ruleDialog?.close();
     mobileMedia.removeEventListener('change', updateTimelineLayout);
+    document.removeEventListener('keydown', handleTimelineKey);
     unsubscribe();
     unsubscribeRecorded();
     tabs.remove();
