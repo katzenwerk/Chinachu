@@ -8,6 +8,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { Worker } = require('node:worker_threads');
+const { sourceStateSync } = require('../lib/series-input-context');
 const { makeCanonicalKey } = require('../lib/match-detail-resolver');
 const { createSeriesManualStore } = require('../lib/series-manual-store');
 const { readSeries, usesSeriesFormat } = require('../lib/reserved-series-name');
@@ -38,24 +39,26 @@ test('the series worker publishes current reservations with confirmed episode su
 	manualStore.set(makeCanonicalKey(program), { tid: 1, episode: 7 });
 	manualStore.set(makeCanonicalKey(withoutSubtitle), { tid: 1, episode: 8 });
 	manualStore.set(makeCanonicalKey(recorded), { tid: 1, episode: 7 });
+	manualStore.setHiddenTid(1, true);
 	const ledgerPaths = Object.fromEntries(['reserves', 'recorded', 'match'].map(name => [name, file(name + '.json')]));
 	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
 	writeAtomic(ledgerPaths.recorded, [recorded]);
 	writeAtomic(ledgerPaths.match, []);
 
+	const options = { recordedSeriesTitleEnabled: true, ledgerPaths, manualPath: file('manual.json'),
+		dictionaryPath: file('dictionary.sqlite'), channelMapPath: file('channel-map.json') };
 	const worker = new Worker(path.resolve(__dirname, '../lib/series-worker.js'), { workerData: {
-		options: { recordedSeriesTitleEnabled: true, ledgerPaths, manualPath: file('manual.json'),
-			dictionaryPath: file('dictionary.sqlite'), channelMapPath: file('channel-map.json') },
-		progLookupPath: file('prog.json')
+		options, progLookupPath: file('prog.json')
 	} });
 	t.after(async () => {
 		await worker.terminate();
 		fs.rmSync(root, { recursive: true, force: true });
 	});
-	let message;
+	let message, progGeneration;
 	do {
 		[message] = await once(worker, 'message');
 		assert.equal(message.failure, undefined, message.failure?.message);
+		if (message.captured) [, progGeneration] = JSON.parse(message.signature);
 	} while (!message.ready);
 	const cache = file('reserved-series-names.json');
 	writeAtomic(cache, message.reservedSeriesNames);
@@ -69,6 +72,48 @@ test('the series worker publishes current reservations with confirmed episode su
 	const [renameResult] = await once(worker, 'message');
 	assert.equal(renameResult.error, undefined, renameResult.error?.message);
 	assert.deepEqual(JSON.parse(Buffer.from(renameResult.body)).entries.map(entry => [entry.id, entry.title]), [['c', 'Series title']]);
+	const update = async id => {
+		const signature = sourceStateSync(options, progGeneration);
+		worker.postMessage({ id, command: 'updateLedgers', input: { signature } });
+		const [result] = await once(worker, 'message');
+		assert.equal(result.error, undefined, result.error?.message);
+		assert.equal(result.update.signature, sourceStateSync(options, progGeneration));
+		writeAtomic(cache, result.update.reservedSeriesNames);
+		return result.update;
+	};
+	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
+	assert.equal((await update(2)).changed, false);
+	assert.ok(readSeries(cache, program));
+	writeAtomic(ledgerPaths.reserves, [withoutSubtitle]);
+	writeAtomic(ledgerPaths.recorded, [recorded, { ...program, recorded: file('a.ts'), recordedDurationSeconds: 1730 }]);
+	const handoff = await update(3);
+	assert.equal(handoff.changed, true);
+	assert.equal(handoff.metrics.resolvedEvents, 0);
+	assert.equal(handoff.metrics.affectedSeries, 1);
+	assert.equal(readSeries(cache, program), null);
+	worker.postMessage({ id: 4, command: 'view', input: { mode: 'series', id: 'syobocal:1' } });
+	const [seriesResult] = await once(worker, 'message');
+	assert.equal(seriesResult.error, undefined, seriesResult.error?.message);
+	const { series: [series] } = JSON.parse(Buffer.from(seriesResult.body));
+	assert.equal(series.episodes.find(episode => episode.number === 7).recordings
+		.find(item => item.recordedId === program.id).recordedDurationSeconds, 1730);
+	writeAtomic(ledgerPaths.match, [{ key: makeCanonicalKey(program), status: 'RECORDED', recording: { recordedId: program.id } }]);
+	const mirrored = await update(5);
+	assert.equal(mirrored.changed, false);
+	assert.equal(mirrored.metrics.affectedSeries, 0);
+
+	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
+	writeAtomic(ledgerPaths.recorded, [recorded]);
+	writeAtomic(ledgerPaths.match, []);
+	await update(6);
+	assert.ok(readSeries(cache, program));
+	writeAtomic(ledgerPaths.recorded, []);
+	const cleanup = await update(7);
+	assert.deepEqual(cleanup.metadata.hiddenSeries, []);
+	assert.deepEqual(createSeriesManualStore({ path: file('manual.json') }).getHiddenTids(), []);
+	writeAtomic(ledgerPaths.recorded, [recorded]);
+	assert.deepEqual((await update(8)).metadata.hiddenSeries, []);
+	assert.ok(readSeries(cache, program));
 	manualStore.remove(makeCanonicalKey(program));
 	assert.equal(readSeries(cache, program), null);
 

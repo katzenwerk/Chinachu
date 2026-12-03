@@ -274,7 +274,9 @@ const seriesService = seriesServiceModule.createSeriesService({
 	channelMapPath: SERIES_CHANNEL_MAP_FILE,
 	progLookupPath: SERIES_PROGLOOKUP_CACHE_FILE,
 	schedulePath: SCHEDULE_DATA_FILE,
-	onPublished: (generation, identities, reservedSeriesNames) => {
+	periodicDelay: now => seriesTimingReady === 3 ?
+		seriesServiceModule.periodicDelay(now, reserves || [], recording || [], seriesBackgroundDelay()) : Infinity,
+	onPublished: (generation, identities, reservedSeriesNames, changed = true) => {
 		if (reservedSeriesNames) {
 			try {
 				wuiConfigStore.writeAtomic(reservedSeriesName.snapshotPath(__dirname), reservedSeriesNames);
@@ -282,6 +284,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 				util.log('WARNING: reserved series filename snapshot: ' + error.message);
 			}
 		}
+		if (!changed) return;
 		ios.emit('notify-series', { generation });
 		if (seriesUseSyobocal) {
 			recordedFolderSeries = { generation, entries: identities };
@@ -1540,9 +1543,9 @@ chinachu.jsonWatcher(
 			return;
 		}
 
-		seriesService.invalidate({ retain: true });
 		reserves = data;
 		seriesTimingReady |= 1;
+		seriesService.invalidate({ retain: true });
 		ios.emit('notify-reserves');
 		util.log(mes);
 	},
@@ -1560,6 +1563,7 @@ chinachu.jsonWatcher(
 
 		recording = data;
 		seriesTimingReady |= 2;
+		seriesService.timingChanged();
 		ios.emit('notify-recording');
 		util.log(mes);
 	},
