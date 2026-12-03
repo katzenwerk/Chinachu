@@ -143,31 +143,109 @@ chinachu_installer () {
   esac
 }
 
-chinachu_installer_auto_full () {
+chinachu_installer_auto_full () (
   if [ "$(id -u)" -ne 0 ]; then
     sudo -- "$CHINACHU_DIR/chinachu" installer full "$@"
     return $?
   fi
+  . "$CHINACHU_DIR/lib/service-setup.sh" || return 1
+  local UPGRADE_USER SERVICE_SETUP_LOCAL_USER installer_lock
+  local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]' online_names=''
+  local manager_pid manager_legacy_pid manager_backup manager_saved_damaged
+  local rc=0 legacy=false full_scope='' have_bootstrap=false
+  local -A plans units restarts
+  local upgrade_services_stopped=false full_online='' full_manager=''
+  UPGRADE_USER=$(service_setup_origin_user) || return 1
+  SERVICE_SETUP_LOCAL_USER="$UPGRADE_USER"
+  installer_check_environment && installer_lifecycle_lock || return 1
 
-  # Release the runtime installation lock before PM2 setup takes its own lock.
-  chinachu_installer_prepare_full "$@" || return $?
-  [ -t 0 ] || return 0
-  if confirm_installer_action 'PM2でサービスを管理しますか？' y; then
-    chinachu_installer_pm2_service repair
+  if resolve_bootstrap_node; then
+    have_bootstrap=true
+    # The existing CLI is sufficient even when the daemon itself is legacy.
+    # Install an external CLI if necessary; never recreate the Nave wrapper.
+    service_setup_select_manager prepare || return 1
+    full_scope="$manager_prefix" full_manager="$manager_user" full_online="$online_names"
+    rc=0; service_setup_legacy_needed prepare report || rc=$?
+    case "$rc" in 0) legacy=true ;; 1) ;; *) return 1 ;; esac
+  else
+    # A new installation need not already have Node.js. An existing manager
+    # cannot be safely identified without an interpreter for its state files.
+    local user home
+    for user in "$SERVICE_SETUP_LOCAL_USER" root; do
+      home=$(service_setup_user_home "$user") || return 1
+      rc=0; service_setup_daemon_pid "$user" >/dev/null || rc=$?
+      if [ "$rc" != 1 ] || path_exists "$home/.pm2/dump.pm2" || path_exists "$home/.pm2/dump.pm2.bak"; then
+        installer_error '既存 PM2 の状態確認には外部 Node.js が必要です。'; return 1
+      fi
+    done
+    chinachu_installer_require_stopped || return 1
+    if service_setup_legacy_files; then legacy=true; fi
+  fi
+
+  if $legacy; then
+    printf '\n旧 PM2 を検出しました。Full の後で旧参照を修復し、内部PM2を撤去します。\n'
+    printf 'Chinachu 由来の依存がある PM2（他サービスを含む）は再起動します。\n'
+    [ -t 0 ] || { installer_error '旧 PM2 を検出しました。対話実行で installer full を使用してください。'; return 1; }
+    confirm_installer_action 'この修復を含めて Full を実施しますか？' y || {
+      printf 'Full を見送りました。\n'; return 0; }
+    if $have_bootstrap; then service_setup_legacy_prepare_locked || return 1; fi
+  fi
+  if [ -n "$full_online" ]; then
+    printf '停止する Chinachu: %s（%s PM2）\n' "$full_online" "$full_scope"
+    if ! $legacy; then
+      [ -t 0 ] || { installer_error '稼働中の Chinachu を停止するため対話実行が必要です。'; return 1; }
+      confirm_installer_action 'Chinachu を停止して Full を実施しますか？' y || return 0
+    fi
+    service_setup_guard_activity && upgrade_pm2_state_valid "$manager_active" repair-restart || return 1
+    upgrade_stop_services || return 1
+  fi
+  chinachu_installer_require_stopped || return 1
+  chinachu_installer_prepare_full "${1:-}" locked || {
+    installer_warning 'Full に失敗しました。サービスの再開は行っていません。原因を解消して installer full を再実行してください。'
+    if [ -n "$full_online" ]; then printf '再開対象（%s PM2）: %s\n' "$full_scope" "$full_online"; fi
+    return 1; }
+  resolve_bootstrap_node || return 1
+  if $legacy; then
+    if ! $have_bootstrap; then service_setup_legacy_prepare_locked || return 1; fi
+    if ! service_setup_legacy_apply_locked; then
+      installer_warning '実行環境の準備は完了しましたが、旧 PM2 の修復は未完了です。'
+      # Full succeeded. Resume only the previously running applications using
+      # their existing (or already repaired) manager; never recreate old PM2.
+      if [ -n "$full_manager" ]; then
+        manager_prefix="$full_scope" manager_user="$full_manager" online_names="$full_online"
+        upgrade_restore_services || installer_warning 'Chinachu の再開を完了できませんでした。'
+        service_setup_show_account "$full_manager" "$full_scope"
+      fi
+      return 1
+    fi
+  fi
+  if [ -n "$full_manager" ]; then
+    manager_prefix="$full_scope" manager_user="$full_manager" online_names="$full_online"
+    upgrade_restore_services || return 1
+    service_setup_configure_locked "$full_scope" prepared || return 1
+  elif confirm_installer_action 'PM2でサービスを管理しますか？' y; then
+    service_setup_configure_locked '' prepared || return 1
   else
     printf '\nsystemd などで管理する場合は、Operator と WUI のサービスを設定して起動してください。\n'
   fi
-}
+  installer_success 'Chinachu のインストール・修復が完了しました。'
+)
 
 chinachu_installer_prepare_full () (
   local stage='' node_needed=false
-  local UPGRADE_USER BOOTSTRAP_RUNTIME_USER_OVERRIDE
+  local UPGRADE_USER BOOTSTRAP_RUNTIME_USER_OVERRIDE BOOTSTRAP_RUNTIME_GROUP_OVERRIDE=""
   installer_step 1 6 "事前確認"
   UPGRADE_USER=$(detect_installer_user) && [ "$UPGRADE_USER" != root ] ||
     { upgrade_error "インストールを行う一般ユーザーを特定できません。"; return 1; }
   BOOTSTRAP_RUNTIME_USER_OVERRIDE="$UPGRADE_USER"
+  if [ "${manager_prefix:-}" = ROOT ]; then
+    local configured_run_user configured_run_group
+    service_setup_config_identity || return 1
+    BOOTSTRAP_RUNTIME_USER_OVERRIDE="$configured_run_user"
+    BOOTSTRAP_RUNTIME_GROUP_OVERRIDE="$configured_run_group"
+  fi
   installer_check_environment report || return 1
-  installer_lifecycle_lock || return 1
+  if [ "${2:-}" != locked ]; then installer_lifecycle_lock || return 1; fi
   trap 'installer_discard_preparation "$stage"' EXIT
   installer_success "インストールの事前確認が完了しました。"
 
@@ -196,7 +274,7 @@ chinachu_installer_prepare_full () (
 
   installer_step 6 6 "実行環境の検証"
   chinachu_installer_verify ffmpeg-checked || return 1
-  installer_success "Chinachu のインストール・修復が完了しました。"
+  installer_success "Chinachu の実行環境の準備が完了しました。"
   chinachu_auth_setup_hint "$BOOTSTRAP_RUNTIME_USER"
 )
 
@@ -505,28 +583,6 @@ chinachu_application_processes_running () {
       *app-operator.js* | *app-wui.js* ) return 0 ;;
     esac
   done
-  local home pid_file pid
-  home=$(getent passwd "$(id -un)" | cut -d: -f6) || return 2
-  [ -n "$home" ] || return 2
-  for pid_file in "$home"/.pm2/pids/chinachu-operator-*.pid "$home"/.pm2/pids/chinachu-wui-*.pid; do
-    path_exists "$pid_file" || continue
-    [ -r "$pid_file" ] || return 2
-    read -r pid < "$pid_file" || [ -n "$pid" ] || return 2
-    case "$pid" in "" | *[!0-9]*) return 2 ;; 0) continue ;; esac
-    if [ ! -d "/proc/$pid" ]; then
-      resolve_bootstrap_node || return 2
-      "$BOOTSTRAP_NODE_COMMAND" -e '
-        const pid = Number(process.argv[1]);
-        if (!Number.isSafeInteger(pid) || pid <= 1 || pid > 2147483647) process.exit(1);
-        try { process.kill(pid, 0); process.exit(1); }
-        catch (error) { if (error.code !== "ESRCH") process.exit(1); }
-      ' "$pid" || return 2
-      continue
-    fi
-    cwd=$(readlink -e -- "/proc/$pid/cwd" 2>/dev/null) || return 2
-    [ "$cwd" != "$CHINACHU_DIR" ] || return 0
-    return 2 # PID reuse/foreign namespace cannot prove this saved application stopped.
-  done
   return 1
 }
 
@@ -826,7 +882,7 @@ upgrade_pm2_state_valid () {
       const script = env.pm_exec_path || env.script || item.pm_exec_path || item.script;
       if (path.resolve(root, cwd) !== root || !script || path.resolve(root, script) !== expected.get(item.name)) process.exit(1);
       if (!/^(repair|cleanup)-/.test(mode) && path.resolve(root, env.exec_interpreter || "") !== path.join(root, ".nave/node")) {
-        console.error(item.name + " の interpreter を .nave/node に設定してください。Installer 項目 6 の解除・整理 → Full → 設定・修復を実行してください。");
+        console.error(item.name + " の interpreter が .nave/node と一致しません。");
         process.exit(1);
       }
       if (env.exec_mode && !["fork", "fork_mode"].includes(env.exec_mode)) process.exit(1);
@@ -894,7 +950,7 @@ upgrade_revalidate_pm2_manager () {
 upgrade_file_requires_restart () {
   case "$1" in
     README.md | CHANGELOG.md | LICENSE | NOTICE | test/* | docs/* | *.md | chinachu | \
-    lib/installer-nave.sh | lib/service-setup.sh | lib/pm2-runtime-client.js | \
+    lib/installer-nave.sh | lib/service-setup.sh | lib/pm2-legacy-repair.js | lib/pm2-runtime-client.js | \
     lib/pm2-runtime-migrate.js | \
     package.json | package-lock.json ) return 1 ;;
     * ) return 0 ;;
@@ -1099,7 +1155,20 @@ chinachu_upgrade () (
   if [ "$head" != "$target" ]; then
     upgrade_git read-tree -n -m -u "$head" "$target" || { upgrade_error "更新対象のファイルと作業ツリーの変更が競合しています。"; return 1; }
   fi
-  if resolve_bootstrap_node; then service_setup_select_manager || return 1; fi
+  if resolve_bootstrap_node; then
+    local repair_rc=0 legacy_rc=0
+    service_setup_legacy_needed prepare report || legacy_rc=$?
+    case "$legacy_rc" in
+      0)
+        printf '旧 PM2 が残っています。更新前に旧環境を修復します。\n'
+        service_setup_legacy_repair_locked || repair_rc=$?
+        if [ "$repair_rc" = 2 ]; then printf '旧 PM2 の修復と Upgrade を見送りました。\n'; return 0; fi
+        [ "$repair_rc" = 0 ] || return 1 ;;
+      1) ;;
+      *) return 1 ;;
+    esac
+    service_setup_select_manager || return 1
+  fi
 
   # Compute readiness against the target, even when Git is already up to date.
   local target_version="$NODE_VER" current_version="$NODE_VER"
@@ -1260,18 +1329,11 @@ chinachu_service () {
     setup) shift; chinachu_installer_pm2_service "$@" ;;
     guard) resolve_bootstrap_node && service_setup_guard_activity ;;
     upgrade-verify) service_setup_upgrade_verify "$2" ;;
-    # An older launcher can still be running after replacing the checkout.
-    upgrade-finish | runtime-repair)
-      local user
-      if [ "$1" = upgrade-finish ] && [ "$4" != registered ]; then return 0; fi
-      case "${2,,}" in
-        root) user=root ;;
-        local) user=$(service_setup_origin_user) || return 1 ;;
-        *) return 1 ;;
-      esac
-      service_setup_existing_external "$user" ;;
+    migration-check | upgrade-finish | runtime-repair)
+      installer_error '旧版の Upgrade ではなく、最新版の ./chinachu installer full を使用してください。'
+      return 1 ;;
     *)
-      printf '使い方  ./chinachu service setup [status|repair|cleanup|logrotate] [local|root]\n'
+      printf '使い方  ./chinachu service setup [configure|status|cleanup|logrotate|repair] [local|root]\n'
       ;;
   esac
 }

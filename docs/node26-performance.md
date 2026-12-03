@@ -82,9 +82,9 @@ TSの遅延はファイル全体をyieldなしで解析した値であり、録�
 ## 移行・診断・受入
 
 1. 実行環境の準備・修復には `./chinachu installer full`、更新には `./chinachu upgrade` を使う。Node.js は `chinachu` に定義されたバージョンの公式バイナリを使用する。ソースビルドが必要な場合は `--allow-source-build` を明示する。
-2. 専用 Node.js と依存モジュールは Installer の項目 5、PM2 の状態は項目 6 で確認する。PM2 は外部 Node.js・npm を用い、Operator・WUI の interpreter は `.nave/node` を使用する。Full は PM2 の導入・登録を行わない。Root PM2 では config.json の一般ユーザー uid/gid が必要。
-3. 旧内部 PM2 や旧 Node.js の参照が残る場合は、録画状況を確認したうえで項目 6 の解除・整理 → Full → 項目 6 の設定・修復を行う。PM2 登録は processes.json を基準に作り直す。現在の Node.js リンクや他のプロセス・起動設定が参照する旧 Node.js は保持する。
-4. 外部 PM2 の本体・無関係な登録・ログは撤去対象外。OS 自動起動は標準の PM2 startup を利用する。共有 PM2 や独自の自動起動設定は [README の移行案内](../README.md#moving-an-existing-pm2-daemon-off-nave)を参照する。
+2. 専用 Node.js と依存モジュールは Installer の項目 5、PM2 の状態は項目 6 で確認する。PM2 は外部 Node.js・npm を用い、Operator・WUI の interpreter は `.nave/node` を使用する。端末で Full を実行すると、完了後に PM2 で管理するかを確認する。Enter または `y` で設定・修復に進む。Root PM2 では config.json の一般ユーザー uid/gid が必要。
+3. 旧内部 PM2 や旧 Node.js の参照が残る場合は、[thorn.45 の PM2 移行手順](../CHANGELOG.md#installing-and-updating-chinachu)に沿って項目 6 で解除・整理と設定・修復を行う。Installer が Full を求めた場合は、Full 完了後の確認で設定・修復へ進む。PM2 登録は processes.json を基準に作り直す。現在の Node.js リンクや他のプロセス・起動設定が参照する旧 Node.js は保持する。
+4. 外部 PM2 の本体・無関係な登録・ログは撤去対象外。専用 PM2 アカウントの OS 自動起動は標準の PM2 startup を利用する。共有 PM2 の保存リストと自動起動は管理者が確認する。
 5. 承認済みの保守時間に通常の Bash から標準 PM2 コマンドが使えることと、OS 再起動後の復元を確認する。
 
 [切替記録](node26-cutover.md)には当時の手順と結果を掲載している。
