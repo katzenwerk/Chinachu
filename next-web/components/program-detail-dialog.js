@@ -9,7 +9,7 @@ import { openRecordedPlaybackOverlay, openRecordingLiveOverlay, openChasePlaybac
 import { copyProgramTitle, programSearchUrl } from '../services/program-actions.js';
 import { invalidateResources } from '../services/api-client.js';
 import { subscribeSeriesNotifications, subscribeMatchNotifications, subscribeRecordedNotifications, subscribeRecordingNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
-import { applySeriesThumbnail, loadSeriesProjection } from '../services/series-client.js';
+import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
 import { openSeriesCorrectionDialog } from './series-correction-dialog.js';
 import { openRecordedMaintenanceDialog, createSavedTsSummary } from './recorded-maintenance-dialog.js';
@@ -495,7 +495,6 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
       thumbnailMissing = false;
       if (!thumbnailAnnounced) {
         thumbnailAnnounced = true;
-        applySeriesThumbnail(thumbnailId, recordedThumbnailImageUrl(thumbnailId, state.updatedAt || Date.now()));
         notifyRecordedThumbnailReady(thumbnailId, state.updatedAt);
         Promise.resolve().then(() => onChanged?.()).catch(cause => {
           if (!disposed) showFeedback(`画像は作成されましたが、一覧を更新できませんでした: ${errorText(cause)}`, true);

@@ -4,7 +4,7 @@ import { subscribeRecordingData } from './recording-store.js';
 import { buildStorageWarnings } from './storage-model.js';
 import { subscribeStorageData } from './storage-store.js';
 import { subscribeBroadcastClock } from './broadcast-clock-store.js';
-import { loadRecordedThumbnailStatus, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
+import { loadRecordedThumbnailStatus, notifyRecordedThumbnailReady, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
 import { programDetailUrl } from './program-detail-client.js';
 
 const listeners = new Set();
@@ -210,6 +210,7 @@ async function waitForRecordedThumbnail(id, signal) {
       return null;
     }
     if (thumbnail?.status === 'complete' && thumbnail.available === true) {
+      notifyRecordedThumbnailReady(id, thumbnail.updatedAt);
       return recordedThumbnailImageUrl(id, thumbnail.updatedAt);
     }
     if (THUMBNAIL_TERMINAL_FAILURES.has(thumbnail?.status)) return null;

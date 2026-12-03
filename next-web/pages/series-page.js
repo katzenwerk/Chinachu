@@ -1122,6 +1122,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   compactHeader.addEventListener('change', syncCompactHeader);
   let availabilityKey = null;
   let renderedGeneration = null;
+  let thumbnailRefreshPending = false;
   let loading = false;
   let refreshQueued = false;
   let listData = null;
@@ -1534,15 +1535,18 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     const current = ++sequence;
     const requestedQuery = listKey();
     const isList = !selectedId && !eventKey;
+    const refreshThumbnails = (!isList || viewMode === 'card') &&
+      (thumbnailRefreshPending || renderedGeneration === null);
+    if (!append) thumbnailRefreshPending = false;
     if (!isList && !append) refreshRecordingJobs();
     const previousPages = isList && renderedQuery === requestedQuery ? Math.max(1, listData?.pagination?.page || 1) : 1;
     const page = append ? listData.pagination.page + 1 : 1;
     try {
       let data = await loadSeriesProjection({ signal: controller.signal, id: selectedId || undefined, event: eventKey || undefined,
-        filter: tab, view: viewMode, q: searchValue, page, generation: append ? renderedGeneration : undefined });
+        filter: tab, view: viewMode, q: searchValue, page, refreshThumbnails, generation: append ? renderedGeneration : undefined });
       if (controller.signal.aborted || current !== sequence) return;
       if (isList && requestedQuery !== listKey()) { refreshQueued = true; return; }
-      if (!append && renderedGeneration === data.generation && (!isList || renderedQuery === requestedQuery)) {
+      if (!append && !refreshThumbnails && renderedGeneration === data.generation && (!isList || renderedQuery === requestedQuery)) {
         syncHeaderData(data);
         return;
       }
@@ -1560,7 +1564,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         const attention = data.attention.slice();
         for (let number = 2; number <= previousPages && lastPage.pagination?.hasMore; number += 1) {
           lastPage = await loadSeriesProjection({ signal: controller.signal, filter: tab, view: viewMode,
-            q: searchValue, page: number, generation: data.generation });
+            q: searchValue, page: number, refreshThumbnails, generation: data.generation });
           if (controller.signal.aborted || current !== sequence) return;
           if (requestedQuery !== listKey()) { refreshQueued = true; return; }
           series.push(...lastPage.series);
@@ -1686,7 +1690,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
 
   const unsubscribers = [
     subscribeRecordedThumbnailReady(() => {
-      renderedGeneration = null;
+      if (!selectedId && !eventKey && viewMode !== 'card') return;
+      thumbnailRefreshPending = true;
       scheduleRefresh(0);
     }),
     subscribeSeriesNotifications(update => update?.statusOnly ? checkStatus() : scheduleRefresh()),
@@ -1694,7 +1699,12 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     subscribeRecordedNotifications(() => scheduleRefresh()),
     subscribeMatchNotifications(() => scheduleRefresh())
   ];
-  const pollTimer = window.setInterval(checkStatus, 60000);
+  const pollTimer = window.setInterval(() => {
+    if (!document.hidden && (selectedId || eventKey || viewMode === 'card')) {
+      thumbnailRefreshPending = true;
+      scheduleRefresh(0);
+    } else checkStatus();
+  }, 60000);
   load();
 
   return () => {

@@ -1,37 +1,5 @@
 const pendingReads = new Map();
 const projections = new Map();
-// Update only presentation data already cached by this browser, without rebuilding series membership.
-export function applySeriesThumbnail(recordedId, thumbnailUrl) {
-  const affectedSeries = new Set();
-  const updateRecordings = recordings => {
-    let changed = false;
-    for (const recording of recordings || []) {
-      if (String(recording.recordedId) !== String(recordedId) || recording.deleted) continue;
-      recording.thumbnailUrl = thumbnailUrl;
-      changed = true;
-    }
-    return changed;
-  };
-  for (const data of projections.values()) {
-    for (const series of data.series) {
-      for (const episode of series.episodes || []) {
-        const changed = updateRecordings(episode.recordings);
-        for (const event of episode.events || []) updateRecordings(event.recordings);
-        if (!changed) continue;
-        if (!episode.thumbnailUrl) episode.thumbnailUrl = thumbnailUrl;
-        affectedSeries.add(series.id);
-      }
-    }
-    for (const group of data.attention) {
-      for (const event of group.events || []) updateRecordings(event.recordings);
-    }
-  }
-  for (const data of projections.values()) {
-    for (const series of data.series) {
-      if (affectedSeries.has(series.id) && !series.representativeThumbnailUrl) series.representativeThumbnailUrl = thumbnailUrl;
-    }
-  }
-}
 let pendingManualGeneration = 0;
 
 // Shared reads are independent of a page's lifetime. Aborting one consumer
@@ -68,7 +36,7 @@ export async function loadSeriesRecordingJobs(signal) {
   }
   return value;
 }
-export async function loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter = 'all', view = 'list', page = 1, q = '', generation, retry = true } = {}) {
+export async function loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter = 'all', view = 'list', page = 1, q = '', generation, refreshThumbnails = false, retry = true } = {}) {
   const state = await loadSeriesStatus({ signal });
   if (generation && state.generation !== generation) {
     const error = new Error('シリーズ情報が更新されました'); error.status = 409; throw error;
@@ -82,12 +50,12 @@ export async function loadSeriesProjection({ signal, id, groupId, event, eventKe
     query[1].body = JSON.stringify({ ...JSON.parse(query[1].body), generation: state.generation });
   } else query[0] += (query[0].includes('?') ? '&' : '?') + 'generation=' + encodeURIComponent(state.generation);
   const key = state.generation + ':' + query[0] + (query[1].body || '');
-  let data = projections.get(key);
+  let data = refreshThumbnails ? null : projections.get(key);
   if (!data) {
     try {
       data = await sharedRead(query[0], query[1], signal);
     } catch (error) {
-      if (retry && error.status === 409) return loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter, view, page, q, generation, retry: false });
+      if (retry && error.status === 409) return loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter, view, page, q, generation, refreshThumbnails, retry: false });
       throw error;
     }
     if (!data || data.schemaVersion !== 1 || !Array.isArray(data.series) || !Array.isArray(data.attention)) {
@@ -101,7 +69,7 @@ export async function loadSeriesProjection({ signal, id, groupId, event, eventKe
       for (const entry of group.events || []) entry.generation = data.generation;
     }
     // Bound navigation cache memory; never retain complete historical projections.
-    if (projections.size >= 24) projections.delete(projections.keys().next().value);
+    if (!projections.has(key) && projections.size >= 24) projections.delete(projections.keys().next().value);
     if (data.generation) projections.set(key, data);
   }
   return { ...data, availability: data.generation === state.generation ? state.availability : data.availability };
