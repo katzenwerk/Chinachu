@@ -195,6 +195,11 @@ html:has(.reserves-page) { min-width: 0; }
   .header-page-actions .reserves-search { max-width: none; }
 }
 
+@media (640px < width <= 960px) and (not ((width <= 940px) and (height <= 500px) and (pointer: coarse))) {
+  html:has(.reserves-page) .app-header { gap: var(--space-2); padding-inline: var(--space-3); }
+  html:has(.reserves-page) .header-heading { flex-shrink: 0; }
+}
+
 @media (max-width:720px) {
   html:has(.reserves-page) .header-page-title { display: none; }
   .header-page-actions .reserves-toolbar { gap: 8px; }

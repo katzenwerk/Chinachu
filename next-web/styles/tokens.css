@@ -69,7 +69,7 @@
   --danger: #b12f3f;
   --warning: #8a5b08;
   --info: #526f91;
-  --header-height: 60px;
+  --header-height: 50px;
   /* Header controls shared across list/guide/search pages. */
   --header-control-height: 34px;
   --header-control-font-size: 13px;
