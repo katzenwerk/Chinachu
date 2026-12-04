@@ -42,6 +42,20 @@ function tagsForModel(model) {
   ];
 }
 
+function createListTag(tag, mobile = false) {
+  if (tag.key === 'series') return createSeriesIdentificationTag(tag);
+  const element = document.createElement('span');
+  element.className = `reservation-list-tag is-${tag.key}${tag.kind ? ` is-${tag.kind}` : ''}${tag.tone ? ` is-${tag.tone}` : ''}`;
+  element.textContent = mobile && tag.mobileLabel || tag.label;
+  if (tag.resultTooltip || (mobile && tag.statusKey)) {
+    const description = mobile ? [tag.label, tag.description].filter(Boolean).join('。') : tag.description || tag.label;
+    applyResultWarningTooltip(element, description);
+  } else if (tag.description) {
+    element.title = tag.description;
+  }
+  return element;
+}
+
 export function updateReservationListRow(row, model) {
   const state = rowStates.get(row);
   if (!state) throw new Error('Reservation list row state is missing');
@@ -100,18 +114,8 @@ export function updateReservationListRow(row, model) {
     }
     const statuses = model.primaryStatus ? [model.primaryStatus] : [];
     if (model.isSkip) statuses.push({ key: 'skip', label: 'スキップ' });
-    [...statuses, ...tags.filter(tag => !tag.statusKey || tag.statusKey !== model.primaryStatus?.key)].forEach(tag => {
-      if (tag.key === 'series') {
-        header.append(createSeriesIdentificationTag(tag));
-        return;
-      }
-      const element = document.createElement('span');
-      element.className = `reservation-list-tag is-${tag.key}${tag.kind ? ` is-${tag.kind}` : ''}${tag.tone ? ` is-${tag.tone}` : ''}`;
-      element.textContent = tag.mobileLabel || tag.label;
-      if (tag.resultTooltip || tag.statusKey) applyResultWarningTooltip(element, [tag.label, tag.description].filter(Boolean).join('。'));
-      else if (tag.description) element.title = tag.description;
-      header.append(element);
-    });
+    const mobileTags = [...statuses, ...tags.filter(tag => !tag.statusKey || tag.statusKey !== model.primaryStatus?.key)];
+    header.append(...mobileTags.map(tag => createListTag(tag, true)));
     const button = row.querySelector('.mobile-context-button');
     button.textContent = model.fullTitle || model.displayTitle;
     button.title = button.textContent;
@@ -120,15 +124,14 @@ export function updateReservationListRow(row, model) {
   const tagsSignature = JSON.stringify(tags);
   if (state.tagsSignature !== tagsSignature) {
     state.tagsSignature = tagsSignature;
-    row.querySelector('.reservation-list-tag-items').replaceChildren(...tags.map(tag => {
-      if (tag.key === 'series') return createSeriesIdentificationTag(tag);
-      const element = document.createElement('span');
-      element.className = `reservation-list-tag is-${tag.key}${tag.kind ? ` is-${tag.kind}` : ''}${tag.tone ? ` is-${tag.tone}` : ''}`;
-      element.textContent = tag.label;
-      if (tag.resultTooltip) applyResultWarningTooltip(element, tag.description || tag.label);
-      else if (tag.description) element.title = tag.description;
-      return element;
-    }));
+    const submetaTags = [];
+    const rightTags = [];
+    for (const tag of tags) {
+      const destination = tag.key === 'storage' || tag.key === 'series' ? submetaTags : rightTags;
+      destination.push(createListTag(tag));
+    }
+    row.querySelector('.reservation-list-submeta-tags').replaceChildren(...submetaTags);
+    row.querySelector('.reservation-list-tag-items').replaceChildren(...rightTags);
   }
   return true;
 }
@@ -140,7 +143,15 @@ export function createReservationListRow(model, { compactMobile = false } = {}) 
     <div class="reservation-list-date"><span></span></div>
     <div class="reservation-list-time"><time></time></div>
     <span class="reservation-list-logo-slot"></span>
-    <div class="reservation-list-program"><span class="reservation-list-tag reservation-list-skip-status is-skip" hidden>スキップ</span><h2></h2><div class="reservation-list-submeta"><span class="reservation-list-category"></span><span class="reservation-list-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="reservation-list-storage-warning-text storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span></div></div>
+    <div class="reservation-list-program">
+      <span class="reservation-list-tag reservation-list-skip-status is-skip" hidden>スキップ</span>
+      <h2></h2>
+      <div class="reservation-list-submeta">
+        <span class="reservation-list-category"></span>
+        <span class="reservation-list-submeta-tags"></span>
+        <span class="reservation-list-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="reservation-list-storage-warning-text storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span>
+      </div>
+    </div>
     <div class="reservation-list-tags"><span class="reservation-list-tag-items"></span></div>`;
 
   const channelLogo = createChannelLogo({}, { variant: 'list' });
