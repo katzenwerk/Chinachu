@@ -1,4 +1,5 @@
 import { createAppShell } from './components/app-shell.js';
+import { createPageScrollHistory } from './components/page-scroll.js';
 import { initializeUiScale } from './services/ui-scale.js';
 import { installProgramDetailDialogLinks } from './components/program-detail-dialog.js';
 import { renderHomePage } from './pages/home-page.js';
@@ -36,11 +37,14 @@ import { serviceGeneration, serviceGenerationChanged } from './services/service-
 import { completePendingRestart, subscribePendingRestart } from './services/service-restart-store.js';
 import { initializeAuthentication, logout } from './services/auth-client.js';
 import { refreshBroadcastClock, subscribeBroadcastClock } from './services/broadcast-clock-store.js';
+import { loadSeriesTitleDisplay } from './services/wui-config-client.js';
 
 const appRoot = document.querySelector('#app');
 initializeUiScale();
 const authentication = await initializeAuthentication(appRoot);
+await loadSeriesTitleDisplay().catch(() => {});
 const shell = createAppShell(appRoot);
+const pageScrollHistory = createPageScrollHistory(shell.pageScroll, shell.outlet);
 const unsubscribeDeletionProgress = subscribeRecordedDeletionProgress(receiveRecordedDeletionProgress);
 const unsubscribeDeletions = subscribeRecordedDeletions(shell.setRecordedDeletions);
 const unsubscribeDeletionResults = subscribeRecordedDeletionResults(({ message, level }) => {
@@ -253,10 +257,12 @@ let currentPageName = null;
 let currentPageSearch = '';
 
 async function route() {
+  pageScrollHistory.save();
   const raw = window.location.hash.slice(1) || 'home';
   const [name, queryString = ''] = raw.split('?');
   const query = new URLSearchParams(queryString);
   const searchKey = name === 'search' ? 'q' : 'search';
+  const focusPage = currentPageName !== null && currentPageName !== name;
   if (currentPageName === name) {
     const input = document.querySelector('#header-page-actions input[type="search"]') || shell.outlet.querySelector('input[type="search"]');
     if (input) currentPageSearch = input.value;
@@ -269,7 +275,7 @@ async function route() {
   const addressQuery = new URLSearchParams(queryString);
   if (addressQuery.has(searchKey)) {
     addressQuery.delete(searchKey);
-    history.replaceState(null, '', `#${name}${addressQuery.size ? `?${addressQuery}` : ''}`);
+    history.replaceState(history.state, '', `#${name}${addressQuery.size ? `?${addressQuery}` : ''}`);
   }
   currentPageName = name;
   if (disposeCurrentPage !== null) {
@@ -281,6 +287,8 @@ async function route() {
   shell.title.textContent = routeTitles[name] || '未実装';
   const page = document.createElement('div');
   shell.outlet.replaceChildren(page);
+  pageScrollHistory.enter();
+  if (focusPage) shell.pageScroll.focus({ preventScroll: true });
   if (name === 'home') {
     disposeCurrentPage = renderHomePage(page, { setHeaderActions: shell.setPageActions });
     return;
@@ -336,7 +344,7 @@ async function route() {
   }
   // Keep existing #postprocess bookmarks working after moving Task into the log screen.
   if (name === 'postprocess') {
-    history.replaceState(null, '', '#log?tab=task');
+    history.replaceState(history.state, '', '#log?tab=task');
     shell.setActiveRoute('log');
     shell.title.textContent = routeTitles.log;
     disposeCurrentPage = renderLogPage(page, new URLSearchParams('tab=task'));

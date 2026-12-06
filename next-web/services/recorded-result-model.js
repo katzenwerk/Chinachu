@@ -1,7 +1,8 @@
 import { programDetailUrl } from './program-detail-client.js';
 import { programHoverInfo } from '../components/program-hover.js';
 import { recordedResultWarnings, recordedFileState } from './recorded-result-warnings.js';
-import { buildProgramDisplayTitle } from './program-title.js';
+import { epgProgramTitle } from './program-title.js';
+import { showSeriesTitles } from './wui-config-client.js';
 
 const dateFormatter = new Intl.DateTimeFormat('ja-JP', {
   month: '2-digit',
@@ -89,7 +90,8 @@ export function buildRecordedResultModels(items, options = {}) {
     const channel = item?.channel && typeof item.channel === 'object' ? item.channel : {};
     const channelName = validText(channel.name);
     const channelId = validText(channel.id);
-    const displayTitle = buildProgramDisplayTitle(item, options.seriesTitleIndex);
+    const fullTitle = epgProgramTitle(item);
+    const seriesTitle = options.seriesTitleIndex?.get(item?.key) || null;
     const submeta = [
       channelName,
       validText(item?.category),
@@ -98,11 +100,9 @@ export function buildRecordedResultModels(items, options = {}) {
     return {
       key: validText(item?.key) || `recorded-result-${index}`,
       detailUrl: programDetailUrl({ key: validText(item?.key), id: validText(item?.recordedId) }),
-      displayTitle: displayTitle.text,
-      fullTitle: validText(item?.fullTitle) || validText(item?.title) || 'タイトル未取得',
-      hover: programHoverInfo(item, { channelLogoUrl: channelLogoUrl(channel), statuses: [primaryStatus(item), ...recordedResultWarnings(item)] }),
-      displayTitleSource: displayTitle.source,
-      displayEpisodeSource: displayTitle.episodeSource || null,
+      displayTitle: showSeriesTitles('recorded') && seriesTitle || fullTitle,
+      fullTitle,
+      hover: programHoverInfo(item, { channelLogoUrl: channelLogoUrl(channel), statuses: [primaryStatus(item), ...recordedResultWarnings(item)], seriesTitle }),
       detail: normalizeDisplayText(item?.detail, true),
       category: submeta.join(' · ') || '補足情報未取得',
       dateText: formatDate(item?.start),

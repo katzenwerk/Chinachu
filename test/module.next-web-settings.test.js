@@ -523,7 +523,8 @@ test('settings model preserves unknown and untouched values while validating exp
 		configChanges: model.configChanges, configForSave: model.configForSave, validateConfig: model.validateConfig,
 		configApplicationEffects: model.configApplicationEffects, configApplicationMessages: model.configApplicationMessages,
 		formatChangeValue: model.formatChangeValue, cloneConfig: model.cloneConfig,
-		fieldErrors: new Map(), controller: { signal: {} }, notificationView: { refresh() {} }, markChanged() {},
+		fieldErrors: new Map(), controller: { signal: {} }, notificationView: { refresh() {} }, markChanged() {}, updateStatus() {},
+		seriesTitleChanges: () => [],
 		document: { createElement(tag) { const node = element(); if (tag === 'dialog') dialog = node; return node; }, body: element() },
 		async saveConfig(value) { if (saveFails) throw new Error('save failed'); return value; },
 		renderSavedApplication() { savedNotices++; }, refreshRestartReport() {}

@@ -2,7 +2,9 @@
 .icon { width: 20px; height: 20px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .icon-small { width: 16px; height: 16px; }
 
-.app-header { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: var(--space-3); width: 100%; height: var(--header-height); padding: 0 var(--space-6); color: #fff; background: var(--brand); box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+html:has(#app > .app-shell) { overflow: hidden; }
+#app:has(> .app-shell) { display: grid; grid-template-rows: auto minmax(0,1fr); height: var(--wui-viewport-dynamic-height); }
+.app-header { position: relative; z-index: 50; display: flex; align-items: center; gap: var(--space-3); width: 100%; height: var(--header-height); padding: 0 var(--space-6); color: #fff; background: var(--brand); box-shadow: 0 2px 12px rgba(0,0,0,.18); }
 .header-heading { display: flex; align-items: center; flex: 0 1 auto; gap: var(--space-3); min-width: 0; }
 .brand { position: relative; display: inline-flex; align-items: center; padding-right: 10px; color: inherit; font-size: 22px; font-weight: var(--font-logo-weight); letter-spacing: -.04em; line-height: 1; text-decoration: none; transform: translateY(-1px); }
 .brand:focus-visible { outline: 2px solid var(--header-focus); outline-offset: 4px; border-radius: 2px; }
@@ -100,10 +102,10 @@
 .wui-connection-actions { display: flex; gap: 9px; margin-top: 7px; }
 .wui-connection-actions .button { border-color: rgba(255,255,255,.45); background: rgba(22,38,29,.9); color: #fff; }
 
-.app-shell { display: grid; grid-template-columns: var(--sidebar-open) minmax(0,1fr); min-height: calc(var(--wui-viewport-height) - var(--header-height)); transition: grid-template-columns .18s ease; }
+.app-shell { display: grid; grid-template-columns: var(--sidebar-open) minmax(0,1fr); grid-template-rows: minmax(0,1fr); transition: grid-template-columns .18s ease; }
 .app-shell[data-sidebar="compact"] { grid-template-columns: var(--sidebar-compact) minmax(0,1fr); }
 .sidebar-track { position: relative; min-width: 0; }
-.sidebar { position: sticky; top: var(--header-height); z-index: 30; display: flex; flex-direction: column; width: var(--sidebar-open); height: calc(var(--wui-viewport-height) - var(--header-height)); padding: 10px 11px 13px; overflow: hidden; border-right: 1px solid var(--border); background: var(--panel); transition: width .18s ease,box-shadow .18s ease; }
+.sidebar { position: relative; z-index: 30; display: flex; flex-direction: column; width: var(--sidebar-open); height: 100%; padding: 10px 11px 13px; overflow: hidden; border-right: 1px solid var(--border); background: var(--panel); transition: width .18s ease,box-shadow .18s ease; }
 .app-shell[data-sidebar="compact"] .sidebar { width: var(--sidebar-compact); }
 .app-shell[data-sidebar="compact"] .sidebar.is-preview-open { width: var(--sidebar-open); box-shadow: var(--shadow); }
 .sidebar-control-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; margin-bottom: 8px; padding-left: 4px; }
@@ -145,6 +147,8 @@
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .sidebar-version { display: none; }
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-status-dot:not([hidden]) { display: block; }
 
+.page-scroll { min-width: 0; height: 100%; overflow: hidden auto; scrollbar-gutter: stable; }
+.page-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .main-content { min-width: 0; width: 100%; max-width: var(--layout-content-max); margin: 0 auto; padding: var(--layout-page-top) var(--layout-page-inline) var(--layout-page-bottom); }
 .panel { padding: var(--layout-panel-padding); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); box-shadow: 0 4px 14px rgba(22,48,33,.035); }
 /* 放送局ロゴ：共通の枠と画像 */

@@ -76,9 +76,10 @@ export function createMonthCalendar(container, { onSelect, mode = 'icon', value 
     trigger.style.display = 'inline-flex';
     trigger.style.alignItems = 'center';
     trigger.style.justifyContent = 'space-between';
-    trigger.style.gap = '8px';
+    trigger.style.gap = mode === 'date' ? 'var(--month-calendar-date-gap, 8px)' : '8px';
     trigger.style.whiteSpace = 'nowrap';
-    if (mode === 'date') trigger.style.minWidth = '142px';
+    // Allow the date-mode caller's stylesheet to opt into a compact trigger.
+    if (mode === 'date') trigger.style.minWidth = 'var(--month-calendar-date-min-width, 142px)';
     panel.style.whiteSpace = 'normal';
     panel.style.maxHeight = 'calc(100dvh - 115px)';
     panel.style.overflowY = 'auto';

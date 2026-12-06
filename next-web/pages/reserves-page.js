@@ -139,7 +139,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     params.delete('limit');
     params.delete('page');
     const suffix = params.toString();
-    history.replaceState(null, '', `#reserves${suffix ? `?${suffix}` : ''}`);
+    history.replaceState(history.state, '', `#reserves${suffix ? `?${suffix}` : ''}`);
   }
 
   function currentFilteredModels() {
@@ -295,8 +295,8 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
           latestPrograms = programs;
           hasSnapshot = true;
           page.querySelector('[data-refresh-error]')?.remove();
+          seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
           if (seriesSnapshot !== null) {
-            seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
             seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
           }
           models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex });

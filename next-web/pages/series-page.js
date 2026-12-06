@@ -1,3 +1,4 @@
+import { getPageScroll, scrollPageBy } from '../components/page-scroll.js';
 import { openOriginalSeriesDialog, createSeriesRegistryView, additionalSeason } from '../components/series-registry-dialog.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
@@ -26,19 +27,20 @@ const dramaSourceLabels = { bangumi: 'Bangumi', 'bangumi-wikipedia': 'Bangumi / 
 
 function dramaSeriesMeta(series) {
   const source = dramaSourceLabels[series.source];
-  return source && [source, series.firstYear && `${series.firstYear}年`,
+  return source && [source, seriesYearMeta(series),
     additionalSeason(series.title, series.season)].filter(Boolean).join(' · ');
 }
 
-function seriesSourceMeta(series, detail = false) {
+function seriesYearMeta(series) {
   const year = Number(series.firstYear);
-  const yearLabel = Number.isInteger(year) && year > 0 ? `${year}年` : '';
+  return Number.isInteger(year) && year > 0 ? `${year}年` : '';
+}
+
+function seriesSourceMeta(series) {
   if (series.tid != null) {
-    return ['しょぼいカレンダー', detail && `TID ${series.tid}`, yearLabel].filter(Boolean).join(' · ');
+    return ['しょぼいカレンダー', seriesYearMeta(series), `TID ${series.tid}`].filter(Boolean).join(' · ');
   }
-  if (detail) return dramaSeriesMeta(series) || 'ローカルシリーズ';
-  const source = dramaSourceLabels[series.source];
-  return source ? [source, yearLabel].filter(Boolean).join(' · ') : 'オリジナル登録';
+  return dramaSeriesMeta(series) || 'ローカルシリーズ';
 }
 
 const dateTimeFormatter = new Intl.DateTimeFormat('ja-JP', {
@@ -451,7 +453,7 @@ function createSeriesListEntry(cardMode, tab) {
   if (tab === 'attention') entry.classList.add('is-attention');
   const link = document.createElement('a');
   link.className = cardMode ? 'series-list-card' : 'series-list-row';
-  const state = { item: null, context: null, link, title: null, summary: null, menuButton: null, media: null, source: null, thumbnailUrl: undefined, selection: null };
+  const state = { item: null, context: null, link, title: null, summary: null, menuButton: null, media: null, thumbnailUrl: undefined, selection: null };
   seriesListStates.set(entry, state);
   if (cardMode) {
     attachSeriesOperations(link, state);
@@ -462,7 +464,6 @@ function createSeriesListEntry(cardMode, tab) {
     const primary = document.createElement('div');
     primary.className = 'series-list-card-primary';
     state.title = document.createElement('strong');
-    state.source = document.createElement('span');
     state.summary = document.createElement('div');
     state.summary.className = 'series-list-card-summary';
     state.episodeSummary = document.createElement('span');
@@ -471,7 +472,7 @@ function createSeriesListEntry(cardMode, tab) {
     separator.textContent = ' · ';
     state.countSummary = document.createElement('span');
     state.summary.append(state.episodeSummary, separator, state.countSummary);
-    primary.append(state.title, state.source);
+    primary.append(state.title);
     body.append(primary, state.summary);
     link.append(media, body);
     entry.append(link);
@@ -499,12 +500,11 @@ function updateSeriesListEntry(entry, item, data, tab, context) {
   if (state.link.getAttribute('href') !== href) state.link.setAttribute('href', href);
   const title = text(item.title, '作品名未取得');
   setContent(state.title, title);
-  const source = tab === 'attention' ? '' : seriesSourceMeta(item);
+  const year = tab === 'attention' ? '' : seriesYearMeta(item);
   if (state.media) {
-    setContent(state.source, source);
-    setContent(state.episodeSummary, seriesEpisodeSummary(item));
+    setContent(state.episodeSummary, [year, seriesEpisodeSummary(item)].filter(Boolean).join(' · '));
     setContent(state.countSummary, `録画 ${item.counts.currentRecordings}件${item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : ''} · 予約 ${item.counts.reservations}件`);
-  } else setContent(state.summary, [source, seriesListMeta(item, tab)].filter(Boolean).join(' · '));
+  } else setContent(state.summary, [year, seriesListMeta(item, tab)].filter(Boolean).join(' · '));
   if (state.menuButton) {
     const label = `${title}の操作`;
     state.menuButton.title = label;
@@ -540,10 +540,11 @@ function seriesListKey(item, tab, index) {
 // Preserve the visible item when rows are inserted or removed above it.
 function seriesScrollAnchor(host) {
   if (!host.isConnected) return null;
+  const bounds = getPageScroll(host).getBoundingClientRect();
   const element = Array.from(host.children).find(row => {
     if (!row.dataset.seriesKey) return false;
     const rect = row.getBoundingClientRect();
-    return rect.bottom > 0 && rect.top < window.innerHeight;
+    return rect.bottom > bounds.top && rect.top < bounds.bottom;
   });
   return element ? { host, element, key: element.dataset.seriesKey, top: element.getBoundingClientRect().top } : null;
 }
@@ -563,8 +564,7 @@ function keepSeriesAnchor(anchor) {
   const element = anchor.element.isConnected ? anchor.element
     : Array.from(anchor.host.children).find(child => child.dataset.seriesKey === anchor.key);
   if (!element?.isConnected) return;
-  const delta = element.getBoundingClientRect().top - anchor.top;
-  if (delta) window.scrollBy({ top: delta, behavior: 'auto' });
+  scrollPageBy(getPageScroll(element), element.getBoundingClientRect().top - anchor.top);
 }
 
 function renderSeriesList(host, data, tab, search, viewMode = 'list', context = {}) {
@@ -921,7 +921,7 @@ function renderSeriesDetail(host, series, tab, context) {
     if (currentSeries.hidden === true) {
       if (!hiddenBadge.isConnected) titleLine.append(hiddenBadge);
     } else hiddenBadge.remove();
-    setContent(tid, seriesSourceMeta(currentSeries, true));
+    setContent(tid, seriesSourceMeta(currentSeries));
     const labels = [
       `録画 ${currentSeries.counts.currentRecordings}件`,
       `予約 ${currentSeries.counts.reservations}件`
@@ -1098,6 +1098,7 @@ function renderAttentionDetail(host, group, context) {
 }
 
 export function renderSeriesPage(rootContainer, query = new URLSearchParams(), options = {}) {
+  const scroller = getPageScroll(rootContainer);
   const container = document.createElement('div');
   rootContainer.replaceChildren(container);
   let registryView = null, registryVisible = false, seriesScroll = 0, registryScroll = 0;
@@ -1299,16 +1300,16 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   function showRegistry(visible) {
     if (visible === registryVisible) return;
     if (visible) {
-      seriesScroll = window.scrollY;
+      seriesScroll = scroller.scrollTop;
       if (!registryView) {
         registryView = createSeriesRegistryView({ signal: controller.signal, onChanged: () => { renderedGeneration = null; scheduleRefresh(0); }, onBack: () => showRegistry(false) });
         rootContainer.append(registryView.root);
       }
-    } else registryScroll = window.scrollY;
+    } else registryScroll = scroller.scrollTop;
     registryVisible = visible;
     container.hidden = visible; registryView.root.hidden = !visible;
     headerActions?.querySelector('.series-registry-button')?.setAttribute('aria-pressed', String(visible));
-    window.scrollTo(0, visible ? registryScroll : seriesScroll);
+    scroller.scrollTop = visible ? registryScroll : seriesScroll;
   }
 
   function installHeader(data, config = {}) {
@@ -1395,7 +1396,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         renderedQuery !== listKey() || renderedGeneration !== listData.generation) return;
     if (visibleCount >= seriesRows(listData, tab).length && !listData.pagination?.hasMore) return;
     const rect = overviewView.footer.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > window.innerHeight + 500) return;
+    const bounds = scroller.getBoundingClientRect();
+    if (rect.bottom < bounds.top || rect.top > bounds.bottom + 500) return;
     showNextSeriesBatch();
   }
 
@@ -1513,9 +1515,9 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (typeof IntersectionObserver !== 'undefined') {
         autoLoadObserver = new IntersectionObserver(entries => {
           if (entries.some(entry => entry.isIntersecting)) maybeAutoLoad();
-        }, { root: null, rootMargin: '500px 0px', threshold: 0 });
+        }, { root: scroller, rootMargin: '500px 0px', threshold: 0 });
         autoLoadObserver.observe(footer);
-      } else window.addEventListener('scroll', maybeAutoLoad, { passive: true });
+      } else scroller.addEventListener('scroll', maybeAutoLoad, { passive: true });
     } else syncHeaderData(data);
     renderSeriesList(overviewView.list, {
       ...data, series: data.series.slice(0, visibleCount), attention: data.attention.slice(0, visibleCount)
@@ -1716,7 +1718,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     window.clearTimeout(searchTimer);
     window.clearInterval(pollTimer);
     autoLoadObserver?.disconnect();
-    if (!autoLoadObserver) window.removeEventListener('scroll', maybeAutoLoad);
+    scroller.removeEventListener('scroll', maybeAutoLoad);
     unsubscribers.forEach(unsubscribe => unsubscribe());
     contextMenu.destroy();
     recordedContextMenu.destroy();

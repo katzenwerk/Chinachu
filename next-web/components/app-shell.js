@@ -134,11 +134,11 @@ export function createAppShell(root) {
         <button class="button mobile-drawer-close mobile-only" type="button">メニューを閉じる</button>
         <div class="sidebar-bottom"><div class="sidebar-separator"></div><a class="nav-item" href="#help" target="_blank" rel="noopener" data-route="help" title="ヘルプ（別タブで開く）">${icon('help')}<span class="nav-label">ヘルプ ↗</span></a>${navItem(['settings','settings','設定'])}</div>
       </aside></div>
-      <main class="main-content">
-        <div class="mobile-page-toolbar"></div>
-        <div id="page-outlet"></div>
+      <main class="page-scroll" tabindex="0" aria-labelledby="page-title">
+        <div class="main-content"><div id="page-outlet"></div></div>
       </main>
     </div>
+    <div class="mobile-page-toolbar"></div>
     <div class="palette-menu" id="palette-menu" role="dialog" aria-labelledby="palette-title" hidden></div>
     <button class="mobile-drawer-backdrop" type="button" aria-label="メニューを閉じる" hidden></button>
     <nav class="mobile-bottom-nav" aria-label="主要ページ">${[['home','home','ホーム'],['guide','guide','番組表'],['reserves','calendar','予約'],['rules','rule','ルール'],['recorded','film','録画結果']].map(([route, name, label]) => `<a href="#${route}" data-route="${route}">${icon(name)}<span>${label}</span></a>`).join('')}</nav>
@@ -335,11 +335,29 @@ export function createAppShell(root) {
   const mobileToolbar = root.querySelector('.mobile-page-toolbar');
   const menuToggle = root.querySelector('.mobile-menu-toggle');
   const drawerBackdrop = root.querySelector('.mobile-drawer-backdrop');
-  const main = root.querySelector('.main-content');
+  const pageScroll = root.querySelector('.page-scroll');
   const bottomNav = root.querySelector('.mobile-bottom-nav');
   let drawerOpen = false;
   let activeRoute = null;
   let mobilePanelOpen = false;
+
+  // The mobile keyboard can shrink the visual viewport without changing dvh.
+  const viewport = window.visualViewport;
+  let previousHeight;
+  function syncVisualHeight() {
+    const height = mobile.matches && viewport?.scale === 1 ? viewport.height : null;
+    root.style.setProperty('--wui-visual-height', height === null ? '' : viewportCssPixels(height));
+    const focused = document.activeElement;
+    if (height !== null && height < previousHeight && pageScroll.contains(focused) &&
+        focused.matches('input, textarea, [contenteditable="true"]')) {
+      focused.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
+    previousHeight = height ?? undefined;
+  }
+  viewport?.addEventListener('resize', syncVisualHeight);
+  window.addEventListener('resize', syncVisualHeight);
+  mobile.addEventListener('change', syncVisualHeight);
+  syncVisualHeight();
 
   function closeMobilePageToolbar(restoreFocus = false) {
     if (!mobilePanelOpen) return;
@@ -361,7 +379,7 @@ export function createAppShell(root) {
     mobileToolbar.dataset.view = view;
     mobileToolbar.classList.add('is-open');
     button.setAttribute('aria-expanded', 'true');
-    if (focusSelector) window.requestAnimationFrame(() => headerActions.querySelector(focusSelector)?.focus());
+    if (focusSelector) headerActions.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
 
   function mobileActionButton(name, label) {
@@ -432,7 +450,7 @@ export function createAppShell(root) {
     drawerBackdrop.hidden = true;
     menuToggle.setAttribute('aria-expanded', 'false');
     sidebar.inert = mobile.matches;
-    main.inert = false;
+    pageScroll.inert = false;
     bottomNav.inert = false;
     if (restoreFocus) menuToggle.focus();
   }
@@ -453,10 +471,11 @@ export function createAppShell(root) {
   menuToggle.addEventListener('click', () => {
     if (drawerOpen) { closeDrawer(true); return; }
     closeNotifications();
+    closeMobilePageToolbar();
     drawerOpen = true;
     shell.classList.add('is-mobile-menu-open');
     sidebar.inert = false;
-    main.inert = true;
+    pageScroll.inert = true;
     bottomNav.inert = true;
     drawerBackdrop.hidden = false;
     menuToggle.setAttribute('aria-expanded', 'true');
@@ -960,6 +979,7 @@ export function createAppShell(root) {
 
   return {
     outlet: root.querySelector('#page-outlet'),
+    pageScroll,
     title: root.querySelector('#page-title'),
     showToast,
     setRecordedDeletions(operations) {
@@ -1104,7 +1124,6 @@ export function createAppShell(root) {
       closeDrawer();
       closeMobilePageToolbar();
       closeNotifications();
-      if (mobile.matches && activeRoute !== route) window.scrollTo({ top: 0, behavior: 'instant' });
       if (activeRoute !== route) headerSearchInput.value = '';
       activeRoute = route;
       headerSearch.hidden = route !== 'home' && route !== 'guide';

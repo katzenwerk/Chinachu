@@ -13,7 +13,7 @@ export function renderHelpPage(container, query) {
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     // Keep the whole document mounted when moving through its table of contents.
-    history.replaceState(null, '', link.getAttribute('href'));
+    history.replaceState(history.state, '', link.getAttribute('href'));
     scrollToSection(link.dataset.helpSection);
   };
   container.addEventListener('click', onClick);

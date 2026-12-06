@@ -272,7 +272,7 @@ export function normalizeRecordedDirs(rows) {
 export function validateConfig(config) {
   const errors = [];
   if (config.recordedSeriesTitleEnabled !== undefined && typeof config.recordedSeriesTitleEnabled !== 'boolean') {
-    errors.push('録画ファイル名に確定済みのシリーズ名を使う設定は真偽値で指定してください。');
+    errors.push('録画ファイル名に辞書由来の番組情報を使う設定は真偽値で指定してください。');
   }
   if (config.seriesRenameFormat !== undefined && (typeof config.seriesRenameFormat !== 'string' ||
       config.seriesRenameFormat.length > 1024 || /[\u0000-\u001f\u007f]/u.test(config.seriesRenameFormat))) {

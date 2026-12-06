@@ -2,7 +2,8 @@ import { channelDetailText, channelIdentifier, channelLogoUrl } from './recordin
 import { programHoverInfo } from '../components/program-hover.js';
 import { buildReservationStorageDisplay } from './storage-model.js';
 import { programDetailUrl } from './program-detail-client.js';
-import { buildProgramDisplayTitle, canonicalProgramKey } from './program-title.js';
+import { epgProgramTitle, canonicalProgramKey } from './program-title.js';
+import { showSeriesTitles } from './wui-config-client.js';
 import { CONFLICT_DESCRIPTION } from './program-detail-model.js';
 
 export const NEXT_RESERVATION_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -110,8 +111,8 @@ export function buildReservationListModels(programs, options = {}) {
     const channel = program?.channel && typeof program.channel === 'object' ? program.channel : {};
     const identifier = channelIdentifier(channel);
     const channelName = validText(channel.name);
-    const fullTitle = validText(program?.fullTitle) || validText(program?.title) || 'タイトル未取得';
-    const displayTitle = buildProgramDisplayTitle(program, options.seriesTitleIndex);
+    const fullTitle = epgProgramTitle(program);
+    const seriesTitle = options.seriesTitleIndex?.get(canonicalProgramKey(program)) || null;
     const longDurationDays = start !== null && end !== null && end - start >= 24 * 60 * 60 * 1000
       ? Math.floor((end - start) / (24 * 60 * 60 * 1000))
       : 0;
@@ -134,10 +135,8 @@ export function buildReservationListModels(programs, options = {}) {
       id,
       detailUrl: programDetailUrl({ id }),
       fullTitle,
-      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program) }),
-      displayTitle: displayTitle.text,
-      displayTitleSource: displayTitle.source,
-      displayEpisodeSource: displayTitle.episodeSource || null,
+      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program), seriesTitle }),
+      displayTitle: showSeriesTitles('reserves') && seriesTitle || fullTitle,
       detail: normalizeDisplayText(program?.detail, true),
       category,
       start,
@@ -238,6 +237,7 @@ export function buildNextReservationView(programs, now = Date.now(), options = {
       const start = program.start;
       const end = reservationEnd(program, start);
       const storageDisplay = buildReservationStorageDisplay(options.storageData, program);
+      const seriesTitle = options.seriesTitleIndex?.get(canonicalProgramKey(program)) || null;
       return {
         key: typeof program.id === 'string' && program.id !== '' ? program.id : `reservation-${start}-${index}`,
         detailUrl: programDetailUrl({ id: program.id }),
@@ -250,8 +250,8 @@ export function buildNextReservationView(programs, now = Date.now(), options = {
         durationText: end === null ? null : `${Math.max(1, Math.round((end - start) / 60000))}分`,
         series: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
         title: String(program.title || program.fullTitle || 'タイトル未取得'),
-        timelineTitle: String(program.fullTitle || program.title || 'タイトル未取得'),
-        hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program) }),
+        timelineTitle: showSeriesTitles('reserves') && seriesTitle || epgProgramTitle(program),
+        hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program), seriesTitle }),
         channelName: String(channel.name || 'チャンネル未取得'),
         channelText: [String(channel.name || 'チャンネル未取得'), identifier].filter(Boolean).join(' · '),
         channelLogoUrl: channelLogoUrl(channel),

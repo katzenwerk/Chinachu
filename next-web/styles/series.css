@@ -62,10 +62,11 @@
 .series-list-card-media { display: grid; aspect-ratio: 16/9; place-items: center; overflow: hidden; background: var(--thumbnail-solid); color: var(--thumbnail-text); font-size: 11px; }
 .series-list-card-media img { width: 100%; height: 100%; object-fit: cover; }
 .series-list-card-body { display: grid; grid-template-rows: auto auto; gap: 5px; padding: 9px 10px 10px; }
-.series-list-card-primary { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: 8px; }
-.series-list-card-primary strong { overflow: hidden; font-size: 14px; font-weight: var(--font-title-weight); text-overflow: ellipsis; white-space: nowrap; }
+.series-list-card-primary { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; }
+.series-list-card-primary strong { display: -webkit-box; min-width: 0; overflow: hidden; font-size: 14px; font-weight: var(--font-title-weight); line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .series-list-card-primary span { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.series-list-card-summary { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.series-list-card-summary { display: grid; min-width: 0; gap: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.series-list-card-summary-separator { display: none; }
 .series-item-menu-button { position: absolute; top: 8px; right: 8px; z-index: 3; display: none; width: 40px; min-height: 40px; padding: 0; place-items: center; border: 1px solid color-mix(in srgb,var(--border) 82%,transparent); border-radius: 50%; background: color-mix(in srgb,var(--panel) 88%,transparent); color: var(--text); box-shadow: 0 2px 7px rgba(22,48,33,.12); cursor: pointer; font-size: 18px; line-height: 1; }
 .series-item-menu-button:hover { border-color: var(--brand); background: var(--panel); }
 .series-item-menu-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -183,6 +184,10 @@
   .series-header-search { min-width: 100px; max-width: 160px; }
   .series-card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .series-episode-grid[data-columns]:not([data-columns="auto"]) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+/* Tablet-sized touch layouts: keep the desktop and phone column rules. */
+@media (min-width:761px) and (max-width:1440px) and (min-height:501px) and (any-pointer:coarse) {
+  .series-card-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
 @media (max-width:760px) {
   .series-detail-header { grid-template-columns: 1fr; }

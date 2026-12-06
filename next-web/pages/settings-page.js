@@ -1,7 +1,10 @@
+import { getPageScroll } from '../components/page-scroll.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createNotificationSettings } from '../components/notification-settings.js';
 import { loadClockRuntime, loadConfig, loadDramaDictionaryStatus, loadMirakurunServices, loadRuntimeMode, saveConfig } from '../services/config-client.js';
 import { loadSeriesStatus } from '../services/series-client.js';
+import { seriesTitleDisplayEnabled } from '../services/program-title.js';
+import { loadSeriesTitleDisplay, saveSeriesTitleDisplay, SERIES_TITLE_DEFAULTS } from '../services/wui-config-client.js';
 import {
   beginTotpSetup,
   changeAdminPassword,
@@ -41,12 +44,15 @@ const TABS = [
   ['clock', '時計'], ['notification', '通知'], ['advanced', '詳細設定']
 ];
 
+const SERIES_TITLE_SETTING_LABEL = 'シリーズに紐付いた番組情報を表示';
+const SERIES_TITLE_LABELS = { detail: '詳細', reserves: '予約済み', recorded: '録画済み' };
+
 const FIELD = {
   mirakurunPath: { label: 'Mirakurun接続先', type: 'text', required: true },
   vaapiDevice: { label: 'VA-APIデバイス', type: 'text', empty: 'string', inputSize: 'medium' },
   recordedDir: { label: 'デフォルト録画先', type: 'text', required: true },
-  recordedFormat: { label: '録画ファイル名フォーマット', type: 'text', required: true },
-  seriesRenameFormat: { label: 'シリーズ整理時のファイル名形式', type: 'text' },
+  recordedFormat: { label: '録画ファイル名の書式', type: 'text', required: true },
+  seriesRenameFormat: { label: 'シリーズ整理時のファイル名の書式', type: 'text' },
   recordedFolderOrganizeOrder: { label: '振り分け判定の優先順位', type: 'text', select: [
     { value: 'filename', label: 'ファイル名 → 作品名 → 過去実績' },
     { value: 'title', label: '作品名 → ファイル名 → 過去実績' },
@@ -148,7 +154,7 @@ function fieldShell(label, key, description, options = {}) {
   error.hidden = true;
   control.append(error);
   wrap.append(title, help, control);
-  return { wrap, control, error };
+  return { wrap, help, control, error };
 }
 
 function switchControl(label, checked) {
@@ -213,12 +219,17 @@ function arrangeSettingRows(root) {
 }
 
 export function renderSettingsPage(container) {
+  const scroller = getPageScroll(container);
   let disposed = false;
   const controller = new AbortController();
   let seriesDictionaryStatusTimer;
   let seriesDictionaryStatusLoading = false;
   let original = null;
   let draft = null;
+  let savedSeriesTitles = SERIES_TITLE_DEFAULTS;
+  let draftSeriesTitles = null;
+  let seriesTitleSettingsError = '';
+  let seriesTitlesEnabled = false;
   let applicationBaseline = null;
   let wuiApplicationBaseline = null;
   let savedEffects = null;
@@ -258,12 +269,21 @@ export function renderSettingsPage(container) {
     if (error?.name === 'AbortError') throw error;
     return {};
   });
-  Promise.all([loadConfig(controller.signal), loadRuntimeMode(controller.signal), clockRuntimeRequest, authenticationRequest]).then(([config, mode, clock, authentication]) => {
+  const seriesTitleRequest = Promise.allSettled([
+    loadSeriesTitleDisplay(controller.signal), loadSeriesStatus({ signal: controller.signal })
+  ]);
+  Promise.all([
+    loadConfig(controller.signal), loadRuntimeMode(controller.signal), clockRuntimeRequest, authenticationRequest, seriesTitleRequest
+  ]).then(([config, mode, clock, authentication, [seriesTitles, seriesStatus]]) => {
     if (disposed) return;
     original = cloneConfig(config);
     applicationBaseline = cloneConfig(config);
     wuiApplicationBaseline = cloneConfig(config);
     draft = configDraft(config);
+    savedSeriesTitles = seriesTitles.value || SERIES_TITLE_DEFAULTS;
+    draftSeriesTitles = { ...savedSeriesTitles };
+    seriesTitleSettingsError = seriesTitles.reason?.message || seriesStatus.reason?.message || '';
+    seriesTitlesEnabled = !seriesTitleSettingsError && seriesTitleDisplayEnabled(seriesStatus.value);
     runtimeMode = mode;
     clockRuntime = clock;
     authSettings = authentication.value || { loadError: authentication.error?.message || '認証状態を取得できませんでした。' };
@@ -491,11 +511,11 @@ export function renderSettingsPage(container) {
     dirs.control.append(createRecordedDirsEditor());
     destination.body.append(dirs.wrap);
 
-    const naming = card('録画ファイル名', '録画ファイルの名前と、放送属性を表す囲み文字の扱いを設定します。');
-    const format = bindValueField('recordedFormat', '録画ファイルの名前を決める設定です。番組名、放送日時、チャンネル名などを組み合わせて指定できます。', { wide: true });
-    const seriesTitle = bindBoolean('recordedSeriesTitleEnabled', '録画ファイル名に確定済みのシリーズ名を使う',
-      '予約の作品名・話数・辞書の副題が確定しているとき、録画開始時に全体の録画書式の <fulltitle2> を <fulltitle3> として出力します。拡張子や【録画中】を含むファイル名全体が255バイトを超える場合は <fulltitle> を使います。初期値はOFFです。');
-    const seriesFormat = bindValueField('seriesRenameFormat', 'シリーズ詳細の「ファイル名整理」で使用します。元の拡張子が付くため、形式には拡張子を含めません。拡張子込みで255バイトを超える名前は改名の対象外です。', {
+    const naming = card('録画ファイル名', '録画開始時のファイル名、シリーズ整理時の改名書式、放送属性を表す囲み文字の扱いを設定します。');
+    const format = bindValueField('recordedFormat', '録画ファイルの名前を決める書式です。通常は <fulltitle2> を使用し、確定した話数・サブタイトルを含めたい場合はシリーズへ紐付け、下の設定をONにして <fulltitle3> の形式を利用することを推奨します。', { wide: true });
+    const seriesTitle = bindBoolean('recordedSeriesTitleEnabled', 'シリーズに紐付いた番組情報を使用',
+      'シリーズに紐付いた予約の作品名・話数・辞書の副題が確定している場合、録画開始時に全体の録画書式の <fulltitle2> を <fulltitle3> として出力します。未紐付け・未確定の場合やOFF時は通常の録画書式を使用します。シリーズ情報を使った名前が、拡張子や【録画中】を含めて255バイト（文字数ではありません）を超える場合は <fulltitle> を使います。初期値はOFFですが、シリーズ機能を利用する場合はONを推奨します。画面表示の設定とは独立しています。', { wide: true });
+    const seriesFormat = bindValueField('seriesRenameFormat', 'シリーズ詳細の「ファイル名整理」で既存の録画を改名する際の書式です。録画開始時のファイル名設定とは別です。 確定した作品名・話数・サブタイトルを使う <fulltitle3> を推奨します。元の拡張子が付くため、書式に拡張子は含めません。拡張子込みで255バイトを超える名前は改名の対象外です。', {
       wide: true, placeholder: '<fulltitle3> <channel-code>[<date:yyyy-mm-dd HHMM>]'
     });
     const prefix = bindBoolean('recordingFilenamePrefixEnabled', '録画中ファイル名に【録画中】を付与', '録画中だけファイル名の先頭に付け、終了後に除去します。録画後コマンドで同様の処理をしている場合は併用しないでください。');
@@ -887,7 +907,41 @@ export function renderSettingsPage(container) {
       '<progress hidden aria-label="処理中の年度の候補処理進捗"></progress></section>';
     grid.append(usageHeading, syobocal, bangumi, wikipedia, acquisitionHeading, startYear, status);
     info.body.append(grid);
-    tab.append(info.section);
+    const display = card('番組情報の表示', 'シリーズに紐付いた番組情報を表示する画面を設定します。録画ファイル名の設定とは独立しています。');
+    const titleDisplay = fieldShell(SERIES_TITLE_SETTING_LABEL, 'seriesTitleDisplay',
+      'シリーズに紐付いた番組のタイトル・話数・サブタイトルを、選択した画面に表示します。' +
+      ' 詳細はクリックやタップで開く画面と、マウスを重ねたときの表示が対象です。ONの場合は元のEPG番組情報も併記します。' +
+      ' OFFの場合やシリーズ情報を利用できない番組は、元のEPG番組情報を表示します。', { wide: true });
+    titleDisplay.help.id = 'settings-series-title-description';
+    if (!seriesTitlesEnabled) {
+      const note = document.createElement('span');
+      note.className = 'settings-muted';
+      note.textContent = seriesTitleSettingsError || 'シリーズ連携が無効のため、保存済みの表示設定を変更できません。';
+      titleDisplay.help.append(note);
+    }
+    const checkboxes = document.createElement('fieldset');
+    checkboxes.className = 'settings-series-title-options';
+    checkboxes.setAttribute('aria-label', SERIES_TITLE_SETTING_LABEL);
+    checkboxes.setAttribute('aria-describedby', titleDisplay.help.id);
+    checkboxes.disabled = !seriesTitlesEnabled;
+    titleDisplay.wrap.classList.toggle('is-disabled', !seriesTitlesEnabled);
+    for (const [key, name] of Object.entries(SERIES_TITLE_LABELS)) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = draftSeriesTitles[key];
+      input.addEventListener('change', () => {
+        draftSeriesTitles[key] = input.checked;
+        markChanged();
+      });
+      // Synchronize with the saved values returned after a partial WUI config update.
+      dependentUpdates.push(() => { input.checked = draftSeriesTitles[key]; });
+      label.append(input, name);
+      checkboxes.append(label);
+    }
+    titleDisplay.control.append(checkboxes);
+    display.body.append(titleDisplay.wrap);
+    tab.append(info.section, display.section);
     return tab;
   }
 
@@ -1416,27 +1470,33 @@ export function renderSettingsPage(container) {
     return tab;
   }
 
+  function seriesTitleChanges() {
+    return Object.keys(SERIES_TITLE_LABELS).filter(key => savedSeriesTitles[key] !== draftSeriesTitles[key]);
+  }
+
   function updateStatus() {
     if (!draft) return;
-    const changes = configChanges(original, draft);
+    const changes = configChanges(original, draft).length + seriesTitleChanges().length;
     const count = container.querySelector('.settings-change-count');
     const save = container.querySelector('.settings-save');
     const discard = container.querySelector('.settings-discard');
-    if (count) count.textContent = changes.length ? `${changes.length}項目を変更` : '未保存の変更はありません';
-    if (save) save.disabled = changes.length === 0 || fieldErrors.size > 0;
-    if (discard) discard.disabled = changes.length === 0;
+    if (count) count.textContent = changes ? `${changes}項目を変更` : '未保存の変更はありません';
+    if (save) save.disabled = changes === 0 || fieldErrors.size > 0;
+    if (discard) discard.disabled = changes === 0;
   }
 
   function openSaveDialog() {
-    if (!configChanges(original, draft).length) return;
+    const titleChanges = seriesTitleChanges();
+    const configChanged = configChanges(original, draft).length > 0;
+    if (!configChanged && !titleChanges.length) return;
     const saveDraft = configForSave(draft);
-    const errors = [...fieldErrors.values(), ...validateConfig(saveDraft)];
+    const errors = configChanged ? [...fieldErrors.values(), ...validateConfig(saveDraft)] : [];
     if (errors.length) {
       window.alert(`入力内容を確認してください。\n\n${[...new Set(errors)].join('\n')}`);
       return;
     }
-    const changes = configChanges(original, saveDraft);
-    const effects = configApplicationEffects(original, saveDraft);
+    const changes = configChanged ? configChanges(original, saveDraft) : [];
+    const effects = configApplicationEffects(original, configChanged ? saveDraft : original);
     const dialog = document.createElement('dialog');
     dialog.className = 'settings-save-dialog settings-config-dialog';
     dialog.innerHTML = `<form method="dialog"><header><h2>設定変更の確認</h2><button value="cancel" aria-label="閉じる">×</button></header><p>次の設定変更を保存します。サービスは再起動しません。</p><div class="settings-change-list"></div><footer><button class="button" value="cancel">キャンセル</button><button class="button primary" value="default" type="button" data-save>保存</button></footer><p role="status"></p></form>`;
@@ -1452,7 +1512,10 @@ export function renderSettingsPage(container) {
     if (changes.some(change => change.key === 'wuiBlockGlobalAccess' && change.after === false)) {
       list.append(globalAccessWarning());
     }
-    changes.forEach(change => {
+    const displayChanges = titleChanges.map(key => ({
+      key: SERIES_TITLE_SETTING_LABEL + '・' + SERIES_TITLE_LABELS[key], before: savedSeriesTitles[key], after: draftSeriesTitles[key]
+    }));
+    [...changes, ...displayChanges].forEach(change => {
       const row = document.createElement('div');
       row.innerHTML = '<strong></strong><span></span><span aria-hidden="true">→</span><span></span>';
       row.querySelector('strong').textContent = change.key === 'dropDetectionMode' ? FIELD.dropDetectionMode.label : change.key;
@@ -1466,22 +1529,37 @@ export function renderSettingsPage(container) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       status.textContent = '保存しています…';
+      let configSaved = false;
       try {
-        const saved = await saveConfig(saveDraft, controller.signal, original);
-        original = cloneConfig(saved);
-        draft = cloneConfig(saved);
+        if (configChanged && configChanges(original, saveDraft).length) {
+          const saved = await saveConfig(saveDraft, controller.signal, original);
+          original = cloneConfig(saved);
+          draft = cloneConfig(saved);
+          configSaved = true;
+          notificationView.refresh();
+        }
+        const titlePatch = Object.fromEntries(seriesTitleChanges().map(key => [key, draftSeriesTitles[key]]));
+        if (Object.keys(titlePatch).length) {
+          savedSeriesTitles = await saveSeriesTitleDisplay(titlePatch, controller.signal);
+          draftSeriesTitles = { ...savedSeriesTitles };
+        }
         fieldErrors.clear();
         dialog.close();
-        notificationView.refresh();
         markChanged();
         updateSavedEffects();
         restartOutcome = '';
         renderSavedApplication();
         if (savedEffects.wui) refreshRestartReport();
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = (configSaved ? 'Chinachu設定を保存しました。' : '') + error.message;
         status.classList.add('is-error');
         button.disabled = false;
+        updateStatus();
+        if (configSaved) {
+          updateSavedEffects();
+          renderSavedApplication();
+          if (savedEffects.wui) refreshRestartReport();
+        }
       }
     });
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -1569,19 +1647,20 @@ export function renderSettingsPage(container) {
   });
 
   function openDiscardDialog() {
-    if (!configChanges(original, draft).length) return;
+    if (!configChanges(original, draft).length && !seriesTitleChanges().length) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'settings-save-dialog settings-discard-dialog';
     dialog.innerHTML = '<form method="dialog"><header><h2>未保存の変更を破棄</h2><button value="cancel" aria-label="閉じる">×</button></header><p>最後に保存された設定値へ戻します。保存済みの設定は変更しません。</p><footer><button class="button" value="cancel">キャンセル</button><button class="button is-danger" value="default" type="button" data-discard>変更を破棄</button></footer></form>';
     dialog.querySelector('[data-discard]').addEventListener('click', () => {
       draft = configDraft(original);
+      draftSeriesTitles = { ...savedSeriesTitles };
       fieldErrors.clear();
       services = null;
       broadcastClockChannels = null;
-      const scroll = { x: window.scrollX, y: window.scrollY };
+      const scrollTop = scroller.scrollTop;
       dialog.close();
       render();
-      window.scrollTo(scroll.x, scroll.y);
+      scroller.scrollTop = scrollTop;
     });
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);

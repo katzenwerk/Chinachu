@@ -575,7 +575,7 @@ export function renderLogPage(container, query = new URLSearchParams()) {
     source = button.dataset.source;
     const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
     if (source === 'task' || source === 'csv') params.set('tab', source); else params.delete('tab');
-    history.replaceState(null, '', `#log${params.size ? '?' + params : ''}`);
+    history.replaceState(history.state, '', `#log${params.size ? '?' + params : ''}`);
     mode = 'realtime';
     files = [];
     selectedFileId = '';

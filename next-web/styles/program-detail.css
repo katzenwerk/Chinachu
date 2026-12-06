@@ -122,6 +122,8 @@ button.program-detail-media-poster:focus-visible { outline: 3px solid var(--info
 .program-modal-channel p,.program-modal-channel h2 { margin: 0; }
 .program-modal-channel p { margin-bottom: 5px; color: var(--muted); font-size: 12px; }
 .program-modal-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.program-modal-heading { min-width: 0; }
+.program-modal-epg-title { color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .program-modal-status,.program-modal-status-reason { display: inline-flex; flex: 0 0 auto; align-items: center; min-height: 24px; margin-top: 3px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-subtle); color: var(--muted); font-size: 11px; white-space: nowrap; }
 .program-modal-status[data-state="recording"],.program-modal-status[data-state="aborted"],.program-modal-status[data-state="missed"],.program-modal-status[data-state="deleted"] { border-color: var(--danger-border); color: var(--danger); }
 .program-modal-status[data-state="recorded"] { border-color: #82b89a; color: var(--recorded-state-ink); }

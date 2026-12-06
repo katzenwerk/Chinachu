@@ -15,13 +15,6 @@ function compactHeading(value) {
     .replace(/[＜＞<>【】\[\]「」『』（）()\s:：・]/gu, '');
 }
 
-function normalizedEpisode(value) {
-  if (Number.isInteger(value) && value >= 0) return String(value);
-  const text = validText(value);
-  if (text === null || text.length > 40) return null;
-  return /^[#\d\s.,，/／&＆\-~～＋+前後上下話回]+$/u.test(text) ? text.replace(/^#/u, '').trim() : null;
-}
-
 function isDescriptionHeadingSubtitle(program, subtitle) {
   const key = compactHeading(subtitle);
   if (!['スタッフ', 'キャスト'].includes(key)) return false;
@@ -49,63 +42,46 @@ export function canonicalProgramKey(program) {
     Number.isFinite(seconds) && seconds > 0 ? `${channelId}|${start}|${seconds}` : null;
 }
 
+export function seriesTitleDisplayEnabled(snapshot) {
+  return snapshot?.availability?.status !== 'disabled' && snapshot?.availability?.titleDisplayEnabled !== false;
+}
+
+export function epgProgramTitle(program) {
+  return validText(program?.fullTitle) || validText(program?.title) || 'タイトル未取得';
+}
+
 export function buildSeriesTitleIndex(snapshot) {
   const index = new Map();
+  if (!seriesTitleDisplayEnabled(snapshot)) return index;
+  // The projection places confirmed works here and leaves unresolved candidates in attention.
   for (const series of Array.isArray(snapshot?.series) ? snapshot.series : []) {
-    for (const episode of Array.isArray(series?.episodes) ? series.episodes : []) {
-      for (const event of Array.isArray(episode?.events) ? episode.events : []) {
-        const key = validText(event?.key);
-        if (key === null) continue;
-        const resolution = event.resolution || {};
-        const manualEpisode = Number(resolution.manual?.episode);
-        const manualEpisodeConfirmed = resolution.manual?.active === true && Number.isInteger(manualEpisode) && manualEpisode > 0;
-        const seriesEpisodeConfirmed = episode.confirmed === true && resolution.episodeConfirmed === true;
-        const rawEpisode = normalizedEpisode(event.episode);
-        const episodeNumber = manualEpisodeConfirmed ? String(manualEpisode) :
-          seriesEpisodeConfirmed ? rawEpisode || (Number.isInteger(episode.number) ? String(episode.number) : null) : null;
-        const tid = Number(series.tid);
-        const tidConfirmed = series.tid !== null && series.tid !== undefined && Number.isInteger(tid) && tid > 0;
-        index.set(key, {
-          tid: tidConfirmed ? tid : null,
-          tidConfirmed,
-          seriesTitle: normalizeDisplayText(series.title),
-          episodeConfirmed: manualEpisodeConfirmed || seriesEpisodeConfirmed,
-          episode: episodeNumber,
-          dictionaryEpisode: seriesEpisodeConfirmed || manualEpisodeConfirmed ? episode.number : null,
-          dictionarySubtitle: seriesEpisodeConfirmed || manualEpisodeConfirmed ? normalizeDisplayText(episode.dictionarySubtitle) : null,
-          multipleEpisode: episode.kind === 'multiple-unconfirmed',
-          manual: resolution.manual?.active === true
-        });
+    const title = normalizeDisplayText(series?.title);
+    if (!title) continue;
+    for (const episode of series.episodes || []) {
+      for (const event of episode.events || []) {
+        const key = validText(event.key);
+        if (!key) continue;
+        if (!index.has(key)) index.set(key, { title, numbers: new Set(), subtitles: new Set() });
+        if (episode.confirmed !== true) continue;
+        const entry = index.get(key);
+        if (Number.isFinite(episode.number) && episode.number > 0) entry.numbers.add(episode.number);
+        const subtitle = normalizeDisplayText(episode.dictionarySubtitle) || usableParsedSubtitle(event);
+        if (subtitle && !title.includes(subtitle)) entry.subtitles.add(subtitle);
       }
     }
   }
-  return index;
+  return new Map([...index].map(([key, { title, numbers, subtitles }]) => {
+    const markers = title.normalize('NFKC').matchAll(/#\s*(\d+(?:\.\d+)?(?:・\d+(?:\.\d+)?)*)|第\s*(\d+(?:\.\d+)?)\s*話/gu);
+    const previous = new Set(Array.from(markers).flatMap(match => (match[1] || match[2]).split('・').map(Number)));
+    const numbered = [...numbers].filter(number => !previous.has(number)).sort((left, right) => left - right);
+    return [key, [title, numbered.length ? '#' + numbered.join('・') : null, [...subtitles].join(' / ')]
+      .filter(Boolean).join(' ')];
+  }));
 }
 
-export function buildProgramDisplayTitle(program, seriesTitleIndex = null) {
-  const key = canonicalProgramKey(program);
-  const series = key !== null && seriesTitleIndex instanceof Map ? seriesTitleIndex.get(key) || null : null;
-  const parsedTitle = normalizeDisplayText(program?.title);
-  const fallback = normalizeDisplayText(program?.fullTitle) || 'タイトル未取得';
-  const title = series?.tidConfirmed && series.seriesTitle || parsedTitle;
-  if (title === null) {
-    return { text: fallback, title: fallback, subtitle: null, episode: null, source: 'full-title' };
-  }
-
-  const dictionarySubtitle = series?.episodeConfirmed ? series.dictionarySubtitle : null;
-  const subtitle = dictionarySubtitle || usableParsedSubtitle(program);
-  const seriesEpisode = series?.episodeConfirmed && !series.multipleEpisode ? normalizedEpisode(series.episode) : null;
-  const parsedEpisode = normalizedEpisode(program?.episode);
-  const episode = seriesEpisode || parsedEpisode;
-  const parts = [title];
-  if (subtitle !== null && !title.includes(subtitle)) parts.push(subtitle);
-  if (episode !== null) parts.push(`#${episode}`);
+export function detailTitlePresentation(fullTitle, seriesTitle) {
   return {
-    text: parts.join(' '),
-    title,
-    subtitle,
-    episode,
-    source: series?.tidConfirmed ? 'series' : 'parsed',
-    episodeSource: seriesEpisode !== null ? 'series-confirmed' : parsedEpisode !== null ? 'epg-parsed' : null
+    title: seriesTitle || fullTitle,
+    epgTitle: seriesTitle && seriesTitle !== fullTitle ? fullTitle : null
   };
 }

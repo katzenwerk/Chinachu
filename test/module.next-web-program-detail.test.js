@@ -6,9 +6,36 @@ const path = require('path');
 const vm = require('node:vm');
 const test = require('node:test');
 
+test('display titles use confirmed series, handle missing data, and retain the EPG heading', async function () {
+	const { buildSeriesTitleIndex, detailTitlePresentation } = await import('../next-web/services/program-title.js');
+	const episode = (key, number, dictionarySubtitle, confirmed = true) => ({
+		confirmed, number, dictionarySubtitle, events: [{ key, episode: 99 }]
+	});
+	const snapshot = {
+		series: [
+			{ id: 'bangumi:123', title: '作品', episodes: [
+				episode('all', 12, '最後の約束'), episode('number', 0.5, null), episode('subtitle', null, '特別編'),
+				episode('work-only', 5, '未確定の副題', false), episode('multiple', 12, '前編'), episode('multiple', 13, '後編')
+			] },
+			{ id: 'syobocal:10', title: '作品 ＃12・13', episodes: [episode('same', 12, null), episode('same', 13, null)] }
+		],
+		attention: [{ events: [{ key: 'unconfirmed' }] }]
+	};
+	assert.deepStrictEqual(Object.fromEntries(buildSeriesTitleIndex(snapshot)), {
+		all: '作品 #12 最後の約束', number: '作品 #0.5', subtitle: '作品 特別編',
+		'work-only': '作品', multiple: '作品 #12・13 前編 / 後編', same: '作品 ＃12・13'
+	});
+	assert.strictEqual(buildSeriesTitleIndex({ ...snapshot, availability: { status: 'disabled' } }).size, 0);
+	assert.strictEqual(buildSeriesTitleIndex({ ...snapshot, availability: { titleDisplayEnabled: false } }).size, 0);
+	assert.deepStrictEqual(detailTitlePresentation('＜放送枠＞作品', '作品 #12'), { title: '作品 #12', epgTitle: '＜放送枠＞作品' });
+	assert.deepStrictEqual(detailTitlePresentation('作品', '作品'), { title: '作品', epgTitle: null });
+	assert.deepStrictEqual(detailTitlePresentation('作品', null), { title: '作品', epgTitle: null });
+});
+
 test('Home recorded-card menus use the same series context and actions as recorded results', async function () {
 	const { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } =
 		await import('../next-web/services/series-event-model.js');
+	const { buildSeriesTitleIndex } = await import('../next-web/services/program-title.js');
 	const source = fs.readFileSync(path.join(__dirname, '../next-web/pages/home-page.js'), 'utf8');
 	const item = { key: 'broadcast', recordedId: 'file', title: 'Recorded' };
 	const event = { key: item.key, resolution: { manual: { active: true } } };
@@ -32,7 +59,7 @@ test('Home recorded-card menus use the same series context and actions as record
 		loadSeriesProjection: async ({ eventKeys }) => { keys = eventKeys; return snapshot; },
 		subscribeMatchNotifications: () => () => {}, subscribeSeriesNotifications: () => () => {},
 		dismissProgramHover: () => { hoverDismissed = true; },
-		buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref,
+		buildSeriesEventIndex, buildSeriesIdentificationIndex, buildSeriesTitleIndex, recordedSeriesContext, seriesEventHref,
 		isActive: () => true, openDetail: (...args) => detail.push(args),
 		createRecordedContextMenu: menu => { actions = menu; }
 	};
@@ -394,9 +421,7 @@ async function checkMaintenanceState() {
 			.some(item => item.kind === 'post-processing'));
 	}
 	assert.deepStrictEqual(seriesRecordingStatuses(probe, jobs.get('probe'), true, true), []);
-	const hoverSource = fs.readFileSync(path.join(__dirname, '../next-web/components/program-hover.js'), 'utf8')
-		.replace(/^import .*;\n/gm, '');
-	const { programHoverInfo, programHoverTags } = await import('data:text/javascript;base64,' + Buffer.from(hoverSource).toString('base64'));
+	const { programHoverInfo, programHoverTags } = await import('../next-web/components/program-hover.js');
 	const hover = programHoverInfo({ title: 'Fixture', category: 'anime' }, { statusTones: true, statuses: ['録画済み', ...mixed] });
 	const chips = programHoverTags(hover);
 	assert.strictEqual(chips.get('録画済み'), null);

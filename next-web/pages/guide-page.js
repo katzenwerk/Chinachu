@@ -296,10 +296,6 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     scroll.classList.toggle('is-weekly', !!weeklyChannel);
     const scrollbarWidth = Math.max(0, scroll.offsetWidth - scroll.clientWidth - 2);
     scroll.style.maxWidth = weeklyChannel ? `${AXIS_WIDTH + 8 * 190 + 2 + scrollbarWidth}px` : '';
-    const main = container.closest('.main-content');
-    const bottomPadding = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 12;
-    const availableHeight = Math.max(0, (window.innerHeight - scroll.getBoundingClientRect().top) / getUiZoom() - bottomPadding);
-    scroll.style.height = `${availableHeight}px`;
     const range = gridRange();
     const hours = (range.end - range.start) / 3600000;
     return {
@@ -542,7 +538,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
   function renderPage() {
     const availableTypes = TYPES.filter(type => data.schedule.some(channel => channel.type === type));
     const currentDayStart = broadcastDayStart();
-    container.innerHTML = '<section class="guide-scroll" aria-label="番組表"></section>';
+    container.innerHTML = '<section class="guide-scroll" tabindex="0" aria-label="番組表"></section>';
     const toolbar = document.createElement('div');
     toolbar.className = 'guide-header-toolbar';
     toolbar.innerHTML = `<details class="guide-header-controls" open>

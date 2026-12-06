@@ -36,6 +36,13 @@ export async function loadSeriesRecordingJobs(signal) {
   }
   return value;
 }
+
+export function loadPublishedSeriesEvent(eventKey) {
+  return sharedRead('/api/series/events.json', {
+    method: 'POST', body: JSON.stringify({ eventKeys: [eventKey], publishedOnly: true })
+  });
+}
+
 export async function loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter = 'all', view = 'list', page = 1, q = '', generation, refreshThumbnails = false, retry = true } = {}) {
   const state = await loadSeriesStatus({ signal });
   if (generation && state.generation !== generation) {

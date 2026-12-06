@@ -1,3 +1,4 @@
+import { getPageScroll } from '../components/page-scroll.js';
 import { dismissProgramHover } from '../components/program-hover.js';
 import { createReservationListRenderer } from '../components/reservation-list-row.js';
 import { headerCompactMedia } from '../components/mobile-layout.js';
@@ -76,6 +77,7 @@ function appendUnique(target, additions) {
 }
 
 export function renderRecordedPage(container, query = new URLSearchParams(), { setHeaderActions = () => {} } = {}) {
+  const scroller = getPageScroll(container);
   let active = true;
   let search = query.get('search') || '';
   let ruleUid = query.get('ruleUid') || null;
@@ -389,7 +391,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     const values = selectedResultValues();
     if (values.join(',') !== DEFAULT_RESULTS.join(',')) params.set('results', values.join(','));
     const suffix = params.toString();
-    history.replaceState(null, '', `#recorded${suffix ? `?${suffix}` : ''}`);
+    history.replaceState(history.state, '', `#recorded${suffix ? `?${suffix}` : ''}`);
   }
 
   function updateCount() {
@@ -408,7 +410,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   function scheduleAutoLoadArming() {
     window.requestAnimationFrame(() => {
       if (!isActive() || !initialPageLoaded || autoLoadBlocked || loading || more.hidden || currentPage >= totalPages) return;
-      if (more.getBoundingClientRect().top <= window.innerHeight + AUTO_LOAD_DISTANCE_PX) {
+      if (more.getBoundingClientRect().top <= scroller.getBoundingClientRect().bottom + AUTO_LOAD_DISTANCE_PX) {
         autoLoadArmed = false;
         loadPage(false);
         return;
@@ -486,8 +488,8 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       const seriesSnapshot = await loadSeriesProjection({ signal: controller.signal,
         eventKeys: nextItems.map(item => item.key) }).catch(() => null);
       if (!isActive() || sequence !== requestSequence) return;
+      seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
       if (seriesSnapshot !== null) {
-        seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
         seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
         seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
       }
@@ -549,8 +551,8 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       const seriesSnapshot = await loadSeriesProjection({ signal: controller.signal,
         eventKeys: refreshed.map(item => item.key) }).catch(() => null);
       if (!isActive() || sequence !== requestSequence || lastResult === null) return;
+      seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
       if (seriesSnapshot !== null) {
-        seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
         seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
         seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
       }
@@ -812,7 +814,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       if (!initialPageLoaded || !autoLoadArmed || autoLoadBlocked || loading || currentPage >= totalPages) return;
       autoLoadArmed = false;
       loadPage(false);
-    }, { root: null, rootMargin: AUTO_LOAD_ROOT_MARGIN, threshold: 0 })
+    }, { root: scroller, rootMargin: AUTO_LOAD_ROOT_MARGIN, threshold: 0 })
     : null;
 
   updateFilterControl();

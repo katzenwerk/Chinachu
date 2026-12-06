@@ -11,6 +11,8 @@ import { invalidateResources } from '../services/api-client.js';
 import { subscribeSeriesNotifications, subscribeMatchNotifications, subscribeRecordedNotifications, subscribeRecordingNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
+import { buildSeriesTitleIndex, detailTitlePresentation } from '../services/program-title.js';
+import { showSeriesTitles } from '../services/wui-config-client.js';
 import { openSeriesCorrectionDialog } from './series-correction-dialog.js';
 import { openRecordedMaintenanceDialog, createSavedTsSummary } from './recorded-maintenance-dialog.js';
 import { loadRecordedThumbnailStatus, requestRecordedThumbnail, recordedThumbnailImageUrl,
@@ -327,6 +329,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
   let lastFooterSignature = null;
   let latestDetail = null;
   let latestSeriesContext = null;
+  let latestSeriesTitle = null;
   let latestSeriesError = null;
   let preferredRuleUid = null;
   let boundaryTimer = null;
@@ -686,9 +689,10 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
   }
 
   async function render(model, seriesContext = null, seriesError = null) {
+    const presentation = detailTitlePresentation(model.title, showSeriesTitles('detail') ? latestSeriesTitle : null);
     const renderSignature = JSON.stringify([{
       ...model, media: { ...model.media, previewUrl: model.media.previewUrl?.split('&_n=')[0] }
-    }, seriesContext, seriesError?.message || null, stopRequested, latestDetail?.program?.abort === true]);
+    }, presentation, seriesContext, seriesError?.message || null, stopRequested, latestDetail?.program?.abort === true]);
     if (lastRenderSignature === renderSignature) return;
     const oldArticle = dialog.querySelector('article');
     const oldBody = oldArticle.querySelector(':scope > .program-modal-body');
@@ -698,8 +702,8 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     const previousLogo = logo;
     const article = document.createElement('article');
     const header = document.createElement('header');
-    const headerSignature = JSON.stringify([model.channel, model.dateTime, model.phase, model.title]);
-    header.innerHTML = '<div class="program-modal-channel"><span></span><div><p></p><div class="program-modal-title"><span class="program-modal-status"></span><span class="program-modal-status-reason" hidden></span><h2></h2></div></div></div><button class="guide-close" type="button" aria-label="閉じる">×</button>';
+    const headerSignature = JSON.stringify([model.channel, model.dateTime, model.phase, presentation]);
+    header.innerHTML = '<div class="program-modal-channel"><span></span><div><p></p><div class="program-modal-title"><span class="program-modal-status"></span><span class="program-modal-status-reason" hidden></span><div class="program-modal-heading"><h2></h2><small class="program-modal-epg-title" hidden></small></div></div></div></div><button class="guide-close" type="button" aria-label="閉じる">×</button>';
     const nextLogo = createChannelLogo({ name: model.channel.name, url: model.channel.logoUrl }, { variant: 'list' });
     header.querySelector('.program-modal-channel > span').replaceWith(nextLogo.element);
     header.querySelector('p').textContent = `${model.channel.name} · ${model.dateTime}`;
@@ -710,7 +714,10 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     reason.hidden = !model.phase.reason;
     reason.textContent = model.phase.reason?.label || '';
     reason.dataset.reason = model.phase.reason?.key || '';
-    header.querySelector('h2').textContent = model.title;
+    header.querySelector('h2').textContent = presentation.title;
+    const epgTitle = header.querySelector('.program-modal-epg-title');
+    epgTitle.hidden = !presentation.epgTitle;
+    epgTitle.textContent = presentation.epgTitle || '';
     header.querySelector('.guide-close').addEventListener('click', close);
 
     const body = document.createElement('div');
@@ -940,9 +947,11 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
         const model = buildProgramDetailModel({ ...detail, preferredRuleUid });
         let seriesContext = null;
         let seriesError = null;
+        let seriesTitle = null;
         try {
           const snapshot = await loadSeriesProjection({ signal: requestController.signal, eventKeys: model.eventKey ? [model.eventKey] : [] });
           seriesContext = programSeriesContext(model, detail.program, model.eventKey ? buildSeriesEventIndex(snapshot).get(model.eventKey) || null : null);
+          seriesTitle = buildSeriesTitleIndex(snapshot).get(model.eventKey) || null;
         } catch (cause) {
           if (requestController.signal.aborted || cause?.name === 'AbortError') return;
           seriesError = cause;
@@ -950,6 +959,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
         if (disposed || requestController.signal.aborted) return;
         latestSeriesContext = seriesContext;
         latestSeriesError = seriesError;
+        latestSeriesTitle = seriesTitle;
         await render(model, seriesContext, seriesError);
         if (disposed || requestController.signal.aborted) return;
         // 初回は番組情報・シリーズ情報を反映してから表示する。

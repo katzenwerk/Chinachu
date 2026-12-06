@@ -4,6 +4,13 @@
 .guide-header-controls > summary { display: none; }
 .guide-toolbar-content { display: flex; align-items: center; justify-content: flex-start; gap: var(--header-control-gap); min-width: 0; white-space: nowrap; }
 .guide-date-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--header-control-gap); }
+/* The date picker is a nested button, not a native date input. Only compact the guide trigger. */
+.guide-header-toolbar .guide-date-controls > [data-date-picker] > .list-control-popup > .list-control-popup-trigger {
+  --month-calendar-date-min-width: 0px;
+  --month-calendar-date-gap: 5px;
+  width: max-content;
+  padding-inline: 6px;
+}
 .guide-header-toolbar .button,.guide-header-toolbar .guide-display-settings > summary { min-height: var(--header-control-height); border-color: rgba(255,255,255,.78); background: rgba(255,255,255,.94); color: var(--brand-strong); }
 .guide-header-toolbar .button:hover,.guide-header-toolbar .guide-display-settings > summary:hover { border-color: #fff; background: #fff; color: var(--header-hover-ink); }
 .guide-header-toolbar .button:focus-visible,.guide-header-toolbar .guide-display-settings > summary:focus-visible { outline-color: var(--header-focus); }
@@ -34,7 +41,9 @@
 .guide-channel-visibility label { display: flex; grid-template-columns: none; min-width: 0; align-items: center; gap: 6px; }
 .guide-channel-visibility label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html:has(.guide-page) .main-content { max-width: none; margin-inline: 0; padding-inline: 14px; padding-bottom: var(--space-3); }
-.guide-scroll { position: relative; height: calc(var(--wui-viewport-dynamic-height) - var(--header-height) - var(--layout-page-top) - var(--space-3)); min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-subtle); box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--border) 35%,transparent); cursor: grab; }
+.page-scroll:has(.guide-scroll) { overflow: hidden; scrollbar-gutter: auto; }
+.page-scroll:has(.guide-scroll) :is(.main-content,#page-outlet,.guide-page) { height: 100%; }
+.guide-scroll { position: relative; height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-subtle); box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--border) 35%,transparent); cursor: grab; }
 .guide-scroll.is-dragging,.guide-scroll.is-dragging * { cursor: grabbing !important; user-select: none; }
 .guide-canvas { position: relative; isolation: isolate; background: var(--panel-subtle); }
 .guide-channel-row { position: sticky; top: 0; z-index: 12; display: grid; height: var(--guide-header); background: var(--panel); box-shadow: 0 2px 5px rgba(20,40,28,.14); }
@@ -57,6 +66,7 @@ button.guide-channel:hover { background: var(--brand-soft); }
 .program-hover small { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .program-hover-title { position: relative; display: -webkit-box; flex: 0 0 auto; min-height: 0; max-height: 4.2em; margin: 0; padding-left: 13px; overflow: hidden; font-size: 16px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .program-hover-title::before { content: ''; position: absolute; top: 3px; bottom: 3px; left: 0; width: 3px; border-radius: 2px; background: var(--brand); }
+.program-hover > .program-hover-epg-title { display: -webkit-box; flex: 0 0 auto; padding-left: 13px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .program-hover-date { flex: 0 0 auto; margin: 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .program-hover-description { flex: 0 1 auto; min-height: 0; margin: 0; padding-top: 8px; overflow: hidden; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .program-hover-description-text { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 4.5em; }
@@ -91,18 +101,34 @@ button.guide-channel:hover { background: var(--brand-soft); }
 .guide-program.is-tiny { padding: 0; }
 .guide-program-description { display: -webkit-box; min-height: 0; overflow: hidden; color: var(--guide-description); font-size: 10px; line-height: 14px; -webkit-box-orient: vertical; -webkit-line-clamp: var(--guide-description-lines,1); }
 :root[data-theme="dark"] .guide-program-description { color: var(--guide-description); }
-.guide-program.category-anime { background: #e8f1fa; }
-.guide-program.category-news,.guide-program.category-information { background: #f7f0dc; }
-.guide-program.category-sports { background: #e5f2e9; }
-.guide-program.category-variety { background: #f2e9f5; }
-.guide-program.category-drama,.guide-program.category-cinema,.guide-program.category-theater { background: #f5e8e7; }
-.guide-program.category-music { background: #e8eff7; }
-/* Trial dark genre backgrounds, independent of the surrounding palette. */
-:root[data-theme="dark"] .guide-program:is(.category-anime,.category-music) { --guide-bg: #34404a; }
-:root[data-theme="dark"] .guide-program:is(.category-news,.category-information) { --guide-bg: #403d34; }
-:root[data-theme="dark"] .guide-program.category-sports { --guide-bg: #344039; }
-:root[data-theme="dark"] .guide-program.category-variety { --guide-bg: #403a47; }
-:root[data-theme="dark"] .guide-program:is(.category-drama,.category-cinema,.category-theater) { --guide-bg: #43373b; }
+/* Gamma-inspired genre colors, adapted for thorn light and dark themes. */
+.guide-program.category-news { background: #f7f5dc; }
+.guide-program.category-sports { background: #e5e7fa; }
+.guide-program.category-information { background: #f6e4ed; }
+.guide-program.category-drama { background: #f5e3e3; }
+.guide-program.category-music { background: #e3f2e2; }
+.guide-program.category-variety { background: #e0f2f3; }
+.guide-program.category-cinema { background: #f7e9d9; }
+.guide-program.category-anime { background: #f3e3f5; }
+.guide-program.category-documentary { background: #f6edce; }
+.guide-program.category-theater { background: #f0e9e2; }
+.guide-program.category-hobby { background: #dcebef; }
+.guide-program.category-welfare { background: #dcebf7; }
+.guide-program.category-etc { background: #f0f0f0; }
+/* Dark genre backgrounds, independent of the surrounding palette. */
+:root[data-theme="dark"] .guide-program.category-news { --guide-bg: #434331; }
+:root[data-theme="dark"] .guide-program.category-sports { --guide-bg: #363b51; }
+:root[data-theme="dark"] .guide-program.category-information { --guide-bg: #493640; }
+:root[data-theme="dark"] .guide-program.category-drama { --guide-bg: #493638; }
+:root[data-theme="dark"] .guide-program.category-music { --guide-bg: #344939; }
+:root[data-theme="dark"] .guide-program.category-variety { --guide-bg: #304649; }
+:root[data-theme="dark"] .guide-program.category-cinema { --guide-bg: #493d30; }
+:root[data-theme="dark"] .guide-program.category-anime { --guide-bg: #45364a; }
+:root[data-theme="dark"] .guide-program.category-documentary { --guide-bg: #49432f; }
+:root[data-theme="dark"] .guide-program.category-theater { --guide-bg: #403a34; }
+:root[data-theme="dark"] .guide-program.category-hobby { --guide-bg: #30434b; }
+:root[data-theme="dark"] .guide-program.category-welfare { --guide-bg: #304050; }
+:root[data-theme="dark"] .guide-program.category-etc { --guide-bg: #35363c; }
 .guide-program.is-manual,.guide-program.is-rule,.guide-program.is-recording { border: 2px solid var(--brand); }
 .guide-program.is-conflict { border: 2px solid var(--danger); }
 .guide-program.is-skip { border: 1px solid color-mix(in srgb,var(--border) 72%,#718778); background: #707871; color: #fff; }
@@ -140,6 +166,22 @@ button.guide-channel:hover { background: var(--brand-soft); }
   .guide-header-toolbar .guide-toolbar-content .button,.guide-header-toolbar .guide-toolbar-content .guide-display-settings > summary { border-color: var(--border); background: var(--panel); color: var(--text); }
   .guide-header-toolbar .guide-types { margin-right: 0; border-color: var(--border); }
   .guide-display-settings { margin-left: auto; }
+}
+/* Keep the guide toolbar compact on tablet-sized viewports without reducing touch heights. */
+@media (min-width:721px) and (max-width:1440px) {
+  .guide-header-toolbar .guide-toolbar-content { gap: 5px; }
+  .guide-header-toolbar .guide-date-controls { gap: 4px; }
+  .guide-header-toolbar .guide-types { gap: 5px; margin-right: 0; padding-inline: 6px; }
+  .guide-header-toolbar .guide-date-controls > .button,
+  .guide-header-toolbar .guide-display-settings > summary { padding-inline: 7px; }
+  .guide-header-toolbar .guide-date-controls > [data-date-picker] { min-width: 0; }
+  .guide-header-toolbar .guide-date-controls input {
+    box-sizing: border-box;
+    flex-basis: 128px;
+    width: 128px;
+    min-width: 128px;
+    padding-inline: 5px;
+  }
 }
 @media (max-width:720px) {
   .guide-toolbar-content { justify-content: flex-start; }

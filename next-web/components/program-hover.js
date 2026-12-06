@@ -1,6 +1,9 @@
 import { viewportCssPixels } from '../services/ui-scale.js';
 import { createChannelLogo } from './channel-logo.js';
 import { programTitleParts } from '../services/timetable-model.js';
+import { buildSeriesTitleIndex, canonicalProgramKey, detailTitlePresentation } from '../services/program-title.js';
+import { loadPublishedSeriesEvent } from '../services/series-client.js';
+import { showSeriesTitles } from '../services/wui-config-client.js';
 
 const targets = new WeakMap();
 const logos = new Map();
@@ -23,12 +26,14 @@ function hoverDescription(program) {
   return '';
 }
 
-export function programHoverInfo(program, { channelLogoUrl = null, statuses = [], statusTones = false } = {}) {
+export function programHoverInfo(program, { channelLogoUrl = null, statuses = [], statusTones = false, seriesTitle } = {}) {
   const channel = program.channel || {};
   const start = Number(program.start);
   const end = Number(program.end) || start + Number(program.seconds || 0) * 1000;
   return {
     title: [program.fullTitle, program.displayTitle, program.title].find(value => typeof value === 'string' && value.trim()) || 'タイトル未取得',
+    eventKey: canonicalProgramKey(program),
+    seriesTitle,
     channelName: program.channelName || channel.name || '放送局未取得',
     channelLogoUrl,
     start: Number.isFinite(start) && start > 0 ? start : null,
@@ -60,6 +65,8 @@ export function setProgramHover(target, info, { refresh = false } = {}) {
   if (refresh && active?.target === target && active.preview) {
     active.preview.remove();
     active.logo?.dispose();
+    active.preview = null;
+    active.logo = null;
     showPreview(active);
   }
 }
@@ -93,13 +100,24 @@ function onKey(event) {
   if (event.key === 'Escape') dismissProgramHover();
 }
 
-function showPreview(state) {
+async function showPreview(state) {
   if (active !== state) return;
   if (!state.target.isConnected) return dismissProgramHover();
   state.timer = null;
   const value = targets.get(state.target);
   const info = typeof value === 'function' ? value() : value;
   if (!info) return dismissProgramHover();
+  let seriesTitle = null;
+  if (showSeriesTitles('detail')) {
+    seriesTitle = info.seriesTitle;
+    if (seriesTitle === undefined && info.eventKey) {
+      const snapshot = await loadPublishedSeriesEvent(info.eventKey).catch(() => null);
+      if (active !== state) return;
+      if (!state.target.isConnected) return dismissProgramHover();
+      seriesTitle = buildSeriesTitleIndex(snapshot).get(info.eventKey);
+    }
+  }
+  const presentation = detailTitlePresentation(info.title, seriesTitle);
   state.root.querySelectorAll('.channel-logo-image').forEach(rememberLogo);
   const preview = document.createElement('aside');
   preview.className = 'program-hover';
@@ -119,7 +137,7 @@ function showPreview(state) {
   }
   const title = document.createElement('strong');
   title.className = 'program-hover-title';
-  for (const part of programTitleParts(info.title)) {
+  for (const part of programTitleParts(presentation.title)) {
     if (!part.tone || part.tone === 'plain') title.append(document.createTextNode(part.text));
     else {
       const flag = document.createElement('span');
@@ -129,6 +147,12 @@ function showPreview(state) {
     }
   }
   preview.append(header, title);
+  if (presentation.epgTitle) {
+    const epgTitle = document.createElement('small');
+    epgTitle.className = 'program-hover-epg-title';
+    epgTitle.textContent = presentation.epgTitle;
+    preview.append(epgTitle);
+  }
   if (info.start !== null) {
     const date = document.createElement('p');
     date.className = 'program-hover-date';

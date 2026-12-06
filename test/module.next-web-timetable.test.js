@@ -127,12 +127,20 @@ test('server WUI config validates timetable ranges and preserves other page sett
 	try {
 		assert.deepStrictEqual(wuiConfig.read(file).timetable, { channelWidth: 170, hourHeight: 180 });
 		assert.deepStrictEqual(wuiConfig.read(file).timetable, (await timetableModel()).TIMETABLE_DEFAULTS);
+		const { SERIES_TITLE_DEFAULTS } = await import('../next-web/services/wui-config-client.js');
+		assert.deepStrictEqual(wuiConfig.read(file).seriesTitleDisplay, { detail: true, reserves: false, recorded: false });
+		assert.deepStrictEqual(wuiConfig.read(file).seriesTitleDisplay, SERIES_TITLE_DEFAULTS);
 		fs.writeFileSync(file, JSON.stringify({ version: 1, home: { layout: 'C' }, timetable: { channelWidth: 150, hourHeight: 180 } }));
+		assert.deepStrictEqual(wuiConfig.read(file).seriesTitleDisplay, SERIES_TITLE_DEFAULTS);
+		wuiConfig.update(file, { seriesTitleDisplay: { detail: false, reserves: true } });
+		wuiConfig.update(file, { seriesTitleDisplay: { recorded: true } });
 		const updated = wuiConfig.update(file, { timetable: { channelWidth: 220, hourHeight: 260 } });
 		assert.deepStrictEqual(updated.home, { layout: 'C' });
 		assert.deepStrictEqual(updated.timetable, { channelWidth: 220, hourHeight: 260 });
+		assert.deepStrictEqual(updated.seriesTitleDisplay, { detail: false, reserves: true, recorded: true });
 		assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), updated);
 		assert.throws(() => wuiConfig.update(file, { timetable: { channelWidth: 221, hourHeight: 260 } }), /channelWidth/);
+		assert.throws(() => wuiConfig.update(file, { seriesTitleDisplay: { detail: 'false' } }), /must be/);
 		assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), updated);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });

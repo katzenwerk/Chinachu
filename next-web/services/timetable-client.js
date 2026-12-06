@@ -3,6 +3,7 @@ import { hasReservationCapacityConflict } from './reservation-capacity-model.js'
 import { programRecordingAction, reservationActionLabel } from './program-detail-model.js';
 import { confirmReservationWarning } from '../components/reservation-confirm-dialog.js';
 import { TIMETABLE_DEFAULTS } from './timetable-model.js';
+import { readWuiConfig, updateWuiConfig } from './wui-config-client.js';
 
 async function json(response, label) {
   if (!response.ok) throw new Error(`${label}に失敗しました (HTTP ${response.status})`);
@@ -25,22 +26,15 @@ export function refreshTimetableData(names) {
 }
 
 export function loadWuiConfig() {
-  return fetch('/api/wui-config.json', { headers: { Accept: 'application/json' }, cache: 'no-store' })
-    .then(response => response.status === 404
-      ? { version: 1, timetable: { ...TIMETABLE_DEFAULTS } }
-      : json(response, 'WUI設定の取得'))
-    .catch(error => ({
-      version: 1,
-      timetable: { ...TIMETABLE_DEFAULTS },
-      loadWarning: error.message
-    }));
+  return readWuiConfig().catch(error => ({
+    version: 1,
+    timetable: { ...TIMETABLE_DEFAULTS },
+    ...(error.status === 404 ? {} : { loadWarning: error.message })
+  }));
 }
 
 export function saveTimetableConfig(timetable) {
-  return fetch('/api/wui-config.json', {
-    method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ timetable })
-  }).then(response => json(response, 'WUI設定の保存'));
+  return updateWuiConfig({ timetable });
 }
 
 async function mutate(url, method, label, body = null) {

@@ -5,7 +5,8 @@ import { createSeriesIdentificationIcon } from './series-identification-tag.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { channelDetailText } from '../services/recording-model.js';
 import { isRecordedResultPlayable, recordedResultWarnings, recordedFileState, savedTsResultInfo } from '../services/recorded-result-warnings.js';
-import { buildProgramDisplayTitle } from '../services/program-title.js';
+import { epgProgramTitle } from '../services/program-title.js';
+import { showSeriesTitles } from '../services/wui-config-client.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from './program-hover.js';
 import { recordedThumbnailImageUrl, subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 
@@ -88,7 +89,7 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
   const recordedDuration = finitePositive(item?.recordedDurationSeconds);
   const operatorDuration = finitePositive(item?.operatorActualSeconds);
   const channelName = text(item?.channel?.name, '放送局未取得');
-  const displayTitle = buildProgramDisplayTitle(item, seriesTitleIndex);
+  const seriesTitle = seriesTitleIndex?.get(item?.key) || null;
   return {
     key: text(item?.key, recordedId || `recorded-card-${index}`),
     recordedId,
@@ -101,11 +102,9 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
     playable: isRecordedResultPlayable(item),
     channelLogoUrl: channelLogoUrl(item?.channel),
     channelTooltip: channelDetailText(item?.channel),
-    title: displayTitle.text,
+    title: showSeriesTitles('recorded') && seriesTitle || epgProgramTitle(item),
     detail: text(item?.detail, text(item?.description)),
-    hover: programHoverInfo(item, { channelLogoUrl: channelLogoUrl(item?.channel), statuses: [state.label, ...recordedResultWarnings(item)] }),
-    titleSource: displayTitle.source,
-    episodeSource: displayTitle.episodeSource || null,
+    hover: programHoverInfo(item, { channelLogoUrl: channelLogoUrl(item?.channel), statuses: [state.label, ...recordedResultWarnings(item)], seriesTitle }),
     channelName,
     channelLabel: [channelName, text(item?.channel?.type)].filter(Boolean).join(' / '),
     broadcastText: formatDateTime(item?.start, item?.end),

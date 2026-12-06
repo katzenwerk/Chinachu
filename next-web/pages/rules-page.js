@@ -137,7 +137,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     if (status !== 'all') params.set('status', status);
     if (openRuleUid) params.set('ruleUid', openRuleUid);
     if (storageToken !== null) params.set('storage', storageToken);
-    history.replaceState(null, '', `#rules${params.size ? `?${params}` : ''}`);
+    history.replaceState(history.state, '', `#rules${params.size ? `?${params}` : ''}`);
   }
 
   function disposeLogos(detachedOnly = false) {

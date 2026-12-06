@@ -50,7 +50,7 @@ html:has(.reserves-page) { min-width: 0; }
 .reserves-rule-filter a { flex: 0 0 auto; color: var(--link-color); }
 .reservation-list { display: grid; gap: var(--list-row-gap); }
 
-.reservation-list-row { position: relative; display: grid; grid-template-columns: 64px 86px 58px minmax(280px,1fr) minmax(132px,176px); align-items: center; column-gap: 9px; row-gap: 7px; min-height: var(--list-row-min-height); padding: var(--list-row-padding-y) var(--list-row-padding-x); scroll-margin-top: calc(var(--header-height) + 64px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-subtle); color: var(--text); text-decoration: none; transition: border-color .14s ease,background .14s ease,box-shadow .14s ease; }
+.reservation-list-row { position: relative; display: grid; grid-template-columns: 64px 86px 58px minmax(280px,1fr) minmax(132px,176px); align-items: center; column-gap: 9px; row-gap: 7px; min-height: var(--list-row-min-height); padding: var(--list-row-padding-y) var(--list-row-padding-x); scroll-margin-top: 64px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-subtle); color: var(--text); text-decoration: none; transition: border-color .14s ease,background .14s ease,box-shadow .14s ease; }
 
 .reservation-list-row:hover { border-color: color-mix(in srgb,var(--brand) 52%,var(--border)); background: var(--main-light); box-shadow: 0 4px 12px rgba(22,48,33,.06); }
 .reservation-list-row.is-jump-target { border-color: var(--brand); background: var(--sub-light); box-shadow: inset 3px 0 var(--accent), 0 0 0 3px color-mix(in srgb,var(--focus) 38%,transparent); }

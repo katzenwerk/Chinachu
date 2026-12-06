@@ -3,6 +3,7 @@ import { applyStorageWarning, applyResultWarningTooltip } from './storage-warnin
 import { createChannelLogo } from './channel-logo.js';
 import { appendMobileContextButton } from './mobile-layout.js';
 import { createSeriesIdentificationTag } from './series-identification-tag.js';
+import { getPageScroll, scrollPageBy } from './page-scroll.js';
 
 const rowStates = new WeakMap();
 
@@ -117,7 +118,7 @@ export function updateReservationListRow(row, model) {
     const mobileTags = [...statuses, ...tags.filter(tag => !tag.statusKey || tag.statusKey !== model.primaryStatus?.key)];
     header.append(...mobileTags.map(tag => createListTag(tag, true)));
     const button = row.querySelector('.mobile-context-button');
-    button.textContent = model.fullTitle || model.displayTitle;
+    button.textContent = model.displayTitle;
     button.title = button.textContent;
     button.setAttribute('aria-label', `${button.textContent}の操作メニュー`);
   }
@@ -181,9 +182,13 @@ export function createReservationListRow(model, { compactMobile = false } = {}) 
   return row;
 }
 
-function captureScrollAnchor(list) {
-  if (!list.isConnected) return null;
-  const row = Array.from(list.children).find(element => element.getBoundingClientRect().bottom > 0);
+function captureScrollAnchor(list, scroller) {
+  if (!scroller) return null;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const row = Array.from(list.children).find(element => {
+    const rect = element.getBoundingClientRect();
+    return rect.bottom > top && rect.top < bottom;
+  });
   if (!row) return null;
   return { key: row.dataset.reservationKey, top: row.getBoundingClientRect().top };
 }
@@ -203,7 +208,8 @@ export function createReservationListRenderer(content, options = {}) {
       list.replaceChildren();
     },
     render(models, { preserveScroll = false } = {}) {
-      const anchor = preserveScroll ? captureScrollAnchor(list) : null;
+      const scroller = preserveScroll ? getPageScroll(list) : null;
+      const anchor = captureScrollAnchor(list, scroller);
       const keys = models.map(model => model.key);
       const activeKeys = new Set(keys);
       let changed = false;
@@ -245,8 +251,7 @@ export function createReservationListRenderer(content, options = {}) {
         window.requestAnimationFrame(() => {
           const row = rows.get(anchor.key);
           if (!row?.isConnected) return;
-          const delta = row.getBoundingClientRect().top - anchor.top;
-          if (delta !== 0) window.scrollBy({ top: delta, behavior: 'auto' });
+          scrollPageBy(scroller, row.getBoundingClientRect().top - anchor.top);
         });
       }
       return changed;

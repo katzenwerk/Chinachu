@@ -19,7 +19,7 @@ import { buildRecentRecordedModels, createRecordedCard } from '../components/rec
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { loadRecordedResultsPage } from '../services/recorded-results-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
-import { canonicalProgramKey } from '../services/program-title.js';
+import { buildSeriesTitleIndex, canonicalProgramKey } from '../services/program-title.js';
 import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
 
 const RECENT_RECORDED_FETCH_LIMIT = 50;
@@ -352,6 +352,7 @@ function mountReservationSection(container, isActive, onContextMenu) {
   const programHover = createProgramHover(content);
   let latestPrograms = [];
   let storageData = null;
+  let seriesTitleIndex = new Map();
   let seriesIdentificationIndex = new Map();
   let seriesRequest = null;
   let disposed = false;
@@ -393,6 +394,7 @@ function mountReservationSection(container, isActive, onContextMenu) {
     const now = Date.now();
     const options = {
       storageData,
+      seriesTitleIndex,
       seriesIdentificationIndex,
       windowMs: HOME_RESERVATION_WINDOW_MS,
       maxItems: HOME_RESERVATION_DISPLAY_LIMIT
@@ -470,6 +472,7 @@ function mountReservationSection(container, isActive, onContextMenu) {
             scheduleDisplayBoundary();
             const eventKeys = programs.map(canonicalProgramKey).filter(Boolean);
             if (eventKeys.length === 0) {
+              seriesTitleIndex.clear();
               seriesIdentificationIndex.clear();
               continue;
             }
@@ -477,8 +480,9 @@ function mountReservationSection(container, isActive, onContextMenu) {
             seriesRequest = controller;
             try {
               const snapshot = await loadSeriesProjection({ eventKeys, signal: controller.signal }).catch(() => null);
-              if (snapshot && !disposed && isActive()) {
-                seriesIdentificationIndex = buildSeriesIdentificationIndex(snapshot);
+              if (!disposed && isActive()) {
+                seriesTitleIndex = buildSeriesTitleIndex(snapshot);
+                if (snapshot) seriesIdentificationIndex = buildSeriesIdentificationIndex(snapshot);
                 renderPrograms(programs);
               }
             } finally {
@@ -546,6 +550,7 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
   const cards = new Map();
   let contextItems = new Map();
   let seriesEventIndex = new Map();
+  let seriesTitleIndex = new Map();
   let seriesIdentificationIndex = new Map();
   let disposed = false;
   let refreshPromise = null;
@@ -562,7 +567,7 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
 
   function renderItems(items) {
     panel.querySelector('[data-refresh-error]')?.remove();
-    const models = buildRecentRecordedModels(items, RECENT_RECORDED_DISPLAY_LIMIT, { seriesIdentificationIndex });
+    const models = buildRecentRecordedModels(items, RECENT_RECORDED_DISPLAY_LIMIT, { seriesTitleIndex, seriesIdentificationIndex });
     contextItems = new Map(items.filter(item => typeof item?.key === 'string').map(item => [item.key, item]));
     const activeKeys = new Set(models.map(model => model.key));
     cards.forEach((card, key) => {
@@ -647,6 +652,7 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
             eventKeys: result.items.map(item => item.key)
           }).catch(() => null) : null;
           if (disposed || !isActive() || requestController !== controller) return;
+          seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
           if (seriesSnapshot !== null) {
             seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
             seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
