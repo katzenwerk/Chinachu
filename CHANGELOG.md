@@ -1,3 +1,48 @@
+# Chinachu 0.10.7-thorn.47
+
+## TS Recording Import
+
+- Add support for importing existing TS files (`.ts` / `.m2ts`) into Recorded Results.
+- Support batch imports by recording folder.
+- Extract programme information from TS files, with support for series management, thumbnail generation, and TS analysis.
+- Support import candidate review, duplicate checks, and pausing and resuming imports.
+
+## Series Management
+
+- Add settings to display series-based titles, episode numbers, and subtitles in programme details, hover previews, reservations, and recorded results.
+- Display both the series-based title and the original EPG title in programme details.
+- Simplify the series list layout and improve title readability.
+- Speed up series-based filename cleanup.
+- Prevent recording filename collisions.
+
+## Programme Guide
+
+- Adjust selected programme colors.
+- Make date selection controls more compact.
+
+## Timeline
+
+- Improve the accuracy of tuner identification during recording.
+- Standardize recording history timelines on EPG broadcast times.
+- Improve channel logos, programme title presentation, and keyboard navigation.
+
+## WUI
+
+- Slim down the desktop header.
+- Improve display density in reservation and recorded-result lists.
+- Improve layouts on tablets and smartphones.
+- Improve scroll position restoration when navigating between pages.
+
+## Settings and Help
+
+- Reorganize series-related settings.
+- Update recording filename recommendations to focus on `<fulltitle2>` and `<fulltitle3>`.
+- Update help descriptions, filename format examples, and usage notes.
+
+## Miscellaneous
+
+- Display PM2 service status after restarting services.
+
 # Chinachu 0.10.7-thorn.46
 
 ## Installing and Updating Chinachu
