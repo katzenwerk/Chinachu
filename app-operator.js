@@ -1345,6 +1345,7 @@ function saveCompletedRecording(program, recovering, originalRecordedPath = prog
 	let completedProgram = JSON.parse(JSON.stringify(program));
 	delete completedProgram._operatorHistoryPending;
 	delete completedProgram._operatorFilenameFinalTarget;
+	delete completedProgram._operatorFilenameFinalIdentity;
 	if (completedProgram.operatorResumePending !== true) delete completedProgram._operatorFilenamePrefixApplied;
 	operatorLog('FIN SAVE PENDING: ' + printProgram(program));
 	return queueRecordedLedgerUpdate('recorded finalize', current => {
@@ -1464,7 +1465,7 @@ function recoverRecordingHistory() {
 		}
 		const originalRecordedPath = program.recorded;
 		// Only pending prefix renames need file access during recovery.
-		if (program._operatorFilenameFinalTarget && !finalizeRecordingFilename(program, true)) continue;
+		if (program._operatorFilenameFinalTarget && !finalizeRecordingFilename(program)) continue;
 		if (!program._operatorHistoryPending && !program.operatorRecordingEnd) {
 			// Actual crash/end time is unknown: do not invent a measured duration.
 			markRecordingInterruptedForResume(program);
@@ -1985,31 +1986,73 @@ function getRecordedPath(program, useRecordingPrefix = true, options = {}) {
 }
 
 // ファイル名確定は、その予定をrecording.jsonに記録してから行う。
-// 再起動時は旧名・新名のどちらが残ったかを確認して確定できる。
-function finalizeRecordingFilename(program, recovering = false) {
+function recordingFilenameIdentity(filename) {
+	try {
+		const stat = fs.lstatSync(filename, { bigint: true });
+		if (!stat.isFile()) throw new Error('not a regular recording file: ' + filename);
+		return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':');
+	} catch (error) {
+		if (error.code === 'ENOENT') return null;
+		throw error;
+	}
+}
+
+function syncRecordingFilenameDirectory(filename) {
+	const descriptor = fs.openSync(path.dirname(filename), 'r');
+	try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+}
+
+function finalizeRecordingFilename(program) {
 	const source = program.recorded;
 	const target = program._operatorFilenameFinalTarget;
 	if (!target) return true;
-	if (fs.existsSync(source)) {
-		if (fs.existsSync(target)) {
-			operatorLog('WARNING: recording rename target exists: ' + target);
-		} else {
-			try {
-				fs.renameSync(source, target);
-				operatorLog('RENAME: ' + source + ' -> ' + target);
-				program.recorded = target;
-			} catch (error) {
-				operatorLog('WARNING: recording rename failed: ' + source + ' (' + error.message + ')');
-			}
+	let identity = program._operatorFilenameFinalIdentity;
+	const finish = filename => {
+		program.recorded = filename;
+		delete program._operatorFilenameFinalTarget;
+		delete program._operatorFilenameFinalIdentity;
+		return true;
+	};
+	try {
+		const current = recordingFilenameIdentity(source);
+		if (!current || identity && current !== identity) {
+			if (identity && recordingFilenameIdentity(target) === identity) return finish(target);
+			throw new Error('recording identity cannot be verified');
 		}
-	} else if (recovering && fs.existsSync(target)) {
-		program.recorded = target;
-	} else if (recovering) {
-		operatorLog('ERROR: pending recording rename paths missing: ' + source + ' / ' + target);
+		identity = current;
+		if (path.basename(source) === path.basename(target)) {
+			const sourceDir = fs.statSync(path.dirname(source), { bigint: true });
+			const targetDir = fs.statSync(path.dirname(target), { bigint: true });
+			if (sourceDir.dev === targetDir.dev && sourceDir.ino === targetDir.ino) return finish(source);
+		}
+
+		// The stream has closed. Persist its identity before removing either name.
+		if (!program._operatorFilenameFinalIdentity) {
+			program._operatorFilenameFinalIdentity = identity;
+			writeRecordingData();
+		}
+		try { fs.linkSync(source, target); } // Only this operation claims the new name.
+		catch (error) { if (error.code !== 'EEXIST') throw error; }
+		if (recordingFilenameIdentity(target) !== identity) throw new Error('recording rename target exists: ' + target);
+		syncRecordingFilenameDirectory(target);
+		if (recordingFilenameIdentity(source) !== identity || recordingFilenameIdentity(target) !== identity) {
+			throw new Error('recording changed before unlink');
+		}
+		fs.unlinkSync(source);
+		syncRecordingFilenameDirectory(source);
+		operatorLog('RENAME: ' + source + ' -> ' + target);
+		return finish(target);
+	} catch (error) {
+		operatorLog('WARNING: recording rename failed: ' + source + ' (' + error.message + ')');
+		try {
+			if (identity && recordingFilenameIdentity(source) === identity) return finish(source);
+			if (identity && recordingFilenameIdentity(target) === identity) return finish(target);
+		} catch (verifyError) {
+			operatorLog('WARNING: recording rename verification failed: ' + verifyError.message);
+		}
+		operatorLog('ERROR: pending recording rename needs recovery: ' + source + ' / ' + target);
 		return false;
 	}
-	delete program._operatorFilenameFinalTarget;
-	return true;
 }
 
 function recordingFinalName(recordedPath) {
@@ -3716,8 +3759,7 @@ function doRecord(program, stream) {
 		if (!shutdownStarted) {
 			checkStorageAfterRecordingClose(program);
 		}
-		if (finalizeFilenameAfterClose) {
-			finalizeRecordingFilename(program);
+		if (finalizeFilenameAfterClose && finalizeRecordingFilename(program)) {
 			for (let i = 0, l = recorded.length; i < l; i++) {
 				if (recorded[i].id === program.id) {
 					if (recorded[i].recorded === program.recorded || recorded[i].recorded === recPath) {

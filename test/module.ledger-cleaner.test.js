@@ -619,7 +619,7 @@ test('apply retains concurrent changes, releases contended locks, and protects u
 	}
 });
 
-test('write failures restore cleanup ledgers and leave folder moves recoverable by the next run', async function () {
+test('write and sync failures leave cleanup and file maintenance recoverable by the next run', async function (t) {
 	const fixture = createFixture();
 	const originalWrite = reservationStore.writeArrayAtomic;
 	try {
@@ -659,6 +659,67 @@ test('write failures restore cleanup ledgers and leave folder moves recoverable 
 		assert.strictEqual(folders.pendingId(fixture.root), null);
 		assert.strictEqual(fs.existsSync(fixture.paths.normal), false);
 		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'))[0].recorded, path.join(fixture.recordings, 'normal', 'normal.m2ts'));
+
+		const moved = reservationStore.readArray(fixture.files.recorded)[0];
+		const source = moved.recorded, directory = path.dirname(source);
+		const destination = path.join(directory, 'renamed.m2ts');
+		const legacy = { recordingResult: { id: moved.id }, reserve: { channel: moved.channel, start: moved.start, seconds: moved.seconds } };
+		writeJson(fixture.files.match, [legacy]);
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: 'renamed' });
+		const entries = [{ id: moved.id, key: cleaner.canonicalKey(moved), episodes: [{ number: 1 }] }];
+		const preview = await folders.evaluateRename(fixture.root, entries);
+		assert.strictEqual(preview.results[0].status, 'ready');
+		const matchWrites = t.mock.method(reservationStore, 'writeArrayAtomic');
+		const { dev, ino } = fs.statSync(directory);
+		const sync = fs.fsyncSync;
+		let failAfterLink = true;
+		const failSync = t.mock.method(fs, 'fsyncSync', fd => {
+			const stat = fs.fstatSync(fd);
+			if (stat.dev === dev && stat.ino === ino && fs.existsSync(destination) &&
+			    (failAfterLink || !fs.existsSync(source))) throw new Error('fixture directory sync failure');
+			return sync(fd);
+		});
+		try {
+			assert.strictEqual((await folders.applyRename(fixture.root, preview)).results[0].status, 'recovery');
+			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+			assert.strictEqual(fs.existsSync(source), true);
+			failAfterLink = false;
+			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+			assert.strictEqual(fs.existsSync(source), false);
+			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+			assert.strictEqual(folders.pendingId(fixture.root), moved.id);
+		} finally { failSync.mock.restore(); }
+		assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
+		assert.strictEqual(folders.pendingId(fixture.root), null);
+		assert.strictEqual(reservationStore.readArray(fixture.files.recorded)[0].recorded, destination);
+		assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'fixture');
+		assert.deepStrictEqual(reservationStore.readArray(fixture.files.match), [legacy]);
+		assert.ok(matchWrites.mock.calls.every(call => call.arguments[0] !== fixture.files.match));
+		matchWrites.mock.restore();
+
+		const oldMatch = { recorded: destination, recording: { recordedId: moved.id },
+			reserve: { ...legacy.reserve, channel: { id: 'other-channel' } } };
+		writeJson(fixture.files.match, [oldMatch]);
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: '<id>' });
+		const legacyPreview = await folders.evaluateRename(fixture.root, entries);
+		assert.strictEqual(legacyPreview.results[0].status, 'ready');
+		const unlink = fs.unlinkSync;
+		const failUnlink = t.mock.method(fs, 'unlinkSync', filename => {
+			if (filename === destination) throw new Error('fixture unlink failure');
+			return unlink(filename);
+		});
+		try {
+			assert.strictEqual((await folders.applyRename(fixture.root, legacyPreview)).results[0].status, 'recovery');
+		} finally { failUnlink.mock.restore(); }
+		const [saved] = reservationStore.readArray(fixture.files.match);
+		assert.strictEqual(saved.recorded, undefined);
+		writeJson(fixture.files.match, [saved, saved]);
+		await assert.rejects(folders.run(fixture.root, null), /一意/);
+		assert.strictEqual(fs.existsSync(destination), true);
+		writeJson(fixture.files.match, [saved]);
+		assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
+		assert.strictEqual(folders.pendingId(fixture.root), null);
+		assert.strictEqual(fs.readFileSync(source, 'utf8'), 'fixture');
 	} finally {
 		reservationStore.writeArrayAtomic = originalWrite;
 		fixture.close();
@@ -670,14 +731,22 @@ test('bulk series rename previews the whole library and applies only current eli
 	t.after(() => fixture.close());
 	const { createJobs } = require('../lib/recorded-folder-jobs');
 	const { createService } = require('../lib/recorded-folder-service');
-	const unchanged = fixture.programs[0];
+	const oversized = fixture.programs[0];
 	const eligible = program('short', path.join(fixture.recordings, 'short.m2ts'));
 	const changed = program('changed', path.join(fixture.recordings, 'changed.m2ts'));
+	const unchanged = program('same', path.join(fixture.recordings, '作品 #02「副題」 same.m2ts'));
+	const missingUnchanged = program('absent', path.join(fixture.recordings, '作品 #02「副題」 absent.m2ts'));
 	fs.writeFileSync(eligible.recorded, 'short fixture');
 	fs.writeFileSync(changed.recorded, 'changed fixture');
-	const recordings = [unchanged, eligible, changed];
+	fs.writeFileSync(unchanged.recorded, 'unchanged fixture');
+	const { dev, ino, size, mtimeMs } = fs.statSync(eligible.recorded);
+	const savedTsAnalysis = { file: { path: eligible.recorded, dev, ino, size, mtimeMs }, result: { status: 'OK' } };
+	eligible.savedTsAnalysis = savedTsAnalysis;
+	const recordings = [oversized, eligible, changed, unchanged, missingUnchanged];
 	writeJson(fixture.files.recorded, recordings);
-	writeJson(fixture.files.match, recordings.map(match));
+	const matches = recordings.map(match);
+	matches[1].savedTsAnalysis = savedTsAnalysis;
+	writeJson(fixture.files.match, matches);
 	writeJson(path.join(fixture.root, 'config.json'), {
 		recordedDir: fixture.recordings, seriesRenameFormat: '<fulltitle3> <id>'
 	});
@@ -685,7 +754,8 @@ test('bulk series rename previews the whole library and applies only current eli
 	const entry = (value, subtitle) => ({
 		id: value.id, key: cleaner.canonicalKey(value), title: '作品', episodes: [{ number: 2, subtitle }]
 	});
-	let candidates = [entry(unchanged, '長'.repeat(100)), entry(eligible, '副題'), entry(changed, '旧副題')];
+	const candidates = [entry(oversized, '長'.repeat(100)), entry(eligible, '副題'), entry(changed, '旧副題'),
+		entry(unchanged, '副題'), entry(missingUnchanged, '副題')];
 	let cleanerBusy = true;
 	const operator = createJobs({ root: fixture.root, compact: true });
 	const service = createService({
@@ -710,20 +780,30 @@ test('bulk series rename previews the whole library and applies only current eli
 	const expected = path.join(fixture.recordings, '作品 #02「副題」 short.m2ts');
 	assert.strictEqual(preview.rows[1].status, 'ready');
 	assert.strictEqual(preview.rows[1].after, path.basename(expected));
+	assert.strictEqual(preview.rows[3].status, 'unchanged');
+	assert.deepStrictEqual(preview.rows[4], {
+		before: path.basename(missingUnchanged.recorded), after: undefined, status: 'excluded', reason: '録画ファイルが見つかりません。'
+	});
 	assert.strictEqual(fs.existsSync(expected), false);
 
-	candidates = [candidates[0], candidates[1], entry(changed, '新副題')];
+	candidates[2] = entry(changed, '新副題');
 	const started = await service.request({ action: 'rename-run', scope: 'all', token: preview.token });
 	const completed = await waitForJob(operator, 5000);
 	assert.strictEqual(completed.status, 'complete', completed.error?.message);
 	const state = await service.request({ action: 'rename-state', jobId: started.job.id });
-	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed']);
-	assert.strictEqual(fs.readFileSync(unchanged.recorded, 'utf8'), 'fixture');
+	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed', 'unchanged', 'excluded']);
+	assert.strictEqual(fs.readFileSync(oversized.recorded, 'utf8'), 'fixture');
 	assert.strictEqual(fs.readFileSync(changed.recorded, 'utf8'), 'changed fixture');
+	assert.strictEqual(fs.readFileSync(unchanged.recorded, 'utf8'), 'unchanged fixture');
 	assert.strictEqual(fs.existsSync(eligible.recorded), false);
 	assert.strictEqual(fs.readFileSync(expected, 'utf8'), 'short fixture');
-	assert.deepStrictEqual(reservationStore.readArray(fixture.files.recorded).map(row => row.recorded),
-		[unchanged.recorded, expected, changed.recorded]);
+	const recorded = reservationStore.readArray(fixture.files.recorded);
+	assert.deepStrictEqual(recorded.map(row => row.recorded), [oversized.recorded, expected, changed.recorded,
+		unchanged.recorded, missingUnchanged.recorded]);
+	const updatedMatch = reservationStore.readArray(fixture.files.match)[1];
+	assert.deepStrictEqual(recorded[1].savedTsAnalysis.file, { ...savedTsAnalysis.file, path: expected });
+	assert.deepStrictEqual(updatedMatch.savedTsAnalysis, recorded[1].savedTsAnalysis);
+	assert.deepStrictEqual(updatedMatch.recording, { recordedId: eligible.id });
 });
 
 test('worker jobs keep cleanup and one-click folder organization single-flight across a closed modal', async function () {

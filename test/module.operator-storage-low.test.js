@@ -1182,3 +1182,139 @@ describe('Operator low-storage handling', function() {
 		assert.strictEqual(other.deletion, null);
 	});
 });
+
+it('finalizes and recovers recording names without claiming a different file', async function(t) {
+	const source = fs.readFileSync(path.join(__dirname, '..', 'app-operator.js'), 'utf8');
+	const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+	const code = section('// ファイル名確定は', 'function recordingFinalName(') +
+		section('function recoverRecordingHistory(', 'function persistRecordedDuration(') +
+		section('function saveCompletedRecording(', 'function discardRecordingAfterManualRemoval(') +
+		section('function getResumableInterruptedRecording(', '// 同一番組を異なる保存先へ録画した場合');
+	const store = require('../lib/reservation-store');
+
+	for (const scenario of ['new name', 'existing name', 'unsupported link', 'interrupted after linking',
+		'interrupted after unlinking', 'replaced target', 'unverified legacy target', 'directory alias',
+		'resume reservation']) {
+		await t.test(scenario, async t => {
+			const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-recording-name-'));
+			t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+			const recordingFile = path.join(root, 'recording.json');
+			const recordedFile = path.join(root, 'recorded.json');
+			const reservesFile = path.join(root, 'reserves.json');
+			for (const file of [recordedFile, reservesFile]) store.writeArrayAtomic(file, []);
+
+			const original = path.join(root, 'prefix.ts');
+			const target = path.join(root, 'final.ts');
+			fs.writeFileSync(original, 'original TS');
+			const now = Date.now();
+			const program = { id: 'fixture', start: now - 3600000, end: now - 1, channel: { id: 'fixture' },
+				recorded: original, operatorRecordingStart: now - 3600000, operatorRecordingEnd: now - 1,
+				_operatorHistoryPending: true, _operatorFilenameFinalTarget: target };
+			if (scenario === 'existing name') {
+				fs.writeFileSync(target, 'other recording');
+				program.operatorEndLack = true;
+			}
+			if (scenario === 'unverified legacy target') {
+				fs.unlinkSync(original);
+				fs.writeFileSync(target, 'other recording');
+			}
+			if (scenario === 'directory alias') {
+				const alias = path.join(root, 'alias');
+				fs.symlinkSync(root, alias);
+				program._operatorFilenameFinalTarget = path.join(alias, path.basename(original));
+			}
+			if (scenario === 'resume reservation') {
+				delete program.operatorRecordingEnd;
+				delete program._operatorHistoryPending;
+				delete program._operatorFilenameFinalTarget;
+				program.end = now + 60000;
+				program.isManualReserved = true;
+				store.writeArrayAtomic(reservesFile, [program]);
+			}
+			store.writeArrayAtomic(recordingFile, [program]);
+			const csv = [];
+			const context = vm.createContext({
+				fs: { ...fs }, path, clock: now, config: {}, operatorLog() {}, printProgram: row => row.id,
+				recording: [program], reservationStore: store, RESERVES_DATA_FILE: reservesFile, RECORDED_DATA_FILE: recordedFile,
+				writeRecordingData() { store.writeArrayAtomic(recordingFile, context.recording); },
+				async queueRecordedLedgerUpdate(_purpose, update, afterSave) {
+					store.writeArrayAtomic(recordedFile, update(store.readArray(recordedFile)));
+					await afterSave();
+					return true;
+				},
+				removeManualReserve: async () => assert.notEqual(scenario, 'resume reservation'),
+				finishPendingRecording() { context.recording = []; context.writeRecordingData(); },
+				scheduleMatchLedgerUpdate() {}, externalNotifier: { notify() {}, recordingResult() {} },
+				requestCompletedRecordingCsv: row => csv.push(row.recorded),
+				reportRecordingSaveFailure(_row, error) { assert.fail(error.message); }
+			});
+			vm.runInContext(code, context);
+			context.fs.linkSync = (from, to) => {
+				const replay = store.readArray(recordingFile)[0];
+				assert.equal(typeof replay._operatorFilenameFinalIdentity, 'string');
+				assert.equal(replay.recorded, original);
+				if (scenario === 'unsupported link') throw Object.assign(new Error('no hard links'), { code: 'EOPNOTSUPP' });
+				fs.linkSync(from, to);
+				if (scenario === 'interrupted after linking') throw new Error('interrupted after link');
+			};
+
+			const interrupted = scenario.startsWith('interrupted') || scenario === 'replaced target';
+			if (scenario === 'unverified legacy target' || scenario === 'resume reservation') {
+				await context.recoverRecordingHistory();
+			} else {
+				assert.equal(context.finalizeRecordingFilename(program), true);
+				if (interrupted) {
+					// The process did not save its in-memory result after the name operation.
+					context.recording = store.readArray(recordingFile);
+					context.fs.linkSync = fs.linkSync;
+					assert.equal(context.recording[0].recorded, original);
+					assert.equal(typeof context.recording[0]._operatorFilenameFinalIdentity, 'string');
+					if (scenario === 'interrupted after linking') assert.equal(fs.statSync(original).ino, fs.statSync(target).ino);
+					if (scenario === 'replaced target') {
+						fs.writeFileSync(target + '.new', 'other recording');
+						fs.renameSync(target + '.new', target);
+					}
+					await context.recoverRecordingHistory();
+				} else {
+					assert.equal(await context.saveCompletedRecording(program, false, original), true);
+				}
+			}
+
+			const saved = store.readArray(recordedFile);
+			if (scenario === 'resume reservation') {
+				assert.equal(saved.length, 1);
+				assert.equal(saved[0].operatorResumePending, true);
+				assert.deepEqual(store.readArray(reservesFile).map(row => row.id), [program.id]);
+				assert.deepEqual(csv, []);
+				context.recorded = saved;
+				const reservation = store.readArray(reservesFile)[0];
+				context.inheritInterruptedRecording(reservation, context.getResumableInterruptedRecording(reservation));
+				assert.equal(reservation._operatorResumeRecordedPath, original);
+				assert.equal(fs.readFileSync(original, 'utf8'), 'original TS');
+				assert.equal(fs.existsSync(target), false);
+				return;
+			}
+			if (scenario === 'unverified legacy target' || scenario === 'replaced target') {
+				assert.deepEqual(saved, []);
+				assert.deepEqual(csv, []);
+				assert.equal(store.readArray(recordingFile)[0]._operatorFilenameFinalTarget, target);
+				assert.equal(fs.readFileSync(target, 'utf8'), 'other recording');
+				return;
+			}
+			const keepOriginal = ['existing name', 'unsupported link', 'directory alias'].includes(scenario);
+			const actual = keepOriginal ? original : target;
+			assert.equal(saved.length, 1);
+			assert.equal(saved[0].recorded, actual);
+			assert.equal(fs.readFileSync(actual, 'utf8'), 'original TS');
+			assert.equal(fs.existsSync(original), keepOriginal);
+			assert.equal(saved[0]._operatorFilenameFinalTarget, undefined);
+			assert.equal(saved[0]._operatorFilenameFinalIdentity, undefined);
+			assert.deepEqual(csv, [actual]);
+			assert.deepEqual(store.readArray(recordingFile), []);
+			if (scenario === 'existing name') {
+				assert.equal(fs.readFileSync(target, 'utf8'), 'other recording');
+				assert.equal(saved[0].operatorEndLack, true);
+			}
+		});
+	}
+});
