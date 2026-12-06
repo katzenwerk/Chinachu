@@ -42,6 +42,7 @@
 ## Miscellaneous
 
 - Display PM2 service status after restarting services.
+- Update Chinachu’s bundled Mirakurun client to 4.3.0 and update DOMPurify and ws to address dependency security advisories. This does not update a separately installed Mirakurun server.
 
 # Chinachu 0.10.7-thorn.46
 
@@ -52,7 +53,6 @@
 - Preserve existing Local or Root PM2 management, service registrations, and running states during migration.
 - Repair dependencies on Chinachu's internal Node.js environment, including those used by other services such as Mirakurun, and restart affected services when necessary.
 - Add a dedicated legacy PM2 repair option to the Installer's PM2 management menu.
-- Update Chinachu’s bundled Mirakurun client to 4.3.0 and update DOMPurify and ws to address dependency security advisories. This does not update a separately installed Mirakurun server.
 
 **Users updating from thorn.45 or earlier are advised to run the latest `./chinachu installer full`. If using PM2, follow the Installer's instructions to repair the PM2 environment.**
 
