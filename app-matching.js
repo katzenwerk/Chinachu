@@ -392,7 +392,8 @@ function buildMatchItem(status, key, recorded, reserve, hasRecorded) {
 		end: end,
 		fullTitle: recorded && (recorded.fullTitle || recorded.title) ||
 			reserve && (reserve.fullTitle || reserve.title) || "",
-		ruleUid: reserve && reserve.ruleUid || recorded && recorded.ruleUid || null,
+		ruleUid: recorded?.importSource === "ts" ? null : reserve && reserve.ruleUid || recorded && recorded.ruleUid || null,
+		...(recorded?.importSource === "ts" ? { importSource: "ts" } : {}),
 		recording: recording,
 		savedTsAnalysis: recorded && recorded.savedTsAnalysis || undefined,
 		recordedDurationSeconds: recorded && recorded.recordedDurationSeconds || undefined,
@@ -400,11 +401,32 @@ function buildMatchItem(status, key, recorded, reserve, hasRecorded) {
 	};
 }
 
+function importedMatchRows(recorded, ordinary, recordingKeys, reserves, history, nowMs) {
+	const blocked = new Set(recordingKeys);
+	for (const row of ordinary) blocked.add(makeCanonicalKey(row));
+	for (const row of reserves) blocked.add(getReserves2LookupKey(row));
+	for (const row of history) {
+		if (row?.importSource === "ts") continue;
+		blocked.add(getMatchEntryKey(row));
+		if (row?.key) blocked.add(row.key);
+	}
+
+	const byKey = new Map();
+	for (const row of recorded) {
+		const key = makeCanonicalKey(row);
+		if (!key || blocked.has(key) || !row.id || !(row.end <= nowMs)) continue;
+		byKey.set(key, byKey.has(key) ? null : buildMatchItem("RECORDED_UNTRACKED", key, row, null, true));
+	}
+	return { byKey, blocked };
+}
+
 function buildMatchLedger(options) {
 	options = options || {};
 
 	var oldResults = Array.isArray(options.oldResults) ? options.oldResults : [];
 	var recordedAll = Array.isArray(options.recordedList) ? options.recordedList : [];
+	var imported = recordedAll.filter(row => row?.importSource === "ts");
+	var ordinary = imported.length ? recordedAll.filter(row => row?.importSource !== "ts") : recordedAll;
 	var recordingList = Array.isArray(options.recordingList) ? options.recordingList : [];
 	var recordingKeys = new Set(recordingList.map(makeCanonicalKey).filter(Boolean));
 	var reserves2All = Array.isArray(options.reserves2List) ? options.reserves2List : [];
@@ -425,11 +447,20 @@ function buildMatchLedger(options) {
 
 	var keepCutoffMs = initialBuild || keepDays === 0 ? 0 : dayStartNDaysAgoMs(nowMs, keepDays);
 	var updateCutoffMs = initialBuild ? 0 : dayStartNDaysAgoMs(nowMs, readDays);
+	var importedKeys = new Set(imported.map(makeCanonicalKey).filter(Boolean));
+	var importRows = imported.length || oldResults.some(row => row?.importSource === "ts") ?
+		importedMatchRows(imported, ordinary, recordingKeys, reserves2All, oldResults, nowMs) : null;
+	var oldImports = new Map();
 
 	if (initialBuild) {
 		oldResults = [];
 	} else {
 		oldResults = oldResults.filter(function (entry) {
+			if (entry?.importSource === "ts") {
+				const key = getMatchEntryKey(entry);
+				if (key) oldImports.set(key, entry);
+				return false;
+			}
 			return getMatchEntryStartMs(entry) >= keepCutoffMs;
 		});
 	}
@@ -443,7 +474,7 @@ function buildMatchLedger(options) {
 		}
 	});
 
-	var recordedKeep = initialBuild ? recordedAll.slice() : recordedAll.filter(function (program) {
+	var recordedKeep = initialBuild ? ordinary.slice() : ordinary.filter(function (program) {
 		return safeInt(program && program.start, 0) >= keepCutoffMs;
 	});
 
@@ -550,6 +581,7 @@ function buildMatchLedger(options) {
 			var isFutureOrCurrentReserved = oldStatus === "RESERVED" && oldEnd > 0 && oldEnd >= nowMs;
 			var shouldPrune = oldStart > 0 &&
 				oldStart >= updateCutoffMs &&
+				!importedKeys.has(key) &&
 				!windowByKey[key] &&
 				!hasRecordedEvidence(oldEntry) &&
 				(ngStatuses[oldStatus] || isFutureOrCurrentReserved);
@@ -584,6 +616,19 @@ function buildMatchLedger(options) {
 		}) : newEntry;
 	});
 
+	// Imported assets follow their recorded row. Ordinary reservation results
+	// always own the key, including history outside the normal update window.
+	for (const [key, entry] of importRows?.byKey || []) {
+		if (!entry || mergedByKey[key]) continue;
+		const previous = oldImports.get(key);
+		mergedByKey[key] = previous && previous.recording?.recordedId === entry.recording.recordedId ?
+			mergeOldNew(previous, entry, logger, config, { recordedReadOk }) : entry;
+	}
+	for (const [key, entry] of oldImports) {
+		if (!mergedByKey[key] && !importedKeys.has(key) && !importRows.blocked.has(key) &&
+		    getMatchEntryStartMs(entry) >= keepCutoffMs) mergedByKey[key] = entry;
+	}
+
 	var results = Object.keys(mergedByKey).map(function (key) {
 		var entry = mergedByKey[key];
 		if (!recordedReadOk || typeof entry.recorded !== "string") return entry;
@@ -592,7 +637,7 @@ function buildMatchLedger(options) {
 		delete output.recorded;
 		return output;
 	}).filter(function (entry) {
-		return getMatchEntryStartMs(entry) >= keepCutoffMs;
+		return entry.importSource === "ts" || getMatchEntryStartMs(entry) >= keepCutoffMs;
 	}).sort(function (a, b) {
 		return getMatchEntryStartMs(a) - getMatchEntryStartMs(b);
 	});
@@ -684,7 +729,7 @@ function cleanupRecordedHistory(recordedList, days, nowMs) {
 	recordedList.forEach(function (program) {
 		var end = getRecordedEndMs(program);
 
-		if (!end || end >= cutoff) {
+		if (program?.importSource === "ts" || !end || end >= cutoff) {
 			kept.push(program);
 		} else {
 			removed.push(program);

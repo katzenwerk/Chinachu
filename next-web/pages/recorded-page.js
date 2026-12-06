@@ -16,6 +16,7 @@ import { createRecordedContextMenu } from '../components/recorded-context-menu.j
 import { subscribeMatchNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openRecordedFolderDialog } from '../components/recorded-folder-dialog.js';
+import { openTsFolderImportDialog } from '../components/ts-folder-import-dialog.js';
 import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
 import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
@@ -132,6 +133,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
             </div>
 	            <button class="button recorded-results-organize" type="button">振り分け</button>
 	            <button class="button recorded-results-cleaner" type="button">台帳整理</button>
+            <button class="button recorded-results-ts-import" data-ts-folder-import type="button">TS取り込み</button>
             <span class="reserves-count" aria-label="録画結果件数">--</span>
           </div>
           <p class="reserves-jump-feedback recorded-results-action-feedback" role="status" hidden></p>
@@ -224,6 +226,8 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
 	  storePreference(RESULTS_STORAGE_KEY, JSON.stringify(Array.from(selectedResults)));
 	  cleanerButton.addEventListener('click', openCleanerDialog);
 	  toolbar.querySelector('.recorded-results-organize').addEventListener('click', openRecordedFolderDialog);
+
+  toolbar.querySelector('[data-ts-folder-import]').addEventListener('click', openTsFolderImportDialog);
 
   function isActive() {
     return active && page.isConnected;

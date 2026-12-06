@@ -5,6 +5,7 @@ import { loadRecordedResultsWithStoragePaths } from '../services/recorded-result
 import { refreshStorageCapacity, retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { createStorageCard } from '../components/storage-card.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
+import { openTsFolderImportDialog } from '../components/ts-folder-import-dialog.js';
 import { subscribeRecordedNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 
 export function renderStoragePage(container) {
@@ -73,9 +74,11 @@ export function renderStoragePage(container) {
         <div class="storage-grid" id="storage-grid"></div>
         <p class="storage-page-note">空き容量は録画中に自動更新されます。録画中以外は、休止中のHDDを起動させないため、概算値を表示しています。<BR>最新の空き容量を確認する場合は、各カード右上の更新ボタンを押してください。※手動更新により、休止中のHDDが起動する場合があります。</p>
         <div class="storage-management-row"><p>録画台帳と登録録画フォルダの所在を明示操作で照合します。</p><button class="button" data-open-cleaner type="button">台帳整理</button></div>
+        <div class="storage-management-row"><button class="button" data-ts-folder-import type="button">TSフォルダ取り込み</button></div>
         <p class="storage-page-note" data-unassigned hidden></p>
         <p class="storage-refresh-feedback" role="status" ${feedback ? '' : 'hidden'}></p>`;
       panel.querySelector('[data-open-cleaner]').addEventListener('click', openCleanerDialog);
+      panel.querySelector('[data-ts-folder-import]').addEventListener('click', openTsFolderImportDialog);
       container.replaceChildren(panel);
     }
     panel.querySelector('.storage-snapshot-warning').hidden = storageState.status !== 'error' && !relatedError;

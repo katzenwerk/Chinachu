@@ -147,7 +147,7 @@ function init() {
 	}
 
 	// probing
-	child_process.exec('ffprobe -v 0 -show_format -of json "' + program.recorded + '"', function (err, std) {
+	child_process.execFile('ffprobe', ['-v', '0', '-show_format', '-of', 'json', program.recorded], function (err, std) {
 
 		if (err) {
 			util.log("error", err);

@@ -1,5 +1,6 @@
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { requestAutoThumbnailAction } from '../services/auto-ts-analysis-client.js';
+import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
 
 const REFRESH_MS = 5000;
 const TYPES = [
@@ -94,15 +95,65 @@ function renderTasks(data) {
       : item.type === 'match' ? '更新要求を集約' : '';
     return [typeName(item.type), current, `${number(item.pending)}件`, note];
   });
+  const keys = (data.queues || []).map(item => item.type);
+  if (data.folderImport) {
+    rows.push(folderImportRow(data.folderImport));
+    keys.push('folder-import');
+  }
   if (!rows.length) return empty('状態を取得中です');
   const box = node('div');
-  box.append(dataTable(['処理種別', '状態', 'キュー待機', '備考'], rows, (data.queues || []).map(item => item.type)));
+  box.append(dataTable(['処理種別', '状態', '待機・進捗', '備考'], rows, keys));
   const explanation = data.auto?.enabled === false ? '自動TS解析は無効です。' :
     data.auto?.paused ? '自動TS解析は一時停止中です。' :
     '録画や他の処理に支障がないときに、順次解析します。';
   box.append(node('p', 'postprocess-muted',
     `※ TS未解析残数は待機ジョブ数ではありません。${explanation}`));
   return box;
+}
+
+function folderImportRow(task) {
+  const labels = { scan: '一覧取得待ち・実行中', inspect: '番組を精査中', review: '登録可否を照合中',
+    approval: '登録確認待ち', register: '登録中', match: 'MATCH反映待ち', probe: '登録済み・ffprobe処理中',
+    complete: '登録工程終了', unavailable: '状態取得エラー' };
+  const state = task.ended ? '終了' : task.paused ? '停止中' : task.waiting ? '録画・後処理待ち' : labels[task.phase] || '状態不明';
+  const progress = node('div');
+  progress.append(node('div', '', `精査 ${number(task.inspected)} / ${task.total ?? '未確定'}件`));
+  progress.append(node('div', '', `登録可能 ${number(task.eligible)}件 ／ 保留 ${number(task.held)}件`));
+  progress.append(node('div', '', `登録済み ${number(task.registered)} / ${number(task.eligible)}件`));
+  const details = node('div');
+  if (task.folder) details.append(node('div', '', task.folder));
+  if (task.error) details.append(node('p', 'postprocess-error', task.error));
+  const actions = node('div', 'postprocess-action-row');
+  const button = (action, title) => {
+    const element = node('button', 'button', title);
+    element.type = 'button';
+    element.dataset.folderImportAction = action;
+    element.dataset.jobId = task.id;
+    actions.append(element);
+  };
+  if (task.id && task.phase !== 'complete') {
+    if (task.paused) {
+      button('resume', '再開');
+      button('end', 'タスクを終了');
+    }
+    else {
+      if (task.phase === 'approval') button('approve', '登録可能な全件を登録');
+      button('pause', '停止');
+    }
+  } else if (task.id && !task.ended && task.probeRetryable > 0) {
+    button('resume', 'ffprobeを再試行');
+  }
+  details.append(actions);
+  if (task.excluded || task.reasons?.length || ['match', 'probe', 'complete'].includes(task.phase)) {
+    const more = node('details');
+    more.append(node('summary', '', '結果の内訳'));
+    if (task.excluded) more.append(node('p', '', `登録済みのため対象外 ${task.excluded}件`));
+    for (const item of task.reasons || []) more.append(node('p', '', `${item.count}件 · ${item.reason}`));
+    if (task.registered) more.append(node('p', '',
+      `ffprobe済み ${number(task.probed)}件 ／ 再処理対象 ${number(task.probeRetryable)}件。サムネイルとTS解析は既存の自動処理に従います。`));
+    details.append(more);
+  }
+  return ['TSフォルダ取り込み', status(task.error ? 'failed' : task.phase === 'complete' ? 'complete' : 'waiting', state), progress, details];
 }
 function renderAutoThumbnail(data) {
   const auto = data.autoThumbnail;
@@ -243,6 +294,30 @@ export function renderPostprocessPage(container) {
   let disposed = false;
   let fetching = false;
   const controller = new AbortController();
+  const actionFeedback = node('p', 'postprocess-error');
+  actionFeedback.setAttribute('role', 'status');
+  actionFeedback.hidden = true;
+  error.after(actionFeedback);
+  let acting = false;
+  root.addEventListener('click', async event => {
+    const button = event.target.closest('[data-folder-import-action]');
+    if (!button || acting) return;
+    acting = true;
+    button.disabled = true;
+    actionFeedback.hidden = true;
+    try {
+      await requestTsFolderImport({ action: button.dataset.folderImportAction, jobId: button.dataset.jobId }, controller.signal);
+      await refresh();
+    } catch (failure) {
+      if (!disposed) {
+        actionFeedback.textContent = failure.message;
+        actionFeedback.hidden = false;
+      }
+    } finally {
+      acting = false;
+      button.disabled = false;
+    }
+  });
   async function refresh() {
     if (disposed || fetching || document.hidden) return;
     fetching = true;
@@ -256,7 +331,7 @@ export function renderPostprocessPage(container) {
       if (disposed) return;
       for (const [id, section] of sections) {
         // Retain unchanged rows and HOVER targets across the 5-second refresh.
-        const snapshot = id === 'tasks' ? [data.queues, data.auto?.enabled, data.auto?.paused, data.autoThumbnail?.paused] :
+        const snapshot = id === 'tasks' ? [data.queues, data.auto?.enabled, data.auto?.paused, data.autoThumbnail?.paused, data.folderImport] :
           id === 'thumbnails' ? [data.autoThumbnail, data.programs] :
           id === 'waiting' ? [data.running, data.waiting, data.queuedTotal, data.programs] :
           id === 'completed' ? [data.completed, data.programs] :

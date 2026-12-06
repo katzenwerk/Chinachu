@@ -1,0 +1,3 @@
+{
+  "/": { "script": "recorded-folder-import", "methods": ["get", "post"], "types": ["json"] }
+}

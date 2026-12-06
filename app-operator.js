@@ -471,7 +471,7 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 		if (shutdownStarted || matchLedgerProcess || activeDurationProbes.size !== 0 ||
 			pendingRecordedLedgerWrites !== 0) return Infinity;
 		if (recordedMaintenance && recordedMaintenance.currentThumbnail(job)) return postProcessingDelay();
-		const nextProbeAt = durationProbeQueue.length ? durationProbeQueue[0].queuedAt : Infinity;
+		const nextProbeAt = durationProbeQueue.find(probe => !probe.importId)?.queuedAt ?? Infinity;
 		const nextMatchAt = matchLedgerUpdateReason && scheduler === null ? matchLedgerPendingAt : Infinity;
 		if (job.requestedAt >= Math.min(nextProbeAt, nextMatchAt)) return Infinity;
 		return postProcessingDelay();
@@ -507,7 +507,15 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		event.status, event.startedAt, event.id, event.mode === 'manual' ? '手動解析' : '自動解析'),
 	canStart: () => !shutdownStarted && !isFolderOrganizing() && !matchLedgerProcess && activeDurationProbes.size === 0 &&
 		pendingRecordedLedgerWrites === 0 && !recordedThumbnailGenerator.getState().active,
-	wake: () => { wakePostProcessing(); completeOperatorShutdown(); },
+	wake: delay => { wakePostProcessing(delay); completeOperatorShutdown(); },
+	importDelay: () => postProcessingDelay(),
+	importCanCommit: () => !shutdownStarted && scheduler === null && postProcessingDelay() === 0 && !pendingRecordedLedgerWrites &&
+		!matchLedgerUpdateReason && !durationProbeQueue.some(job => !job.importId) &&
+		!recordedThumbnailGenerator.getState().pending && !Number.isFinite(recordedMaintenance.nextRequestedAt()),
+	scheduleImportMatch: () => scheduleMatchLedgerUpdate('TS import'),
+	queueImportProbe,
+	importDurationKnown: (id, filePath) => recorded.some(row => row?.id === id &&
+		row.recorded === filePath && row.recordedDurationSeconds > 0),
 	delay: ts => {
 		if (shutdownStarted) return Infinity;
 		return ts ? 0 : postProcessingDelay();
@@ -1088,16 +1096,42 @@ function writeRecordingData() {
 
 // 録画済みTSの実ファイル長をffprobeで取得する。
 // probeは録画完了後のbest-effort処理であり、失敗しても完了状態を変更しない。
-function probeRecordedDuration(filePath, callback) {
-	if (shutdownStarted) return null;
+function probeRecordedDuration(filePath, callback, importId, onStart) {
+	if (shutdownStarted) return false;
 	if (durationProbeQueue.length >= 128) {
-		operatorLog('WARNING: ffprobe queue full: ' + filePath);
-		callback(null, Date.now());
-		return null;
+		const replace = importId ? -1 : durationProbeQueue.findLastIndex(job => job.importId);
+		if (replace < 0) {
+			operatorLog('WARNING: ffprobe queue full: ' + filePath);
+			callback(null, Date.now(), 'queue-full');
+			return false;
+		}
+		const [deferred] = durationProbeQueue.splice(replace, 1);
+		deferred.callback(null, deferred.queuedAt, 'queue-preempted');
 	}
-	durationProbeQueue.push({ filePath, callback, queuedAt: Date.now() });
+	durationProbeQueue.push({ filePath, callback, importId, onStart, queuedAt: Date.now() });
 	wakePostProcessing();
-	return null;
+	return true;
+}
+
+function queueImportProbe(row, report) {
+	const { id, source: { recorded: filePath, fingerprint } } = row;
+	const active = [...activeDurationProbeJobs.values()].some(job => job.importId === id);
+	if (active || durationProbeQueue.some(job => job.importId === id)) return false;
+	return probeRecordedDuration(filePath, async (duration, _queuedAt, reason) => {
+		if (!duration || shutdownStarted) { report(id, 'retryable', reason || 'probe-failed'); return; }
+		try {
+			const stat = await fs.promises.stat(filePath);
+			if (!stat.isFile() || !['dev', 'ino', 'size', 'mtimeMs'].every(key => stat[key] === fingerprint[key])) {
+				report(id, 'retryable', 'source-changed');
+				return;
+			}
+			if (await persistRecordedDuration(id, filePath, duration, undefined, true)) report(id, 'complete');
+			else report(id, 'retryable', 'save-failed');
+		} catch (error) {
+			operatorLog('WARNING: TS import ffprobe: ' + error.message);
+			report(id, 'retryable', 'file-check-failed');
+		}
+	}, id, () => report(id, 'running'));
 }
 
 function lowerPostProcessingPriority(child, label) {
@@ -1109,6 +1143,7 @@ function lowerPostProcessingPriority(child, label) {
 
 function startDurationProbe(job) {
 	const startedAt = Date.now();
+	job.onStart?.();
 	const configuredCommand = typeof config.ffprobeCommand === 'string' ? config.ffprobeCommand.trim() : '';
 	let probe = null;
 	let completed = false;
@@ -1147,7 +1182,7 @@ function startDurationProbe(job) {
 			complete(Math.round(duration * 1000000) / 1000000);
 		});
 		activeDurationProbes.add(probe);
-		activeDurationProbeJobs.set(probe, { filePath: job.filePath, startedAt });
+		activeDurationProbeJobs.set(probe, { filePath: job.filePath, startedAt, importId: job.importId });
 		lowerPostProcessingPriority(probe, 'ffprobe');
 	} catch (error) {
 		operatorLog('WARNING: ffprobe start failed: ' + job.filePath + ' (' + error.message + ')');
@@ -1439,10 +1474,10 @@ function recoverRecordingHistory() {
 	return Promise.all(recoveries);
 }
 
-function persistRecordedDuration(programId, recordedPath, duration, requestedAt) {
+function persistRecordedDuration(programId, recordedPath, duration, requestedAt, imported = false) {
 	return queueRecordedLedgerUpdate('recorded duration', current => {
 		const entry = current.find(value => value && value.id === programId && value.recorded === recordedPath);
-		if (!entry || entry.operatorResumePending === true) {
+		if (!entry || entry.operatorResumePending === true || imported && entry.importSource !== 'ts') {
 			operatorLog('WARNING: ffprobe duration target changed, skip update: ' + recordedPath);
 			return null;
 		}
@@ -1450,7 +1485,9 @@ function persistRecordedDuration(programId, recordedPath, duration, requestedAt)
 		return current;
 	}, () => {
 		operatorLog('DURATION: ' + duration.toFixed(6) + ' sec ' + recordedPath);
-		scheduleMatchLedgerUpdate('recorded duration', requestedAt);
+		// Imported durations are read directly from recorded.json. The batch
+		// already requested its MATCH update, and later regular updates mirror them.
+		if (!imported) scheduleMatchLedgerUpdate('recorded duration', requestedAt);
 	}).catch(() => false);
 }
 
@@ -1619,9 +1656,9 @@ function runPostProcessing() {
 	const now = Date.now();
 	while (durationProbeQueue.length && now - durationProbeQueue[0].queuedAt >= 10 * 60 * 1000) {
 		const expired = durationProbeQueue.shift();
-		if (matchLedgerProbesRemaining > 0) matchLedgerProbesRemaining--;
+		if (!expired.importId && matchLedgerProbesRemaining > 0) matchLedgerProbesRemaining--;
 		operatorLog('WARNING: ffprobe job expired in queue: ' + expired.filePath);
-		expired.callback(null, expired.queuedAt);
+		expired.callback(null, expired.queuedAt, 'queue-expired');
 	}
 	// A failed/expired probe's fallback callback can start a thumbnail directly.
 	if (recordedThumbnailGenerator.getState().active) return;
@@ -1632,7 +1669,8 @@ function runPostProcessing() {
 		return;
 	}
 	const thumbnail = recordedThumbnailGenerator.getState();
-	const nextProbeAt = durationProbeQueue.length ? durationProbeQueue[0].queuedAt : Infinity;
+	const nextProbeIndex = durationProbeQueue.findIndex(job => !job.importId);
+	const nextProbeAt = durationProbeQueue[nextProbeIndex]?.queuedAt ?? Infinity;
 	const nextMatchAt = matchLedgerUpdateReason && scheduler === null ? matchLedgerPendingAt : Infinity;
 	const nextManualAt = recordedMaintenance.nextRequestedAt();
 	// An older recording's thumbnail must not fall behind every later batch.
@@ -1649,11 +1687,11 @@ function runPostProcessing() {
 	// Drain up to the eight recordings in one handoff before rebuilding match.
 	// Later arrivals cannot extend the batch or crowd out older thumbnails.
 	if (matchLedgerUpdateReason && matchLedgerProbesRemaining === null) {
-		matchLedgerProbesRemaining = Math.min(8, durationProbeQueue.length);
+		matchLedgerProbesRemaining = Math.min(8, durationProbeQueue.filter(job => !job.importId).length);
 	}
-	if (durationProbeQueue.length && (!matchDue || matchLedgerProbesRemaining > 0)) {
+	if (nextProbeIndex >= 0 && (!matchDue || matchLedgerProbesRemaining > 0)) {
 		if (matchLedgerProbesRemaining > 0) matchLedgerProbesRemaining--;
-		startDurationProbe(durationProbeQueue.shift());
+		startDurationProbe(durationProbeQueue.splice(nextProbeIndex, 1)[0]);
 		return;
 	}
 	if (matchDue) {
@@ -1669,15 +1707,30 @@ function runPostProcessing() {
 		// Optional full-file reads run only after existing post-processing work.
 		if (!recordedMaintenance.isBusy() &&
 			!recordedThumbnailGenerator.getState().pending && !recordedThumbnailGenerator.getState().active &&
-			!durationProbeQueue.length && !matchLedgerUpdateReason && scheduler === null &&
+			!matchLedgerUpdateReason && scheduler === null &&
 			!Number.isFinite(recordedMaintenance.nextRequestedAt())) {
+			if (recordedMaintenance.runNextImport()) return;
 			const thumbnail = recordedMaintenance.thumbnailSummary().candidate;
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
+			const candidates = { thumbnail, ts };
 			const kinds = lastAutomaticPostProcessing === 'ts' ? ['thumbnail', 'ts'] : ['ts', 'thumbnail'];
+			kinds.sort((a, b) => Number(candidates[a]?.importSource === 'ts') - Number(candidates[b]?.importSource === 'ts'));
+			let folderChecked = false;
 			for (const kind of kinds) {
+				if (!candidates[kind]) continue;
+				if (!folderChecked && candidates[kind].importSource === 'ts') {
+					folderChecked = true;
+					if (recordedMaintenance.runNextFolderImport()) return;
+				}
+				if (candidates[kind].importSource === 'ts' && durationProbeQueue.length && delay === 0) break;
 				const started = kind === 'thumbnail' ? thumbnail && recordedMaintenance.startAutoThumbnail(thumbnail) :
 					ts && recordedMaintenance.startAuto(ts);
 				if (started) { lastAutomaticPostProcessing = kind; break; }
+			}
+			if (!folderChecked && !recordedMaintenance.isBusy() && recordedMaintenance.runNextFolderImport()) return;
+			if (!recordedMaintenance.isBusy() && durationProbeQueue.length && delay === 0) {
+				startDurationProbe(durationProbeQueue.shift());
+				return;
 			}
 			if (!recordedMaintenance.isBusy() && thumbnail && delay > 0) wakePostProcessing(delay);
 		}
@@ -1695,7 +1748,9 @@ function scheduleMatchLedgerUpdate(reason, sourceAt) {
 		matchLedgerReadyAt = requestedAt +
 			(Number(config.matchUpdateDelayMs) >= 0 ? Number(config.matchUpdateDelayMs) : 3000);
 	}
-	matchLedgerUpdateReason = reason || matchLedgerUpdateReason || 'scheduled';
+	if (reason !== 'TS import' || !matchLedgerUpdateReason) {
+		matchLedgerUpdateReason = reason || matchLedgerUpdateReason || 'scheduled';
+	}
 	wakePostProcessing();
 }
 
@@ -1821,9 +1876,11 @@ function updateMatchLedger(reason) {
 		if (spawnError || code !== 0 || signal) {
 			operatorLog('WARNING: match.json update failed: ' +
 				(spawnError ? spawnError.message : 'code=' + code + ' signal=' + signal));
-		} else {
+		} else if (reason !== 'TS import') {
 			externalNotifier.refreshOutcomes();
 		}
+		recordedMaintenance.importMatchFinished(spawnError || code !== 0 || signal ? null :
+			() => reservationStore.readArray(MATCH_DATA_FILE));
 		wakePostProcessing();
 		recordedThumbnailGenerator.resume();
 		completeOperatorShutdown();
@@ -4493,7 +4550,8 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		programs,
 		auto,
 		autoThumbnail,
-		currentTs
+		currentTs,
+		folderImport: recordedMaintenance.folderImportStatus()
 	};
 }
 
@@ -4521,7 +4579,8 @@ function handleRecordedThumbnailRequest(request) {
 		return { version: 1, job: recordedFolderApply.start(request.action, { requestId: request.requestId }) };
 	}
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
-		['state', 'monitor-status'].includes(request.maintenanceAction) : request?.action === 'status')) {
+		['state', 'monitor-status', 'import-status', 'import-cancel', 'folder-import-destinations',
+			'folder-import-pause'].includes(request.maintenanceAction) : request?.action === 'status')) {
 		throw recordedThumbnailRequestError('folder_organize_busy', 409, '振り分け適用中です。完了後に再操作してください。');
 	}
 	if (request?.id && !(request.maintenance ? ['state', 'monitor-status'].includes(request.maintenanceAction) : request.action === 'status')) {
