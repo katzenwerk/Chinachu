@@ -17,7 +17,6 @@
 .help-section .help-chapter-toc p { margin: 0; font-weight: var(--font-heading-weight); }
 .help-section .help-chapter-toc ul { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 0; padding: 0; list-style: none; }
 .help-chapter-toc li { max-width: 100%; }
-.help-chapter-toc .help-detail-link { font-size: 12px; }
 .help-chapter-toc a { overflow-wrap: anywhere; }
 .help-section p,.help-section ul { margin: 14px 0; }
 .help-section > :last-child { margin-bottom: 0; }

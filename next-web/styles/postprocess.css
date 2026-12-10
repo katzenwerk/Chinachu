@@ -2,10 +2,11 @@
 .postprocess-page { display: grid; gap: 14px; padding: 18px 22px 28px; }
 .postprocess-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .postprocess-heading h2 { margin: 0; font-size: 20px; color: var(--text); }
-.postprocess-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "tasks completed" "waiting completed" "current results"; gap: 14px; align-items: stretch; }
+.postprocess-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "tasks completed" "waiting completed" "current results" "thumbnails results"; gap: 14px; align-items: stretch; }
 .postprocess-section { min-width: 0; padding: 15px 16px; }
 .postprocess-section[data-section="tasks"] { grid-area: tasks; }
 .postprocess-section[data-section="waiting"] { grid-area: waiting; }
+.postprocess-section[data-section="thumbnails"] { grid-area: thumbnails; }
 .postprocess-section[data-section="completed"] { grid-area: completed; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .postprocess-section[data-section="completed"] .postprocess-section-body { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .postprocess-section[data-section="current"] { grid-area: current; }
@@ -19,12 +20,15 @@
 .postprocess-table tbody tr:last-child td { border-bottom: 0; }
 .postprocess-table td:nth-child(2),.postprocess-table td:last-child { white-space: nowrap; }
 .postprocess-table td:nth-child(3) { min-width: 0; overflow-wrap: anywhere; }
-.postprocess-table tr[data-task-key="folder-import"] td:last-child { white-space: normal; overflow-wrap: anywhere; }
+.postprocess-section[data-section="tasks"] .postprocess-table :is(th, td):nth-child(-n+3) { width: 1%; white-space: nowrap; }
+.postprocess-section[data-section="tasks"] .postprocess-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
+.postprocess-section[data-section="tasks"] .postprocess-table td { vertical-align: top; line-height: 1.5; }
+.postprocess-section[data-section="tasks"] .postprocess-action-row { margin-top: 4px; }
 .postprocess-action-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .postprocess-state { display: inline-block; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .postprocess-state.is-running,.postprocess-state.is-complete { color: #08783b; background: #e1f4e7; }
 .postprocess-state.is-waiting,.postprocess-state.is-idle { color: var(--muted); background: var(--panel-subtle); }
-.postprocess-state.is-warning { color: #a74b0b; background: #fff0d9; }
+.postprocess-state.is-warning,.postprocess-state.is-held { color: #a74b0b; background: #fff0d9; }
 .postprocess-state.is-failed { color: #c32222; background: #ffebeb; }
 .postprocess-detail-link { color: var(--brand-text); text-decoration: none; overflow-wrap: anywhere; }
 .postprocess-detail-link:hover { text-decoration: underline; }
@@ -46,7 +50,7 @@
 .postprocess-note { margin-top: 0; }
 @media (max-width: 950px) {
   .postprocess-page { padding: 12px; }
-  .postprocess-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tasks" "waiting" "completed" "current" "results"; }
+  .postprocess-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tasks" "waiting" "completed" "current" "results" "thumbnails"; }
   .postprocess-section[data-section="completed"] .postprocess-section-body { flex: 0 1 auto; max-height: 430px; }
 }
 

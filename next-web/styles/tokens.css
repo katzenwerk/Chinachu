@@ -18,9 +18,9 @@
   --palette-saffron-base-dark: #A06711; --palette-saffron-main-light-dark: #3B4041; --palette-saffron-accent-dark: #F1B754; --palette-saffron-sub-light-dark: #514A3C; --palette-saffron-bg-dark: #202225; --palette-saffron-text-dark: #F2F3F0;
   --palette-tangerine-base-light: #C34A22; --palette-tangerine-main-light-light: #FCECE5; --palette-tangerine-accent-light: #EB7446; --palette-tangerine-sub-light-light: #F9D7CB; --palette-tangerine-bg-light: #F8F2EF; --palette-tangerine-text-light: #342822;
   --palette-tangerine-base-dark: #BE502C; --palette-tangerine-main-light-dark: #3D4243; --palette-tangerine-accent-dark: #F29A78; --palette-tangerine-sub-light-dark: #54463F; --palette-tangerine-bg-dark: #202225; --palette-tangerine-text-dark: #F2F3F0;
-  /* Two-colour themes share text and ink defaults, but each has its own canvas and tints. */
-  --duo-bg-light: #F3F4F4; --duo-text-light: #25292C; --duo-surface-light: #fff;
-  --duo-bg-dark: #202225; --duo-text-dark: #F2F3F0; --duo-surface-dark: #292b2e;
+  /* Two-colour themes share text and ink defaults. */
+  --duo-text-light: #25292C;
+  --duo-text-dark: #F2F3F0;
   --duo-ink-light: #fff; --duo-ink-dark: #202124;
   --palette-signal-ember-base-light: #363A3B; --palette-signal-ember-accent-light: #C8784C; --palette-signal-ember-main-light-light: color-mix(in srgb,var(--palette-signal-ember-base-light) 12%,var(--palette-signal-ember-bg-light)); --palette-signal-ember-sub-light-light: color-mix(in srgb,var(--palette-signal-ember-accent-light) 22%,var(--palette-signal-ember-bg-light)); --palette-signal-ember-bg-light: #F3F1EE; --palette-signal-ember-text-light: var(--duo-text-light); --palette-signal-ember-base-ink-light: var(--duo-ink-light); --palette-signal-ember-accent-ink-light: var(--duo-ink-dark);
   --palette-signal-ember-base-dark: #4A4B4D; --palette-signal-ember-accent-dark: #E59A6B; --palette-signal-ember-main-light-dark: color-mix(in srgb,var(--palette-signal-ember-base-dark) 14%,var(--palette-signal-ember-bg-dark)); --palette-signal-ember-sub-light-dark: color-mix(in srgb,var(--palette-signal-ember-accent-dark) 28%,var(--palette-signal-ember-bg-dark)); --palette-signal-ember-bg-dark: #222426; --palette-signal-ember-text-dark: var(--duo-text-dark); --palette-signal-ember-base-ink-dark: var(--duo-ink-light); --palette-signal-ember-accent-ink-dark: var(--duo-ink-dark);
@@ -67,6 +67,16 @@
   --accent: var(--palette-thorn-accent-light);
   --brand: var(--base);
   --danger: #b12f3f;
+  /* Fixed signal colours. They do not follow the palette or the theme. */
+  --signal-caution: #e5b33f;
+  --signal-ok: #59c78b;
+  --media-black: #000;
+  --caution-strong: #b86a08;
+  --caution-soft: #f2be55;
+  --caution-card-bg: #3b3020;
+  --caution-card-text: #f3ebdd;
+  --caution-card-muted: #d0c1a6;
+  --caution-card-border: #65573e;
   --warning: #8a5b08;
   --info: #526f91;
   --header-height: 50px;
@@ -87,13 +97,11 @@
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
-  --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --space-8: 32px;
   --layout-content-max: 1640px;
   --layout-page-inline: clamp(var(--space-6), 3vw, 48px);
   --layout-page-top: 22px;
@@ -113,7 +121,7 @@
   --text: var(--palette-thorn-text-light);
   --muted: #64736a;
   --border: #d7e1da;
-  --shadow: 0 12px 30px rgba(22, 48, 33, .09);
+  --shadow: 0 12px 30px color-mix(in srgb,var(--shadow-ink) 9%,transparent);
   --danger-border: #df9ca4;
   --warning-border: #dfc07b;
   --alert-badge-bg: #fbe6e8;
@@ -154,6 +162,9 @@
   --brand-text-dark: var(--accent);
   --focus: var(--accent);
   --header-focus: #fff;
+  /* Ink on the base colour (header, primary buttons) and on the active nav item; two-colour themes override these. */
+  --header-ink: #fff;
+  --nav-ink: #fff;
   --brand-ink: var(--text);
   --header-hover-ink: var(--base);
   --header-field-ink: var(--base);
@@ -166,6 +177,25 @@
   --guide-text: var(--text);
   --guide-description: var(--muted);
   --recorded-state-ink: #1b583d;
+  /* Surfaces tinted for Thorn Standard; other palettes derive them below. */
+  --backdrop-ink: #08100b;
+  --shadow-ink: #163021;
+  --guide-program-edge: #718778;
+  --guide-program-neutral-dark: #35363c;
+  --guide-skip-bg: #707871;
+  --logo-outline: rgba(83,99,90,.3);
+  --switch-off: #9aa69f;
+  --log-surface: #101713;
+  --log-edge: #28342d;
+  --log-thumb: #516057;
+  --log-ink: #b8ddc5;
+  --log-empty: #91a197;
+  /* Fixed state colours with light/dark variants. */
+  --recorded-border: #82b89a;
+  --reserved-border: #91abc8;
+  --flag-new: #16703a;
+  --flag-final: #b12630;
+  --flag-repeat: #1767a5;
   --log-selected: var(--brand-text);
   --nav-marker: #fff;
   --thumbnail-start: #4f715f;
@@ -183,6 +213,12 @@
   --brand-soft: var(--main-light);
   --timeline-point: var(--accent);
   --timeline-track: color-mix(in srgb,var(--accent) 40%,var(--panel));
+  --recorded-state-ink: #8fd0a8;
+  --guide-skip-bg: #59615b;
+  --logo-outline: rgba(213,224,217,.42);
+  --flag-new: #83dba0;
+  --flag-final: #ff9097;
+  --flag-repeat: #86c1ff;
 }
 /* Preserve Standard's familiar surfaces; other themes use neutral white/charcoal panels. */
 :root[data-palette]:not([data-palette="thorn"]) {
@@ -190,10 +226,23 @@
   --panel-subtle: #f5f5f5;
   --muted: color-mix(in srgb,var(--text) 72%,var(--panel));
   --border: color-mix(in srgb,var(--text) 20%,var(--panel));
+  --backdrop-ink: color-mix(in srgb,var(--base) 22%,#050505);
+  --shadow-ink: color-mix(in srgb,var(--base) 40%,#000);
+  --guide-program-edge: var(--muted);
+  --guide-program-neutral-dark: color-mix(in srgb,var(--text) 9%,var(--panel));
+  --guide-skip-bg: color-mix(in srgb,var(--text) 72%,var(--panel));
+  --logo-outline: color-mix(in srgb,var(--muted) 40%,transparent);
+  --switch-off: color-mix(in srgb,var(--muted) 70%,var(--panel));
+  --log-surface: color-mix(in srgb,var(--base) 14%,#0b0b0c);
+  --log-edge: color-mix(in srgb,var(--base) 30%,#1e1e20);
+  --log-thumb: color-mix(in srgb,var(--base) 45%,#4a4a4d);
+  --log-ink: color-mix(in srgb,var(--accent) 22%,#e4e4e4);
+  --log-empty: color-mix(in srgb,var(--log-ink) 74%,var(--log-surface));
 }
 :root[data-palette]:not([data-palette="thorn"])[data-theme="dark"] {
   --panel: #292b2e;
   --panel-subtle: #323438;
+  --guide-skip-bg: color-mix(in srgb,var(--text) 28%,var(--panel));
 }
 
 /* Two-colour themes: panels track the theme-specific light/dark canvas. */

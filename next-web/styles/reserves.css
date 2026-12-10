@@ -10,7 +10,7 @@ html:has(.reserves-page) { min-width: 0; }
 .header-page-actions .reserves-header-toolbar.reserves-toolbar > .reserves-count { margin-right: 0; }
 .header-page-actions .reserves-header-toolbar > .reserves-date-jump-host { order: 1; }
 .header-page-actions .reserves-header-toolbar > .reserves-search { order: 3; }
-.header-page-actions .reserves-count { flex: 0 0 auto; width: auto; min-width: 0; color: rgba(255,255,255,.86); font-size: var(--header-count-font-size); }
+.header-page-actions .reserves-count { flex: 0 0 auto; width: auto; min-width: 0; color: color-mix(in srgb,var(--header-ink) 86%,transparent); font-size: var(--header-count-font-size); }
 .header-page-actions .reserves-search input,
 .header-page-actions .reserves-filter-control,
 .header-page-actions .reserves-date-jump-button { height: var(--header-control-height); }
@@ -37,9 +37,9 @@ html:has(.reserves-page) { min-width: 0; }
 .month-calendar-day:hover,.month-calendar-day:focus-visible { border-color: color-mix(in srgb,var(--brand) 36%,var(--border)); background: var(--brand-soft); color: var(--brand-text); }
 .month-calendar-day.is-outside { color: color-mix(in srgb,var(--muted) 58%,transparent); }
 .month-calendar-day.is-today { background: color-mix(in srgb,var(--brand-soft) 68%,var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--brand) 32%,var(--border)); color: var(--brand-text); }
-.month-calendar-day.is-selected { border-color: var(--brand); background: var(--brand); color: #fff; font-weight: var(--font-title-weight); }
+.month-calendar-day.is-selected { border-color: var(--brand); background: var(--brand); color: var(--header-ink); font-weight: var(--font-title-weight); }
 :root[data-theme="dark"] .month-calendar-day:hover,:root[data-theme="dark"] .month-calendar-day:focus-visible,:root[data-theme="dark"] .month-calendar-day.is-today { color: var(--focus); }
-:root[data-theme="dark"] .month-calendar-day.is-selected { color: #fff; }
+:root[data-theme="dark"] .month-calendar-day.is-selected { color: var(--header-ink); }
 .reserves-search input,.reserves-filter-control { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); outline: 0; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
 .reserves-search input:focus,.reserves-filter-control:focus { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb,var(--focus) 32%,transparent); }
 .reserves-count { display: flex; align-items: center; justify-content: flex-end; align-self: end; width: 132px; min-height: 38px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -52,7 +52,7 @@ html:has(.reserves-page) { min-width: 0; }
 
 .reservation-list-row { position: relative; display: grid; grid-template-columns: 64px 86px 58px minmax(280px,1fr) minmax(132px,176px); align-items: center; column-gap: 9px; row-gap: 7px; min-height: var(--list-row-min-height); padding: var(--list-row-padding-y) var(--list-row-padding-x); scroll-margin-top: 64px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-subtle); color: var(--text); text-decoration: none; transition: border-color .14s ease,background .14s ease,box-shadow .14s ease; }
 
-.reservation-list-row:hover { border-color: color-mix(in srgb,var(--brand) 52%,var(--border)); background: var(--main-light); box-shadow: 0 4px 12px rgba(22,48,33,.06); }
+.reservation-list-row:hover { border-color: color-mix(in srgb,var(--brand) 52%,var(--border)); background: var(--main-light); box-shadow: 0 4px 12px color-mix(in srgb,var(--shadow-ink) 6%,transparent); }
 .reservation-list-row.is-jump-target { border-color: var(--brand); background: var(--sub-light); box-shadow: inset 3px 0 var(--accent), 0 0 0 3px color-mix(in srgb,var(--focus) 38%,transparent); }
 .reservation-list-row.is-skip { background: color-mix(in srgb,var(--muted) 6%,var(--panel)); }
 .reservation-list-row.is-skip .reservation-list-date,.reservation-list-row.is-skip .reservation-list-time,.reservation-list-row.is-skip .reservation-list-program h2,.reservation-list-row.is-skip .reservation-list-submeta { color: color-mix(in srgb,var(--text) 58%,var(--panel)); }
@@ -125,14 +125,14 @@ html:has(.reserves-page) { min-width: 0; }
 :root[data-theme="dark"] .reserves-target-menu label:has(input:checked),:root[data-theme="dark"] .recorded-results-filter-menu label:has(input:checked) { color: var(--focus); }
 .recorded-results-toolbar .reserves-count { flex: 0 0 auto; width: auto; min-width: 0; }
 /* Recorded results: place list-wide actions in the shared green header. */
-.recorded-header-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; min-width: 0; color: #fff; }
+.recorded-header-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; min-width: 0; color: var(--header-ink); }
 .recorded-header-controls { position: relative; min-width: 0; }
 .recorded-header-controls > summary { display: none; }
 .recorded-header-toolbar .recorded-results-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--header-control-gap); min-width: 0; }
 .recorded-header-toolbar .reserves-search { flex: 0 1 var(--header-search-width); width: var(--header-search-width); min-width: 140px; max-width: var(--header-search-width); }
 .recorded-header-toolbar .reserves-search input { height: 34px; }
 .header-heading > .recorded-view-switch { grid-template-columns: repeat(2,34px); flex: 0 0 auto; gap: 0; align-self: center; }
-.header-heading > .recorded-view-switch button { width: 34px; height: 34px; border-color: rgba(255,255,255,.65); }
+.header-heading > .recorded-view-switch button { width: 34px; height: 34px; border-color: color-mix(in srgb,var(--header-ink) 65%,transparent); }
 .recorded-header-toolbar .recorded-results-filter { min-width: 104px; align-self: center; color: var(--brand-ink); }
 .recorded-header-toolbar .reserves-filter-control { height: 34px; }
 .recorded-header-toolbar .reserves-filter-control strong { color: inherit; }
