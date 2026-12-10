@@ -220,7 +220,7 @@ test('apply revalidates and updates only recorded, reserves2, and match while pr
 			path, __dirname: fixture.root, MATCH_DATA_FILE: fixture.files.match, RECORDED_THUMBNAIL_DIR: outputDir,
 			reservationStore, recordedThumbnail, recordedThumbnailGenerator: { getTaskStatus: () => null },
 			require: () => require('../lib/match-detail-resolver') });
-		vm.runInContext(operator.slice(operator.indexOf('function getAutoThumbnailSummary()'),
+		vm.runInContext(operator.slice(operator.indexOf('function getAutoThumbnailSummary('),
 			operator.indexOf('function stopAutoIfRecordingLimitExceeded()')), selection);
 		assert.equal(selection.getAutoThumbnailSummary().candidate, null);
 		maintenance.stop(); thumbnail.stop();

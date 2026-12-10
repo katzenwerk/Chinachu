@@ -6,13 +6,25 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const childProcess = require('node:child_process');
-const { Writable } = require('node:stream');
+const { EventEmitter } = require('node:events');
+const { PassThrough, Writable } = require('node:stream');
 const { finished } = require('node:stream/promises');
 const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { createRequire } = require('node:module');
 const { TsCrc32 } = createRequire(require.resolve('mirakurun'))('@chinachu/aribts');
-const { extractTs, registerTs, registerTsBatch } = require('../lib/recorded-ts-import');
+const { extractTs, registerTsBatch, reflectTsBatch } = require('../lib/recorded-ts-import');
+
+// Folder import registers through the batch API and adds MATCH rows afterwards.
+async function registerOne(root, receipt) {
+  const outcome = await registerTsBatch(root, [receipt]);
+  return outcome.results ? outcome.results[0] : outcome;
+}
+async function registerWithMatch(root, receipt) {
+  const result = await registerOne(root, receipt);
+  if (result.status === 'registered') assert.deepEqual(await reflectTsBatch(root, [{ id: result.id, key: result.key }]), { results: [{ status: 'complete' }] });
+  return result;
+}
 const resolver = require('../lib/match-detail-resolver');
 const matching = require('../app-matching');
 const store = require('../lib/reservation-store');
@@ -23,6 +35,7 @@ const { createSeriesManualStore } = require('../lib/series-manual-store');
 const { candidates } = require('../lib/recorded-series-name');
 const { createMaintenance } = require('../lib/recorded-maintenance');
 const { scanFolder } = require('../lib/recorded-ts-folder-import');
+const forkWorker = childProcess.fork;
 
 const start = Date.UTC(2024, 1, 2, 0);
 const nowMs = Date.UTC(2026, 11, 5);
@@ -91,7 +104,7 @@ function fixture(t, bytes = testTransport()) {
   return { root, input, data, write, read: name => store.readArray(data(name)) };
 }
 
-async function get(f, route, id, type, headers = {}) {
+async function get(f, route, id, type, headers = {}, file = f.input) {
   const body = [];
   let status;
   const response = new Writable({ write(bytes, _encoding, next) { body.push(bytes); next(); } });
@@ -108,12 +121,52 @@ async function get(f, route, id, type, headers = {}) {
       // The transport fixture contains SI and PCR. The raw playback route
       // uses these probe values before piping the real fixture file.
       assert.equal(command, 'ffprobe');
-      assert.equal(args.at(-1), f.input);
-      callback(null, JSON.stringify({ format: { duration: 4, size: fs.statSync(f.input).size, bit_rate: 90000 } }));
+      assert.equal(args.at(-1), file);
+      callback(null, JSON.stringify({ format: { duration: 4, size: fs.statSync(file).size, bit_rate: 90000 } }));
     } }
   });
   await finished(response);
   return { status, body: Buffer.concat(body) };
+}
+
+function postImport(query, request) {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'api/script-recorded-folder-import.vm.js'), 'utf8');
+  return new Promise(resolve => {
+    let status;
+    vm.runInNewContext(script, {
+      request: { method: 'POST', query },
+      define: { RECORDED_THUMBNAIL_SOCKET: '/temporary/operator.sock' },
+      storageRefreshIpc: { request: async (_options, input) => request(input) },
+      response: {
+        head: code => { status = code; },
+        end: body => resolve({ status, body: JSON.parse(body) }),
+        error: code => resolve({ status: code })
+      }
+    });
+  });
+}
+
+function importStartButton(fetch) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'next-web/services/ts-folder-import-client.js'), 'utf8');
+  let click, dialog;
+  const button = { disabled: false, isConnected: true, focus() {}, addEventListener(type, fn) { assert.equal(type, 'click'); click = fn; } };
+  const feedback = { hidden: true };
+  const location = { hash: '#storage' };
+  const element = () => ({ handlers: {}, addEventListener(type, callback) { this.handlers[type] = callback; } });
+  const document = {
+    body: { append() {} },
+    createElement() {
+      const controls = new Map(['[data-start]', '[data-cancel]', '[data-feedback]'].map(selector => [selector, element()]));
+      dialog = { ...element(), setAttribute() {}, querySelector: selector => controls.get(selector), showModal() {},
+        remove() {}, close() { this.handlers.close(); } };
+      return dialog;
+    }
+  };
+  vm.runInNewContext(source.replace(/^export /gm, '') + '\nbindTsImportStart(button, feedback);',
+    { fetch, button, feedback, document, window: { location } });
+  return { click, button, feedback, location,
+    confirm: () => dialog.querySelector('[data-start]').handlers.click(),
+    cancel: () => dialog.querySelector('[data-cancel]').handlers.click() };
 }
 
 test('extracts one TS programme and registers it for listing, detail, playback and series', async t => {
@@ -126,7 +179,7 @@ test('extracts one TS programme and registers it for listing, detail, playback a
   assert.deepEqual(f.read('recorded'), []);
   assert.deepEqual(f.read('match'), []);
 
-  const added = await registerTs(f.root, JSON.parse(JSON.stringify(receipt)));
+  const added = await registerWithMatch(f.root, JSON.parse(JSON.stringify(receipt)));
   assert.equal(added.status, 'registered');
   const [row] = f.read('recorded');
   const [match] = f.read('match');
@@ -177,10 +230,12 @@ test('extracts one TS programme and registers it for listing, detail, playback a
     assert.equal(candidates(items[0])[0].id, row.id);
   } finally { series.close(); }
 
-  assert.deepEqual(await registerTs(f.root, receipt), { status: 'skipped', id: row.id });
+  const again = await registerOne(f.root, receipt);
+  assert.equal(again.status, 'skipped');
+  assert.equal(again.id, row.id);
   const alias = path.join(path.dirname(f.input), 'alias.ts');
   fs.linkSync(f.input, alias);
-  const sameProgram = await registerTs(f.root, await extractTs(f.root, alias));
+  const sameProgram = await registerOne(f.root, await extractTs(f.root, alias));
   assert.equal(sameProgram.status, 'held');
   assert.match(sameProgram.reason, /同じ番組の別の録画ファイル/);
   assert.deepEqual(f.read('recorded'), [row]);
@@ -197,7 +252,7 @@ test('holds ambiguous and changed TS files', async t => {
   const f = fixture(t);
   const receipt = await extractTs(f.root, f.input);
   fs.appendFileSync(f.input, 'changed fixture');
-  assert.equal((await registerTs(f.root, receipt)).status, 'held');
+  assert.equal((await registerOne(f.root, receipt)).status, 'held');
   assert.deepEqual(f.read('recorded'), []);
 });
 
@@ -219,25 +274,13 @@ test('uses the 32 MiB head first and confirms a long file with one additional wi
   } finally { read.mock.restore(); }
 });
 
-test('retries only the missing MATCH write and retains old imports on regular update and cleanup', async t => {
+test('retains old imports on regular update and cleanup', async t => {
   const f = fixture(t);
   const receipt = await extractTs(f.root, f.input);
-  const write = store.writeArrayAtomic;
-  const failingWrite = t.mock.method(store, 'writeArrayAtomic', (filename, value) => {
-    if (filename === f.data('match')) throw new Error('injected MATCH write failure');
-    write(filename, value);
-  });
-  const first = await registerTs(f.root, receipt);
-  failingWrite.mock.restore();
-  assert.equal(first.status, 'match-pending');
+  const first = await registerWithMatch(f.root, receipt);
+  assert.equal(first.status, 'registered');
   const [row] = f.read('recorded');
   assert.equal(row.id, first.id);
-  assert.deepEqual(f.read('match'), []);
-
-  const writes = t.mock.method(store, 'writeArrayAtomic');
-  assert.equal((await registerTs(f.root, receipt)).status, 'match-repaired');
-  assert.deepEqual(writes.mock.calls.map(call => call.arguments[0]), [f.data('match')]);
-  writes.mock.restore();
   assert.deepEqual(f.read('recorded'), [row]);
   const ordinary = { ...row, id: 'ordinary', importSource: undefined };
   const cleanup = matching.cleanupRecordedHistory([row, ordinary], 14, nowMs);
@@ -261,14 +304,14 @@ test('keeps existing outcomes and distinguishes same-file, different-file, and m
   for (const status of ['MISSED', 'SKIPPED_ONLY', 'RECORDED']) {
     const result = matching.buildMatchItem(status, key, null, p, false);
     f.write('match', [result]);
-    assert.equal((await registerTs(f.root, receipt)).status, 'held');
+    assert.equal((await registerOne(f.root, receipt)).status, 'held');
     assert.deepEqual(f.read('recorded'), []);
     assert.deepEqual(f.read('match'), [JSON.parse(JSON.stringify(result))]);
   }
   f.write('match', []);
   for (const [name, row] of [['reserves', p], ['reserves2', { key }]]) {
     f.write(name, [row]);
-    assert.match((await registerTs(f.root, receipt)).reason, /同じ番組の予約または予約履歴/);
+    assert.match((await registerOne(f.root, receipt)).reason, /同じ番組の予約または予約履歴/);
     f.write(name, []);
   }
   const other = path.join(path.dirname(f.input), 'other.ts');
@@ -280,13 +323,15 @@ test('keeps existing outcomes and distinguishes same-file, different-file, and m
     return stat(filename, ...args);
   });
   f.write('recorded', [current]);
-  assert.equal((await registerTs(f.root, receipt)).status, 'repair-candidate');
+  assert.equal((await registerOne(f.root, receipt)).status, 'repair-candidate');
   assert.equal(repairQueries, 1);
   fs.writeFileSync(other, testTransport());
-  assert.equal((await registerTs(f.root, receipt)).status, 'held');
+  assert.equal((await registerOne(f.root, receipt)).status, 'held');
   assert.equal(repairQueries, 2);
   f.write('recorded', [{ ...current, recorded: './recorded/input.ts' }]);
-  assert.deepEqual(await registerTs(f.root, receipt), { status: 'skipped', id: current.id });
+  const skipped = await registerOne(f.root, receipt);
+  assert.equal(skipped.status, 'skipped');
+  assert.equal(skipped.id, current.id);
   assert.equal(repairQueries, 2);
 });
 
@@ -306,12 +351,14 @@ test('rechecks the latest MATCH and the source after extraction while holding th
     }, options);
   });
   try {
-    assert.equal((await registerTs(f.root, receipt)).status, 'held');
+    assert.equal((await registerOne(f.root, receipt)).status, 'held');
     assert.deepEqual(f.read('recorded'), []);
     assert.equal(f.read('match')[0].status, 'MISSED');
     changeFile = true;
     f.write('match', []);
-    await assert.rejects(registerTs(f.root, receipt), /録画ファイル・録画先が確認後に変わりました/);
+    const changed = await registerOne(f.root, receipt);
+    assert.equal(changed.status, 'held');
+    assert.match(changed.reason, /録画ファイル・録画先が確認後に変わりました/);
     assert.deepEqual(f.read('recorded'), []);
     assert.deepEqual(f.read('match'), []);
   } finally { lock.mock.restore(); }
@@ -539,7 +586,7 @@ test('registers 16 TS files with one save and zero filesystem queries to 4,000 u
 test('isolates imported rows from rule, outcome, bitrate and CSV statistics', async t => {
   const f = fixture(t);
   const receipt = await extractTs(f.root, f.input);
-  await registerTs(f.root, receipt);
+  await registerWithMatch(f.root, receipt);
   const [imported] = f.read('recorded');
   const [asset] = f.read('match');
   const details = resolver.createDetailResolver({ recorded: [imported] });
@@ -582,15 +629,19 @@ function operatorFixture(t, f) {
   const section = (first, next) => code.slice(code.indexOf(first), code.indexOf(next, code.indexOf(first)));
   const wakeups = [];
   const probes = [];
+  const completedTasks = [];
   let now = Date.now();
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
-    fs, shutdownStarted: false, durationProbeQueue: [], activeDurationProbes: new Set(), activeDurationProbeJobs: new Map(),
+    fs, path, recorded: [], recordedForPath: file => f.read('recorded').find(row => row.recorded === file),
+    recordedTitleForId: id => f.read('recorded').find(row => row.id === id)?.title || id,
+    recentPostProcessing: [], rememberPostProcessing: (...event) => completedTasks.push(event),
+    recordedFolderApply: { get: () => null }, shutdownStarted: false, durationProbeQueue: [], activeDurationProbes: new Set(), activeDurationProbeJobs: new Map(),
     pendingRecordedLedgerWrites: 0, matchLedgerProcess: null, matchLedgerUpdateReason: '', matchLedgerPendingAt: 0,
     matchLedgerReadyAt: 0, matchLedgerProbesRemaining: null, scheduler: null, lastAutomaticPostProcessing: 'ts',
-    autoTsAnalysisEnabled: false, delay: 0,
+    autoTsAnalysisEnabled: false, delay: 0, activeRecordingOutputs: new Set(), recording: [],
     isFolderOrganizing: () => false, operatorLog() {}, postProcessingDelay: () => context.delay,
-    recordedThumbnailGenerator: { getState: () => ({ pending: 0, active: null }), resume() {} },
+    recordedThumbnailGenerator: { getState: () => ({ pending: 0, active: null }), getPendingJobs: () => [], resume() {} },
     wakePostProcessing: delay => wakeups.push(delay || 0),
     startDurationProbe(job) {
       probes.push(job.importId || job.filePath);
@@ -601,16 +652,20 @@ function operatorFixture(t, f) {
       }
       return job.callback(1500, job.queuedAt);
     },
-    queueRecordedLedgerUpdate(_reason, update, afterSave) {
-      const next = store.updateArrayAtomic(f.data('recorded'), update);
-      if (next) afterSave();
-      return Promise.resolve(Boolean(next));
+    queueRecordedLedgerUpdate(reason, update, afterSave) {
+      const filename = f.data('recorded');
+      return store.withLockAsync(filename, () => {
+        context.beforeLedgerUpdate?.(reason);
+        const next = update(store.readArray(filename));
+        if (next === null) return false;
+        store.writeArrayAtomic(filename, next);
+        return true;
+      }).then(saved => { if (saved) afterSave(); return saved; });
     },
     scheduleMatchLedgerUpdate() { assert.fail('Imported probes should not schedule an extra MATCH rebuild.'); }
   });
-  const fork = childProcess.fork;
   t.mock.method(childProcess, 'fork', (...args) => {
-    const child = fork(...args);
+    const child = forkWorker(...args);
     const send = child.send;
     child.send = function (message, ...rest) {
       if (message.action) context.onWorkerAction?.(message);
@@ -623,14 +678,18 @@ function operatorFixture(t, f) {
   });
   vm.runInContext(section('function probeRecordedDuration(', 'function lowerPostProcessingPriority(') +
     section('function persistRecordedDuration(', '// close済み録画ファイル') +
-    section('function runPostProcessing(', 'function scheduleMatchLedgerUpdate('), context);
+    section('function importRecordingBlocked(', '// The automatic queue') +
+    section('function runPostProcessing(', 'function scheduleMatchLedgerUpdate(') +
+    section('function postProcessingMonitorStatus(', 'function handleRecordedThumbnailRequest('), context);
   let matchRequests = 0;
   const thumbnail = { getStatus: () => ({ available: false }) };
   const maintenance = createMaintenance({
-    root: f.root, config: { recordedDir: path.dirname(f.input), recordedThumbnailAutoEnabled: false },
+    root: f.root, config: { ...JSON.parse(fs.readFileSync(path.join(f.root, 'config.json'), 'utf8')), recordedThumbnailAutoEnabled: false },
     thumbnail, canStart: () => context.startAllowed !== false, onChanged() {}, wake: context.wakePostProcessing,
     importDelay: () => context.delay, importCanCommit: () => context.delay === 0 && context.commitAllowed?.() !== false,
+    importBlocked: context.importRecordingBlocked, cancelImportProbe: context.cancelImportProbe,
     getThumbnailSummary: () => ({ remaining: 0, candidate: null }), autoEnabled: false,
+    getAutoSummary: () => ({ counts: { remaining: 0 } }), onTaskCompleted: context.rememberPostProcessing,
     scheduleImportMatch() {
       matchRequests++;
       context.matchLedgerUpdateReason = 'TS import';
@@ -645,177 +704,46 @@ function operatorFixture(t, f) {
     maintenance.importMatchFinished(() => f.read('match'));
   };
   t.after(() => maintenance.stop());
-  const state = () => maintenance.request({ action: 'import-status' });
-  const startBatch = paths => maintenance.request({ action: 'import-start', paths });
   async function turn() {
     context.runPostProcessing();
     while (maintenance.isBusy()) await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  async function registerBatch() {
-    while (state().phase === 'inspection') await turn();
-    if (state().status === 'queued') await turn();
   }
   const extraFile = (filename, data) => {
     const destination = path.join(path.dirname(f.input), filename);
     fs.writeFileSync(destination, data);
     return destination;
   };
-  return { context, maintenance, wakeups, probes, state, startBatch, turn, registerBatch, extraFile,
-    countMatch: () => matchRequests, advance(ms) { now += ms; } };
+  return { context, maintenance, wakeups, probes, turn, extraFile,
+    completedTasks, countMatch: () => matchRequests, advance(ms) { now += ms; } };
 }
-
-test('Operator serializes import files and resumes from a recording transition or a deferred commit', { timeout: 18000 }, async t => {
-  const f = fixture(t);
-  const operation = operatorFixture(t, f);
-  const held = operation.extraFile('ambiguous.ts', testTransport({ conflicting: true }));
-  const failed = path.join(path.dirname(f.input), 'missing.ts');
-  const last = operation.extraFile('other.ts', testTransport({ programStart: start + 3600000 }));
-  operation.startBatch([f.input, held, failed, last]);
-  operation.context.delay = 2000;
-  await operation.turn();
-  assert.equal(operation.state().status, 'queued');
-  assert.ok(operation.wakeups.includes(2000));
-  assert.deepEqual(f.read('recorded'), []);
-
-  operation.context.delay = 0;
-  for (let index = 1; index <= 4; index++) {
-    await operation.turn();
-    assert.equal(operation.state().index, index);
-    assert.deepEqual(f.read('recorded'), []);
-    assert.deepEqual(f.read('match'), []);
-  }
-  assert.equal(operation.state().phase, 'registration');
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['inspected', 'held', 'failed', 'inspected']);
-  operation.context.beforeApproval = () => { operation.context.delay = 2000; };
-  await operation.turn();
-  assert.equal(operation.state().status, 'queued');
-  assert.deepEqual(f.read('recorded'), []);
-  await operation.turn();
-  assert.equal(operation.state().status, 'queued');
-  assert.ok(operation.wakeups.includes(2000));
-  operation.context.delay = 0;
-  operation.context.beforeApproval = () => { operation.context.startAllowed = false; };
-  await operation.turn();
-  assert.equal(operation.state().status, 'queued');
-  assert.deepEqual(f.read('recorded'), []);
-  operation.context.startAllowed = true;
-  operation.context.beforeApproval = null;
-  await operation.turn();
-  assert.equal(operation.state().status, 'registration-complete');
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['registered', 'held', 'failed', 'registered']);
-  assert.equal(operation.countMatch(), 1);
-  assert.equal(f.read('recorded').length, 2);
-  assert.equal(operation.state().rows[0].postProcessing.match, 'queued');
-
-  await operation.turn();
-  assert.equal(f.read('match').length, 2);
-  assert.equal(operation.state().rows[0].postProcessing.match, 'complete');
-  operation.context.probeRecordedDuration('ordinary-probe', () => {});
-  await operation.turn();
-  assert.equal(operation.probes[0], 'ordinary-probe');
-  await operation.turn();
-  await operation.turn();
-  while (f.read('recorded').some(row => !row.recordedDurationSeconds)) await new Promise(resolve => setTimeout(resolve, 10));
-  const rows = f.read('recorded');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'complete');
-
-  let expired = false;
-  operation.context.durationProbeQueue.push({ importId: 'expired-import', queuedAt: Date.now() - 11 * 60 * 1000,
-    filePath: 'expired-import', callback(_duration, _queuedAt, reason) { expired = reason === 'queue-expired'; } });
-  operation.context.probeRecordedDuration('ordinary-before-match', () => {});
-  operation.context.matchLedgerUpdateReason = 'recorded finalize';
-  operation.context.matchLedgerProbesRemaining = 1;
-  await operation.turn();
-  assert.equal(expired, true);
-  assert.equal(operation.probes.at(-1), 'ordinary-before-match');
-  assert.equal(operation.context.matchLedgerUpdateReason, 'recorded finalize');
-  await operation.turn();
-  assert.equal(operation.context.matchLedgerUpdateReason, '');
-
-  assert.deepEqual(history.buildRows({ recordedList: rows, matchList: f.read('match') }, 0), []);
-  assert.equal(resolver.buildRuleRecordingCounts(f.read('match'), resolver.createDetailResolver({ recorded: rows })).total, 0);
-  for (const name of ['recording', 'reserves', 'reserves2']) assert.deepEqual(f.read(name), []);
-});
-
-test('Operator cancels uncommitted registration and preserves a batch after commit approval', { timeout: 18000 }, async t => {
-  const f = fixture(t);
-  const operation = operatorFixture(t, f);
-  const pending = operation.extraFile('later.ts', testTransport({ programStart: start + 3600000 }));
-  const cancel = jobId => operation.maintenance.request({ action: 'import-cancel', jobId });
-  let batch = operation.startBatch([f.input, pending]);
-  await operation.turn();
-  assert.equal(cancel(batch.id).status, 'cancelled');
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['cancelled', 'cancelled']);
-  assert.deepEqual(f.read('recorded'), []);
-
-  batch = operation.startBatch([f.input, pending]);
-  await operation.turn();
-  await operation.turn();
-  operation.context.beforeApproval = () => assert.equal(cancel(batch.id).status, 'cancelling');
-  await operation.turn();
-  operation.context.beforeApproval = null;
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['cancelled', 'cancelled']);
-  assert.deepEqual(f.read('recorded'), []);
-  assert.equal(operation.countMatch(), 0);
-
-  batch = operation.startBatch([f.input, pending]);
-  let commits = 0;
-  operation.context.commitAllowed = () => {
-    if (++commits === 2) setImmediate(() => cancel(batch.id));
-    return true;
-  };
-  await operation.registerBatch();
-  assert.equal(operation.state().status, 'cancelled');
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['registered', 'registered']);
-  const ids = f.read('recorded').map(row => row.id);
-  operation.context.commitAllowed = null;
-  await operation.turn(); // MATCH
-  await operation.turn();
-  await operation.turn();
-  while (f.read('recorded').some(row => !row.recordedDurationSeconds)) await new Promise(resolve => setTimeout(resolve, 10));
-
-  // Retry through Operator when the recording was saved but MATCH is missing.
-  f.write('match', []);
-  operation.startBatch([f.input, pending]);
-  await operation.registerBatch();
-  assert.deepEqual(operation.state().rows.map(row => row.status), ['skipped', 'skipped']);
-  assert.deepEqual(f.read('recorded').map(row => row.id), ids);
-  assert.equal(operation.state().rows[0].postProcessing.match, 'queued');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'complete');
-  await operation.turn();
-  assert.deepEqual(f.read('match').map(row => row.recording.recordedId), ids);
-});
 
 test('Operator import probes can be retried after the existing queue is full or expires', { timeout: 18000 }, async t => {
   const f = fixture(t);
   const operation = operatorFixture(t, f);
-  operation.context.beforeMatch = () => {
-    for (let index = 0; index < 128; index++) operation.context.probeRecordedDuration('ordinary-' + index, () => {});
-  };
-  operation.startBatch([f.input]);
-  await operation.registerBatch();
-  const [first] = f.read('recorded');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'retryable');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobeReason, 'queue-full');
-  assert.equal(first.recordedDurationSeconds, undefined);
+  const registered = await registerOne(f.root, await extractTs(f.root, f.input));
+  assert.equal(registered.status, 'registered');
+  const reports = [];
+  const queueProbe = () => operation.context.queueImportProbe(
+    { id: registered.id, source: { recorded: registered.recorded, fingerprint: registered.fingerprint } },
+    (_id, phase, reason) => reports.push([phase, reason]));
+  const last = () => reports.at(-1);
+
+  for (let index = 0; index < 128; index++) operation.context.probeRecordedDuration('ordinary-' + index, () => {});
+  queueProbe();
+  assert.deepEqual(last(), ['retryable', 'queue-full']);
+  assert.equal(f.read('recorded')[0].recordedDurationSeconds, undefined);
   assert.equal(operation.context.durationProbeQueue.length, 128);
-  operation.context.beforeMatch = null;
   operation.advance(10 * 60 * 1000);
-  await operation.turn(); // Existing queued probes expire, then MATCH runs.
+  await operation.turn(); // Existing queued probes expire.
   assert.equal(operation.context.durationProbeQueue.length, 0);
 
-  operation.startBatch([f.input]);
-  await operation.registerBatch();
-  assert.equal(operation.state().rows[0].status, 'skipped');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'queued');
+  assert.equal(queueProbe(), true);
   operation.advance(10 * 60 * 1000);
   await operation.turn();
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'retryable');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobeReason, 'queue-expired');
+  assert.deepEqual(last(), ['retryable', 'queue-expired']);
   assert.equal(f.read('recorded')[0].recordedDurationSeconds, undefined);
 
-  operation.startBatch([f.input]);
-  await operation.registerBatch();
+  assert.equal(queueProbe(), true);
   for (let index = 0; index < 127; index++) operation.context.probeRecordedDuration('ordinary-' + index, () => {});
   assert.equal(operation.context.durationProbeQueue.length, 128);
   let priorityOutcome;
@@ -824,8 +752,7 @@ test('Operator import probes can be retried after the existing queue is full or 
   }), true);
   assert.equal(priorityOutcome, undefined);
   assert.equal(operation.context.durationProbeQueue.at(-1).filePath, 'priority-ordinary');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'retryable');
-  assert.equal(operation.state().rows[0].postProcessing.ffprobeReason, 'queue-preempted');
+  assert.deepEqual(last(), ['retryable', 'queue-preempted']);
   let ordinaryOverflow;
   assert.equal(operation.context.probeRecordedDuration('ordinary-overflow', (_duration, _at, reason) => {
     ordinaryOverflow = reason;
@@ -836,14 +763,12 @@ test('Operator import probes can be retried after the existing queue is full or 
   await operation.turn();
   assert.equal(priorityOutcome, 'queue-expired');
 
-  operation.startBatch([f.input]);
-  await operation.registerBatch();
+  assert.equal(queueProbe(), true);
   await operation.turn();
   while (!f.read('recorded')[0].recordedDurationSeconds) await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(operation.state().rows[0].postProcessing.ffprobe, 'complete');
+  while (last()[0] !== 'complete') await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.read('recorded').length, 1);
-  assert.equal(f.read('recorded')[0].id, first.id);
-  assert.equal(operation.countMatch(), 1);
+  assert.equal(f.read('recorded')[0].id, registered.id);
 });
 
 test('folder import accepts 1,500 files before its worker scans and opens only the selected directory', { timeout: 18000 }, async t => {
@@ -906,7 +831,7 @@ test('folder import accepts 1,500 files before its worker scans and opens only t
   t.diagnostic(`1,500 TS: acceptance ${acceptanceMs.toFixed(1)} ms, worker list/ledger ${listed.scanMs.toFixed(1)} ms, TS opens 0`);
 });
 
-test('folder import persists review and approval, recovers a saved batch, and submits only one probe at a time', { timeout: 30000 }, async t => {
+test('folder import recovers committed batches and carries retryable probes across task replacement and restart', { timeout: 30000 }, async t => {
   const f = fixture(t);
   const dir = path.dirname(f.input);
   const files = [f.input];
@@ -923,6 +848,14 @@ test('folder import persists review and approval, recovers a saved batch, and su
   let operation = operatorFixture(t, f);
   const status = () => operation.maintenance.folderImportStatus();
   const request = (action, values = {}) => operation.maintenance.request({ action: 'folder-import-' + action, ...values });
+  async function runUntil(reached) {
+    const deadline = Date.now() + 5000;
+    while (!reached() && Date.now() < deadline) {
+      await operation.turn();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(reached(), 'folder import reached the expected state');
+  }
   const seen = [];
   const track = () => { operation.context.onWorkerAction = input => seen.push({ action: input.action, filename: input.filename }); };
   track();
@@ -1021,24 +954,375 @@ test('folder import persists review and approval, recovers a saved batch, and su
   assert.equal(status().probed, 16);
   assert.equal(status().probeRetryable, 1);
   assert.equal(maxImportedQueued, 1);
-  await request('resume', { jobId });
-  while (status().phase !== 'complete' && Date.now() < until) {
-    await operation.turn();
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.equal(status().phase, 'complete');
-  assert.equal(status().probed, 17);
-  assert.equal(status().probeRetryable, 0);
   assert.equal(operation.countMatch(), 1);
   assert.equal(f.read('match').length, 17);
+  const [retryable] = f.read('recorded').filter(row => !row.recordedDurationSeconds);
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(journal, 'utf8').split('\n')[0]), 'carriedProbes'), false);
+  operation.maintenance.stop();
+
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).probeRetryable, 1, 'the old checkpoint shape still loads');
+  const later = path.join(dir, 'later');
+  fs.mkdirSync(later);
+  for (let i = 0; i < 2; i++) {
+    fs.writeFileSync(path.join(later, `later-${i}.ts`), testTransport({ programStart: start + (70 + i) * 3600000 }));
+  }
+  const { id: laterId } = await request('start', { destination: dir, subfolder: 'later' });
+  assert.equal(status().carriedProbeRetryable, 1);
+  await runUntil(() => status().phase === 'approval');
+  await request('approve', { jobId: laterId });
+  await runUntil(() => status().phase === 'probe');
+  operation.context.failNextImportProbe = true;
+  await runUntil(() => status().probeRetryable === 1);
+  assert.equal(operation.probes.length, 1);
+  await request('pause', { jobId: laterId });
+  assert.equal(status().carriedProbeRetryable, 1);
+  await request('end', { jobId: laterId });
+  assert.equal(status().ended, true);
+  assert.equal(status().probeRetryable, 0, 'ending the later task drops its own retry');
+  assert.equal(status().carriedProbeRetryable, 1, 'ending the later task preserves the earlier retry');
+  assert.equal(f.read('match').length, 19);
+
+  fs.mkdirSync(path.join(dir, 'empty'));
+  const { id: emptyId } = await request('start', { destination: dir, subfolder: 'empty' });
+  operation.maintenance.stop();
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).carriedProbeRetryable, 1);
+  await runUntil(() => status().phase === 'complete');
+  assert.equal(status().total, 0);
+  assert.deepEqual(operation.probes, []);
+  await request('resume', { jobId: emptyId });
+  operation.maintenance.stop();
+
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).phase, 'probe');
+  operation.context.delay = 2500;
+  await operation.turn();
+  assert.equal(status().waiting, true);
+  assert.equal(operation.context.durationProbeQueue.length, 0);
+  operation.context.delay = 0;
+  const original = path.join(f.root, 'original.ts');
+  fs.renameSync(retryable.recorded, original);
+  fs.copyFileSync(original, retryable.recorded);
+  await runUntil(() => status().phase === 'complete');
+  assert.equal(status().carriedProbeRetryable, 1);
+  assert.equal(f.read('recorded').find(row => row.id === retryable.id).recordedDurationSeconds, undefined);
+  await operation.turn();
+  assert.deepEqual(operation.probes, [retryable.id], 'a retry failure does not start another attempt');
+  fs.unlinkSync(retryable.recorded);
+  fs.renameSync(original, retryable.recorded);
+  await request('resume', { jobId: emptyId });
+  await runUntil(() => status().phase === 'complete');
+  assert.equal(status().carriedProbeRetryable, 0);
+  assert.deepEqual(operation.probes, [retryable.id, retryable.id]);
+  assert.equal(f.read('recorded').find(row => row.id === retryable.id).recordedDurationSeconds, 1500);
+  assert.deepEqual(f.read('recorded').filter(row => !row.recordedDurationSeconds).map(row => path.dirname(row.recorded)), [later, later]);
+  assert.equal(operation.countMatch(), 0);
+  assert.equal(f.read('match').length, 19);
+  operation.maintenance.stop();
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).carriedProbeRetryable, 0);
+  await assert.rejects(request('resume', { jobId: emptyId }), /見つかりません/);
 });
 
-test('folder import WUI shares its start dialog and sends approval from the single monitor row', async () => {
+test('targeted MATCH appends only requested imported IDs and preserves later ordinary outcomes on retry', async t => {
+  const f = fixture(t);
+  const receipts = [await extractTs(f.root, f.input)];
+  for (let i = 1; i <= 4; i++) {
+    const file = path.join(path.dirname(f.input), `target-${i}.ts`);
+    fs.writeFileSync(file, testTransport({ programStart: start + i * 3600000 }));
+    receipts.push(await extractTs(f.root, file));
+  }
+  const { results } = await registerTsBatch(f.root, receipts);
+  const existing = ['RECORDED', 'MISSED', 'SKIPPED_ONLY'].map((status, index) => {
+    const program = { ...receipts[index].program, id: `ordinary-${index}` };
+    const recording = status === 'RECORDED' ? { ...program, recorded: 'ordinary.ts' } : null;
+    return matching.buildMatchItem(status, results[index].key, recording, program, !!recording);
+  });
+  f.write('match', existing);
+  const before = f.read('match');
+  const targets = results.slice(0, 4).map(({ id, key }) => ({ id, key }));
+  assert.deepEqual(await reflectTsBatch(f.root, targets, () => false), { status: 'deferred' });
+  assert.deepEqual(f.read('match'), before);
+
+  const reflected = await reflectTsBatch(f.root, targets, () => true);
+  assert.deepEqual(reflected.results.map(result => result.status), ['held', 'held', 'held', 'complete']);
+  const after = f.read('match');
+  assert.deepEqual(after.slice(0, 3), before);
+  assert.deepEqual(after.slice(3).map(row => row.recording.recordedId), [targets[3].id]);
+  const write = t.mock.method(store, 'writeArrayAtomic', () => assert.fail('reflecting an existing mapping must not rewrite MATCH'));
+  try { assert.deepEqual(await reflectTsBatch(f.root, targets, () => true), reflected); }
+  finally { write.mock.restore(); }
+  assert.deepEqual(f.read('match'), after);
+});
+
+test('one WUI start imports all destinations, resumes work and exposes saved results for playback', { timeout: 18000 }, async t => {
+  const f = fixture(t);
+  const dir = path.dirname(f.input);
+  const other = path.join(f.root, 'other');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(f.root, 'config.json'), JSON.stringify({ recordedDir: dir, recordedDirs: [{ path: other }] }));
+  fs.writeFileSync(path.join(other, 'duplicate.ts'), testTransport());
+  for (let i = 0; i < 128; i++) fs.writeFileSync(path.join(other, `ignored-${i}.txt`), '');
+  const count = 19;
+  const nested = path.join(other, 'nested');
+  fs.mkdirSync(nested);
+  const nestedFile = path.join(nested, `episode-${count}.ts`);
+  for (let i = 1; i <= count; i++) {
+    const file = i === count ? nestedFile : path.join(dir, `episode-${i}.ts`);
+    fs.writeFileSync(file, testTransport({ programStart: start + i * 3600000 }));
+  }
+  const protectedKey = channelId + '|' + (start + 3600000) + '|1800';
+  const protectedSkip = JSON.parse(JSON.stringify(
+    matching.buildMatchItem('SKIPPED_ONLY', protectedKey, null, { id: 'preexisting', start: start + 3600000 }, false)));
+  f.write('match', [protectedSkip]);
+
+  let operation;
+  const actions = [];
+  function restart() {
+    if (operation) { operation.context.onWorkerAction = null; operation.maintenance.stop(); }
+    operation = operatorFixture(t, f);
+    operation.context.onWorkerAction = input => actions.push(input);
+  }
+  restart();
+  const status = () => operation.maintenance.folderImportStatus();
+  const request = (action, input = {}) => operation.maintenance.request({ action: 'folder-import-' + action, ...input });
+  async function until(predicate) {
+    const deadline = Date.now() + 5000;
+    while (!predicate() && Date.now() < deadline) {
+      await operation.turn();
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.ok(predicate(), `unexpected phase ${status().phase}`);
+  }
+  async function verifyRecordingPriority() {
+    const before = actions.length;
+    const probes = operation.probes.length;
+    operation.context.recording = [{ id: 'live' }];
+    await operation.turn();
+    if (status().phase !== 'complete') {
+      assert.equal(status().waiting, true);
+      assert.equal(status().recordingWait, true);
+      const monitor = operation.context.postProcessingMonitorStatus();
+      assert.equal(monitor.queues.find(item => item.type === 'folder-import').state, 'waiting');
+      assert.ok(monitor.waiting.some(item => item.type === 'folder-import' && item.note.includes('録画優先')));
+    }
+    operation.context.recording = [];
+    operation.context.delay = 2500;
+    await operation.turn();
+    operation.context.delay = 0;
+    assert.equal(actions.length, before);
+    assert.equal(operation.probes.length, probes);
+  }
+
+  const submissions = [];
+  const entry = importStartButton(async (url, { method, body }) => {
+    assert.equal(url, '/api/recorded-folder-import.json');
+    assert.equal(method, 'POST');
+    const input = JSON.parse(body);
+    submissions.push(input);
+    const response = await postImport(input, ipc => operation.maintenance.request({ action: ipc.maintenanceAction }));
+    assert.equal(response.status, 202);
+    return { ok: true, json: async () => response.body };
+  });
+  entry.click();
+  entry.cancel();
+  assert.equal(entry.location.hash, '#storage');
+  assert.deepEqual(submissions, []);
+  entry.click();
+  await entry.confirm();
+  assert.deepEqual(submissions, [{ action: 'start-all' }]);
+  assert.equal(entry.location.hash, '#log?tab=task');
+  await verifyRecordingPriority();
+  const journal = path.join(f.root, 'data', 'ts-folder-import.jsonl');
+  await until(() => fs.readFileSync(journal, 'utf8').trim().split('\n')
+    .some(line => JSON.parse(line).chunk?.completed.includes(dir)));
+  restart();
+  assert.equal((await request('status')).phase, 'scan');
+  await until(() => status().phase === 'inspect');
+  assert.ok(actions.some(input => input.action === 'import-candidates' && input.completed?.includes(dir)));
+  await verifyRecordingPriority();
+  await until(() => status().inspected === 5);
+  restart();
+  assert.equal((await request('status')).inspected, 5);
+  await until(() => status().phase === 'review');
+  assert.deepEqual(f.read('recorded'), []);
+  const inspected = actions.filter(input => input.action === 'import-extract').map(input => input.filename);
+  assert.equal(inspected.length, count + 2);
+  assert.equal(new Set(inspected).size, inspected.length);
+  await until(() => status().phase === 'register');
+  assert.equal(status().eligible, 18);
+  assert.equal(status().held, 3);
+  await verifyRecordingPriority();
+  await until(() => status().phase === 'complete');
+  assert.equal(f.read('recorded').length, 18);
+  assert.ok(operation.completedTasks.some(([type, title]) => type === 'folder-import' && title.includes('.ts')));
+  assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 18);
+  assert.equal(operation.context.postProcessingMonitorStatus().queues.find(item => item.type === 'folder-import').remaining, 3);
+  assert.deepEqual(f.read('match'), [protectedSkip]);
+  await verifyRecordingPriority();
+  operation.context.beforeApproval = () => { operation.context.recording = [{ id: 'at-commit' }]; };
+  await operation.turn();
+  assert.deepEqual(f.read('match'), [protectedSkip], 'MATCH rechecks recording at commit');
+  operation.context.beforeApproval = null;
+  operation.context.recording = [];
+  await until(() => f.read('match').length === 17);
+  restart();
+  assert.equal((await request('status')).phase, 'complete');
+  assert.equal(f.read('match').length, 17);
+  await until(() => operation.maintenance.importFollowUpStatus().matchAt === null);
+  await verifyRecordingPriority();
+  await operation.turn();
+  assert.equal(operation.context.durationProbeQueue.length, 1);
+  await verifyRecordingPriority();
+  assert.equal(operation.context.durationProbeQueue.length, 1);
+  operation.context.beforeLedgerUpdate = reason => {
+    if (reason === 'recorded duration') operation.context.recording = [{ id: 'probe-commit' }];
+  };
+  await operation.turn();
+  const probeDeadline = Date.now() + 3000;
+  while (!operation.context.recording.length && Date.now() < probeDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(operation.context.recording.length, 1);
+  assert.ok(f.read('recorded').every(row => row.recordedDurationSeconds === undefined));
+  assert.ok(operation.maintenance.importFollowUpStatus().probes.every(row => row.probe === 'pending'));
+  operation.context.beforeLedgerUpdate = null;
+  operation.context.recording = [];
+  let maxQueued = 1;
+  operation.context.failNextImportProbe = true;
+  operation.context.onWorkerAction = input => actions.push(input);
+  await until(() => {
+    maxQueued = Math.max(maxQueued, operation.context.durationProbeQueue.filter(job => job.importId).length);
+    const probes = operation.maintenance.importFollowUpStatus().probes;
+    return probes.length === 1 && probes[0].probe === 'retryable';
+  });
+  const retryId = operation.maintenance.importFollowUpStatus().probes[0].id;
+  const initialMonitor = operation.context.postProcessingMonitorStatus();
+  assert.equal(initialMonitor.queues.find(item => item.type === 'ffprobe').remaining, 1);
+  const { id: newer } = await request('start-all');
+  await request('pause', { jobId: newer });
+  await request('end', { jobId: newer });
+  restart();
+  await request('status');
+  assert.equal(operation.maintenance.importFollowUpStatus().probes[0].id, retryId);
+  await request('retry-ffprobe');
+  await until(() => operation.maintenance.importFollowUpStatus().probes.length === 0);
+  assert.deepEqual(operation.probes, [retryId]);
+  assert.equal(maxQueued, 1);
+  assert.equal(operation.countMatch(), 0);
+  assert.ok(actions.filter(input => input.action === 'import-register').every(input => input.receipts.length <= 16));
+  assert.ok(actions.filter(input => input.action === 'import-target-match').every(input => input.targets.length <= 16));
+  const rows = f.read('recorded');
+  assert.ok(rows.every(row => row.importSource === 'ts' && row.recordedDurationSeconds === 1500));
+  const results = f.read('match');
+  assert.deepEqual(results[0], protectedSkip);
+  assert.deepEqual(results.slice(1).map(row => row.recording.recordedId).sort(), rows.map(row => row.id).sort());
+  assert.deepEqual(history.buildRows({ recordedList: rows, matchList: results }, 0), []);
+  const page = resolver.buildPage(results, resolver.createDetailResolver({ recorded: rows }), { results: 'recorded' });
+  assert.equal(page.total, 18);
+  const nestedRow = rows.find(row => row.recorded === nestedFile);
+  assert.ok(nestedRow);
+  const detail = await get(f, 'recorded-program', nestedRow.id, 'json');
+  assert.equal(detail.status, 200);
+  assert.equal(JSON.parse(detail.body)._recordedSource, 'recorded');
+  const watch = await get(f, 'recorded-program-watch', nestedRow.id, 'm2ts', { range: 'bytes=0-375' }, nestedFile);
+  assert.equal(watch.status, 206);
+  assert.deepEqual(watch.body, fs.readFileSync(nestedFile).subarray(0, 376));
+});
+
+test('ending an all-destination task recovers the committed IDs from its durable intent without continuing registration', { timeout: 15000 }, async t => {
+  const f = fixture(t);
+  for (let i = 1; i < 17; i++) fs.writeFileSync(path.join(path.dirname(f.input), `file-${i}.ts`), testTransport({ programStart: start + i * 3600000 }));
+  let operation = operatorFixture(t, f);
+  const status = () => operation.maintenance.folderImportStatus();
+  const request = (action, input = {}) => operation.maintenance.request({ action: 'folder-import-' + action, ...input });
+  const { id: jobId } = await request('start-all');
+  while (status().phase !== 'register') await operation.turn();
+  const journal = path.join(f.root, 'data', 'ts-folder-import.jsonl');
+  const open = fs.promises.open;
+  let inject = true;
+  const injection = t.mock.method(fs.promises, 'open', (filename, ...args) => {
+    if (inject && filename === journal && f.read('recorded').length === 16) {
+      inject = false;
+      return Promise.reject(new Error('fixture: lost registration checkpoint'));
+    }
+    return open(filename, ...args);
+  });
+  try { await operation.turn(); } finally { injection.mock.restore(); }
+  assert.equal(status().paused, true);
+  const saved = f.read('recorded');
+  assert.equal(saved.length, 16);
+  assert.equal(status().registered, 0);
+  operation.maintenance.stop();
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).paused, true);
+  operation.context.delay = 2500;
+  await request('end', { jobId });
+  assert.equal(status().ended, true);
+  assert.equal(status().registered, saved.length);
+  assert.ok(operation.completedTasks.some(([type, title, status, _startedAt, _id, detail]) =>
+    type === 'folder-import' && title.endsWith('ほか') && status === 'interrupted' && detail.includes('登録 16件')));
+  await operation.turn();
+  assert.deepEqual(f.read('match'), []);
+  operation.maintenance.stop();
+  operation = operatorFixture(t, f);
+  assert.equal((await request('status')).phase, 'complete');
+  assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 0);
+  await operation.turn();
+  assert.equal(status().phase, 'complete');
+  assert.deepEqual(f.read('match').map(row => row.recording.recordedId).sort(), saved.map(row => row.id).sort());
+  assert.deepEqual(f.read('recorded'), saved);
+  assert.deepEqual(operation.probes, []);
+  assert.equal(operation.countMatch(), 0);
+});
+
+test('imported automatic TS analysis waits before opening the file and resumes after recording', { timeout: 10000 }, async t => {
+  const f = fixture(t);
+  fs.symlinkSync(path.join(__dirname, '..', 'lib'), path.join(f.root, 'lib'));
+  assert.equal((await registerOne(f.root, await extractTs(f.root, f.input))).status, 'registered');
+  const [row] = f.read('recorded');
+  let blocked = true;
+  const maintenance = createMaintenance({ root: f.root, config: { recordedDir: path.dirname(f.input) }, autoEnabled: true,
+    canStart: () => true, autoAllowed: () => true, importBlocked: () => blocked, wake() {}, onChanged() {} });
+  t.after(() => maintenance.stop());
+  const open = t.mock.method(childProcess, 'fork', () => assert.fail('recording protection must prevent a file check'));
+  try {
+    assert.equal(maintenance.startAuto(row), false);
+    blocked = false;
+    assert.equal(maintenance.startAuto(row), true);
+    blocked = true;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(maintenance.isBusy(), false);
+  } finally { open.mock.restore(); }
+
+  t.mock.method(childProcess, 'spawn', (command, args) => {
+    assert.equal(command, '/usr/bin/ionice');
+    assert.deepEqual(args.slice(3), [path.join(f.root, 'tools', 'ts-analyzer.js'), '--json', '--progress', f.input]);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    setImmediate(() => {
+      child.stdout.end(JSON.stringify({ status: 'NO_FINDINGS', completed: true }));
+      child.stderr.end();
+      child.emit('close', 0);
+    });
+    return child;
+  });
+  blocked = false;
+  assert.equal(maintenance.startAuto(row), true);
+  const deadline = Date.now() + 5000;
+  while (maintenance.isBusy() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+  const result = f.read('recorded')[0].savedTsAnalysis?.result;
+  assert.equal(result?.completed, true, JSON.stringify(result));
+});
+
+test('both WUI entries share one confirmation and the task table preserves controls and shows rename waits', async () => {
   const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   for (const page of ['storage', 'recorded']) {
     const code = source('next-web/pages/' + page + '-page.js');
-    assert.match(code, /import \{ openTsFolderImportDialog \} from '..\/components\/ts-folder-import-dialog.js'/);
-    assert.match(code, /\[data-ts-folder-import\].*addEventListener\('click', openTsFolderImportDialog\)/);
+    assert.match(code, /bindTsImportStart\(.*querySelector\('\[data-ts-folder-import\]'\)/);
+    assert.match(code, /data-ts-folder-import type="button">TS取り込み<\/button>/);
   }
   const monitor = source('next-web/pages/postprocess-page.js');
   const extract = (first, next) => monitor.slice(monitor.indexOf(first), monitor.indexOf(next, monitor.indexOf(first)));
@@ -1051,6 +1335,7 @@ test('folder import WUI shares its start dialog and sends approval from the sing
   const submissions = [];
   const context = vm.createContext({
     node: (tag, _cls, value) => new Element(tag, value),
+    typeName: type => ({ 'folder-import': 'TS取り込み', rename: 'ファイル一括リネーム' })[type] || type,
     number: value => Number(value) || 0,
     status: (_type, label) => label,
     empty: label => label,
@@ -1061,31 +1346,127 @@ test('folder import WUI shares its start dialog and sends approval from the sing
     requestTsFolderImport: async input => { submissions.push(input); },
     refresh: async () => {}
   });
-  vm.runInContext(extract('function renderTasks(', 'function renderAutoThumbnail(') + '\nlet acting = false, disposed = false;\n' +
+  vm.runInContext(extract('const TASK_STATES', 'function renderAutoThumbnail(') + '\nlet acting = false, disposed = false;\n' +
     extract("  root.addEventListener('click', async event =>", '  async function refresh()'), context);
-  const task = { id: 'fixture', phase: 'approval', folder: '/temporary/recorded', inspected: 1500, total: 1500, eligible: 1448, held: 52 };
-  const rendered = context.renderTasks({ queues: [], folderImport: task });
-  assert.equal(rendered.children[0].keys.length, 1);
-  assert.equal(rendered.children[0].keys[0], 'folder-import');
-  const controls = descendants(rendered.children[0].rows[0][3]);
+  const task = { id: 'fixture', phase: 'approval', folder: '/temporary/recorded' };
+  const importRow = { type: 'folder-import', state: 'waiting', remaining: 1500, note: '登録の承認待ち' };
+  const rendered = context.renderTasks({ queues: [importRow], folderImport: task });
+  assert.equal(rendered.keys[0], 'folder-import');
+  assert.equal(rendered.rows[0][2], '1500件');
+  const controls = descendants(rendered.rows[0][3]);
   const approve = controls.find(element => element.dataset.folderImportAction === 'approve');
   assert.equal(approve.value, '登録可能な全件を登録');
   await click({ target: { closest: () => approve } });
   assert.equal(JSON.stringify(submissions), JSON.stringify([{ action: 'approve', jobId: 'fixture' }]));
+  const ended = context.renderTasks({ queues: [{ type: 'ffprobe', state: 'held', remaining: 1 }], importProbeRetry: true });
+  const retry = descendants(ended.rows[0][3]).find(element => element.dataset.folderImportAction === 'retry-ffprobe');
+  await click({ target: { closest: () => retry } });
+  assert.equal(JSON.stringify(submissions[1]), JSON.stringify({ action: 'retry-ffprobe' }));
 
-  const apiScript = source('api/script-recorded-folder-import.vm.js');
-  let ipc;
-  let finish;
-  const responseDone = new Promise(resolve => { finish = resolve; });
-  vm.runInNewContext(apiScript, {
-    request: { method: 'POST', query: submissions[0] },
-    define: { RECORDED_THUMBNAIL_SOCKET: '/temporary/operator.sock' },
-    storageRefreshIpc: { request: async (_options, input) => { ipc = input; return { phase: 'register' }; } },
-    response: { head: status => assert.equal(status, 200), end: finish }
+  const scan = { id: 'all', all: true, phase: 'scan', scanFailures: 2 };
+  const scanning = context.renderTasks({ queues: [{ ...importRow, remaining: null, note: '録画優先・候補収集' }], folderImport: scan }).rows[0];
+  assert.equal(scanning[0], 'TS取り込み');
+  assert.equal(scanning[1], '待機中');
+  assert.equal(scanning[2], '—');
+  assert.ok(descendants(scanning[3]).some(element => element.value === '到達不能 2箇所'));
+  const stopped = context.renderTasks({ queues: [importRow], folderImport: { ...scan, phase: 'inspect', paused: true } }).rows[0];
+  const stoppedActions = descendants(stopped[3]).map(element => element.dataset.folderImportAction).filter(Boolean);
+  assert.deepEqual(stoppedActions, ['resume', 'end']);
+
+  // The existing worker manager uses one job and waits between files. The worker
+  // transaction is mocked so no file is renamed or moved.
+  let recording = true;
+  let worker, completions = 0;
+  class Worker extends EventEmitter {
+    constructor(_filename, { workerData }) {
+      super();
+      worker = this;
+      this.port = new EventEmitter();
+      this.port.postMessage = message => this.emit('message', message);
+      const maintenance = {
+        locations: () => ({ request: 'request', result: 'result' }),
+        readOptional: () => ({ id: 'plan', plan: {} }),
+        persist() {},
+        async applyRename(_root, _plan, progress, beforeRename) {
+          const results = [];
+          progress({ total: 2, processed: 0 });
+          for (let index = 0; index < 2; index++) {
+            assert.equal(await beforeRename(), true);
+            results.push({ status: 'complete' });
+            recording = index === 0;
+            progress({ total: 2, processed: index + 1 });
+          }
+          return { results };
+        }
+      };
+      queueMicrotask(async () => {
+        await vm.runInNewContext(source('lib/recorded-folder-worker.js'), { require: name =>
+          name === 'node:worker_threads' ? { parentPort: this.port, workerData } : maintenance });
+        this.emit('exit');
+      });
+    }
+    postMessage(proceed) { this.port.emit('message', proceed); }
+  }
+  const jobsModule = { exports: {} };
+  vm.runInNewContext(source('lib/recorded-folder-jobs.js'), { module: jobsModule, __dirname: '/fixture', require: name => {
+    if (name === 'node:worker_threads') return { Worker };
+    if (name === './recorded-folder-maintenance') return { conflict: message => new Error(message) };
+    return require(name);
+  } });
+  const manager = jobsModule.exports.createJobs({ root: '/fixture', compact: true, renameBlocked: () => recording,
+    onDone: job => { completions++; assert.equal(job.result.results.length, 2); } });
+  const initial = manager.start('rename', { requestId: 'plan', title: '作品', total: 2 });
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  await turn();
+  assert.equal(manager.get().waiting, true);
+  assert.equal(manager.get().progress.processed, 0);
+  assert.throws(() => manager.start('rename'), /処理中/);
+  recording = false;
+  manager.resume();
+  await turn();
+  assert.equal(manager.get().id, initial.id);
+  assert.equal(manager.get().waiting, true);
+  assert.equal(manager.get().progress.processed, 1);
+  const operator = source('app-operator.js');
+  const monitorState = vm.createContext({
+    path, recorded: [], recentPostProcessing: [], recordedFolderApply: manager,
+    recordedMaintenance: {
+      monitorState: () => ({ pendingJobs: [{ id: 'both', type: 'ts' }, { id: 'redo', type: 'thumbnail' }] }),
+      autoStatus: ids => { ids.add('both').add('ts-only'); return { enabled: true, current: { id: 'both' } }; },
+      autoThumbnailStatus: ids => { ids.add('blank').add('generating'); return { remaining: 2 }; },
+      folderImportStatus: () => null,
+      importFollowUpStatus: () => ({ matchAt: 1, probes: [{ id: 'probe', recorded: 'probe.ts', probe: 'retryable' }] })
+    },
+    recordedThumbnailGenerator: { getState: () => ({ active: 'generating' }), getPendingJobs: () => [] },
+    importRecordingBlocked: () => recording, matchLedgerProcess: null, matchLedgerUpdateReason: '', matchLedgerPendingAt: 0,
+    activeDurationProbeJobs: new Map(), durationProbeQueue: [],
+    recordedTitleForId: id => id
   });
-  assert.deepEqual(JSON.parse(await responseDone), { phase: 'register' });
+  vm.runInContext(operator.slice(operator.indexOf('function postProcessingMonitorStatus('),
+    operator.indexOf('function handleRecordedThumbnailRequest(')), monitorState);
+  const monitored = monitorState.postProcessingMonitorStatus();
+  assert.equal(monitored.queues.find(row => row.type === 'rename').remaining, 1);
+  assert.ok(monitored.waiting.some(row => row.type === 'rename' && row.note === '録画優先'));
+  assert.equal(monitored.queues.find(row => row.type === 'ts').remaining, 2, 'the same automatic and manual TS is counted once');
+  assert.equal(monitored.queues.find(row => row.type === 'thumbnail').remaining, 3);
+  assert.equal(monitored.queues.find(row => row.type === 'ffprobe').state, 'held');
+  assert.equal(monitored.queues.find(row => row.type === 'match').remaining, 1);
+  recording = false;
+  manager.resume();
+  await turn();
+  assert.ok(worker);
+  assert.equal(manager.get().status, 'complete');
+  assert.equal(manager.isBusy(), false);
+  assert.equal(completions, 1);
+
+  let ipc;
+  const approval = await postImport(submissions[0], input => { ipc = input; return { phase: 'register' }; });
+  assert.deepEqual(approval, { status: 200, body: { phase: 'register' } });
   assert.equal(ipc.jobId, 'fixture');
   assert.equal(ipc.maintenanceAction, 'folder-import-approve');
+  for (const query of [{ action: 'start', destination: '/temporary' }, { action: 'start-all', subfolder: 'nested' }]) {
+    assert.deepEqual(await postImport(query, () => assert.fail('paths must not reach Operator')), { status: 400 });
+  }
 });
 
 test('ending a paused folder import refreshes MATCH only for saved rows still missing from it', { timeout: 30000 }, async t => {

@@ -1,16 +1,14 @@
 (function () {
   var input = request.query || {};
-  var action = request.method === 'GET' ? 'destinations' : input.action;
-  if (request.method !== 'GET' && (request.method !== 'POST' ||
-      ['start', 'pause', 'resume', 'approve', 'end'].indexOf(action) === -1)) return response.error(400);
+  var action = input.action;
+  if (request.method !== 'POST' || ['start-all', 'pause', 'resume', 'approve', 'end', 'retry-ffprobe', 'retry-match'].indexOf(action) === -1 ||
+      Object.keys(input).some(function (key) { return key !== 'action' && key !== 'jobId'; })) return response.error(400);
   storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, {
     maintenance: true,
     maintenanceAction: 'folder-import-' + action,
-    destination: input.destination,
-    subfolder: input.subfolder,
     jobId: input.jobId
   }).then(function (result) {
-    response.head(action === 'start' ? 202 : 200);
+    response.head(action === 'start-all' ? 202 : 200);
     response.end(JSON.stringify(result));
   }).catch(function (error) {
     var status = Number(error.statusCode);

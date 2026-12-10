@@ -436,6 +436,7 @@ let recordedLedgerWrites = Promise.resolve();
 let pendingRecordedLedgerWrites = 0;
 const failedRecordingSaves = new Set();
 let lastRecordingTransitionAt = 0;
+let importWasBlocked = false;
 let recordedMaintenance = null;
 let autoPostProcessingReviewTimer = null;
 let lastAutomaticPostProcessing = 'ts';
@@ -491,9 +492,9 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 	root: __dirname, config, thumbnail: recordedThumbnailGenerator,
 	autoEnabled: autoTsAnalysisEnabled,
-	getThumbnailSummary: () => getAutoThumbnailSummary(),
+	getThumbnailSummary: getAutoThumbnailSummary,
 	thumbnailAllowed: () => postProcessingDelay() === 0,
-	getAutoSummary: () => recordedAutoAnalysis.summarize(recorded),
+	getAutoSummary: remainingIds => recordedAutoAnalysis.summarize(recorded, Date.now(), undefined, remainingIds),
 	autoAllowed: () => autoTsAnalysisEnabled && postProcessingDelay() === 0 &&
 		Math.max(activeRecordingOutputs.size,
 			recordedAutoAnalysis.peakRecordings(recording, reserves, isRecordedForReserve)) <= autoTsMaxRecordings,
@@ -509,11 +510,15 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		pendingRecordedLedgerWrites === 0 && !recordedThumbnailGenerator.getState().active,
 	wake: delay => { wakePostProcessing(delay); completeOperatorShutdown(); },
 	importDelay: () => postProcessingDelay(),
+	importBlocked: importRecordingBlocked,
 	importCanCommit: () => !shutdownStarted && scheduler === null && postProcessingDelay() === 0 && !pendingRecordedLedgerWrites &&
 		!matchLedgerUpdateReason && !durationProbeQueue.some(job => !job.importId) &&
 		!recordedThumbnailGenerator.getState().pending && !Number.isFinite(recordedMaintenance.nextRequestedAt()),
 	scheduleImportMatch: () => scheduleMatchLedgerUpdate('TS import'),
+	onTaskCompleted: rememberPostProcessing,
+	titleForId: recordedTitleForId,
 	queueImportProbe,
+	cancelImportProbe,
 	importDurationKnown: (id, filePath) => recorded.some(row => row?.id === id &&
 		row.recorded === filePath && row.recordedDurationSeconds > 0),
 	delay: ts => {
@@ -538,9 +543,10 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 
 recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 	root: __dirname, compact: true,
+	renameBlocked: importRecordingBlocked,
 	canStart: action => {
 		if (shutdownStarted || recordedMaintenance.isBusy() || (recordedThumbnailGenerator.getState().active || recordedThumbnailGenerator.getState().pending) ||
-			durationProbeQueue.length || activeDurationProbes.size || pendingRecordedLedgerWrites || matchLedgerProcess ||
+			durationProbeQueue.length || activeDurationProbes.size || importProbeVerifying || pendingRecordedLedgerWrites || matchLedgerProcess ||
 			Number.isFinite(recordedMaintenance.nextRequestedAt())) {
 			throw recordedThumbnailRequestError('postprocessing_busy', 409, '録画後処理・録画保守の処理中です。完了後に再実行してください。');
 		}
@@ -548,7 +554,16 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 			throw recordedThumbnailRequestError('recorded_command_busy', 409, '録画後コマンドの完了後に再実行してください。');
 		}
 	},
-	onDone: () => {
+	onDone: job => {
+		if (job.action === 'rename') {
+			const results = job.result?.results || [];
+			const changed = results.filter(row => row.status === 'complete').length;
+			const held = results.filter(row => row.status === 'excluded').length;
+			const failed = job.error ? Math.max(0, (job.progress.total || 0) - changed) :
+				results.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length;
+			rememberPostProcessing('rename', job.title || 'ファイル一括リネーム', failed || job.error ? 'failed' : held ? 'held' : 'complete',
+				job.startedAt, null, `変更 ${changed}件・保留 ${held}件・失敗 ${failed}件${job.error ? '・' + job.error.message : ''}`);
+		}
 		try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); }
 		catch (error) { operatorLog('WARNING: folder organize ledger reload failed: ' + error.message); }
 		wakePostProcessing();
@@ -1005,6 +1020,7 @@ function shutdownOperator(signal) {
 		return;
 	}
 	shutdownStarted = true;
+	recordedFolderApply.stop();
 	operatorLog('SHUTDOWN: ' + signal);
 	if (recordedCommandTimer !== null) {
 		clearTimeout(recordedCommandTimer);
@@ -1113,25 +1129,53 @@ function probeRecordedDuration(filePath, callback, importId, onStart) {
 	return true;
 }
 
+let importProbeVerifying = false;
 function queueImportProbe(row, report) {
 	const { id, source: { recorded: filePath, fingerprint } } = row;
 	const active = [...activeDurationProbeJobs.values()].some(job => job.importId === id);
 	if (active || durationProbeQueue.some(job => job.importId === id)) return false;
+	let startedAt = null;
+	const finish = (phase, reason, detail) => {
+		if (startedAt !== null && !shutdownStarted) {
+			rememberPostProcessing('ffprobe', recordedTitleForId(id), phase === 'complete' ? 'complete' : 'failed',
+				startedAt, id, detail || '');
+		}
+		report(id, phase, reason);
+	};
 	return probeRecordedDuration(filePath, async (duration, _queuedAt, reason) => {
-		if (!duration || shutdownStarted) { report(id, 'retryable', reason || 'probe-failed'); return; }
+		if (reason === 'import-paused') { report(id, 'deferred'); return; }
+		if (!duration || shutdownStarted) { finish('retryable', reason || 'probe-failed', '再生時間を取得できませんでした。'); return; }
+		if (importRecordingBlocked()) { report(id, 'deferred'); return; }
+		importProbeVerifying = true;
 		try {
 			const stat = await fs.promises.stat(filePath);
 			if (!stat.isFile() || !['dev', 'ino', 'size', 'mtimeMs'].every(key => stat[key] === fingerprint[key])) {
-				report(id, 'retryable', 'source-changed');
+				finish('retryable', 'source-changed', '録画ファイルが変更されています。');
 				return;
 			}
-			if (await persistRecordedDuration(id, filePath, duration, undefined, true)) report(id, 'complete');
-			else report(id, 'retryable', 'save-failed');
+			if (await persistRecordedDuration(id, filePath, duration, undefined, true)) finish('complete');
+			else if (importRecordingBlocked()) report(id, 'deferred');
+			else finish('retryable', 'save-failed', '再生時間を保存できませんでした。');
 		} catch (error) {
 			operatorLog('WARNING: TS import ffprobe: ' + error.message);
-			report(id, 'retryable', 'file-check-failed');
+			finish('retryable', 'file-check-failed', '録画ファイルを確認できませんでした。');
+		} finally {
+			importProbeVerifying = false;
+			wakePostProcessing();
 		}
-	}, id, () => report(id, 'running'));
+	}, id, () => { startedAt = Date.now(); report(id, 'running'); });
+}
+
+function cancelImportProbe(id) {
+	if (!id) return;
+	const queued = durationProbeQueue.findIndex(job => job.importId === id);
+	if (queued >= 0) {
+		const [job] = durationProbeQueue.splice(queued, 1);
+		job.callback(null, job.queuedAt, 'import-paused');
+	}
+	for (const [child, entry] of activeDurationProbeJobs) {
+		if (entry.importId === id) entry.interrupt(false);
+	}
 }
 
 function lowerPostProcessingPriority(child, label) {
@@ -1142,20 +1186,29 @@ function lowerPostProcessingPriority(child, label) {
 }
 
 function startDurationProbe(job) {
+	if (job.importId && importRecordingBlocked()) {
+		durationProbeQueue.unshift(job);
+		return;
+	}
 	const startedAt = Date.now();
 	job.onStart?.();
 	const configuredCommand = typeof config.ffprobeCommand === 'string' ? config.ffprobeCommand.trim() : '';
 	let probe = null;
 	let completed = false;
+	let interrupted = null;
 	function complete(duration) {
 		if (completed) return;
 		completed = true;
 		if (probe) { activeDurationProbes.delete(probe); activeDurationProbeJobs.delete(probe); }
 		const recordedRow = recordedForPath(job.filePath);
-		if (!shutdownStarted) rememberPostProcessing('ffprobe', recordedRow?.title || path.basename(job.filePath),
+		if (!job.importId && !shutdownStarted && !interrupted) rememberPostProcessing('ffprobe', recordedRow?.title || path.basename(job.filePath),
 			duration === null ? 'failed' : 'complete', startedAt, recordedRow?.id ?? null);
 		try {
-			if (!shutdownStarted || job.maintenance === true) job.callback(duration, job.queuedAt);
+			if (interrupted === 'recording' && !shutdownStarted && durationProbeQueue.length < 128) {
+				durationProbeQueue.push({ ...job, queuedAt: Date.now() });
+			} else if (!shutdownStarted || job.maintenance === true) {
+				job.callback(duration, job.queuedAt, interrupted ? 'import-paused' : undefined);
+			}
 		} finally {
 			wakePostProcessing();
 			recordedThumbnailGenerator.resume();
@@ -1172,6 +1225,7 @@ function startDurationProbe(job) {
 			encoding: 'utf8',
 			killSignal: 'SIGKILL'
 		}, (error, stdout) => {
+			if (interrupted) { complete(null); return; }
 			const duration = Number(String(stdout || '').trim());
 			if (error || !Number.isFinite(duration) || duration <= 0) {
 				operatorLog('WARNING: ffprobe duration failed: ' + job.filePath +
@@ -1182,7 +1236,12 @@ function startDurationProbe(job) {
 			complete(Math.round(duration * 1000000) / 1000000);
 		});
 		activeDurationProbes.add(probe);
-		activeDurationProbeJobs.set(probe, { filePath: job.filePath, startedAt, importId: job.importId });
+		activeDurationProbeJobs.set(probe, { filePath: job.filePath, startedAt, importId: job.importId,
+			interrupt(requeue) {
+				if (interrupted === 'cancelled' || interrupted && requeue) return;
+				interrupted = requeue ? 'recording' : 'cancelled';
+				probe.kill('SIGKILL');
+			} });
 		lowerPostProcessingPriority(probe, 'ffprobe');
 	} catch (error) {
 		operatorLog('WARNING: ffprobe start failed: ' + job.filePath + ' (' + error.message + ')');
@@ -1477,6 +1536,7 @@ function recoverRecordingHistory() {
 
 function persistRecordedDuration(programId, recordedPath, duration, requestedAt, imported = false) {
 	return queueRecordedLedgerUpdate('recorded duration', current => {
+		if (imported && importRecordingBlocked()) return null;
 		const entry = current.find(value => value && value.id === programId && value.recorded === recordedPath);
 		if (!entry || entry.operatorResumePending === true || imported && entry.importSource !== 'ts') {
 			operatorLog('WARNING: ffprobe duration target changed, skip update: ' + recordedPath);
@@ -1577,6 +1637,11 @@ function postProcessingDelay() {
 	return readyAt - now;
 }
 
+function importRecordingBlocked(delay = postProcessingDelay()) {
+	return delay > 0 || activeRecordingOutputs.size > 0 || recording.some(program => program && !program.operatorRecordingEnd &&
+		!program.operatorResumePending && !program._operatorManualRemovalPending);
+}
+
 // The automatic queue is a view of recorded.json, not a separately persisted list.
 // Only the candidate currently being written is excluded; other recordings can
 // still be analyzed up to the configured concurrent-recording limit.
@@ -1586,7 +1651,7 @@ function nextAutoTsCandidate() {
 	return recordedAutoAnalysis.summarize(recorded, Date.now(), entry => pendingId === '*' || String(entry.id) === pendingId || openFiles.has(path.resolve(__dirname, entry.recorded))).candidate;
 }
 
-function getAutoThumbnailSummary() {
+function getAutoThumbnailSummary(remainingIds) {
 	const pendingId = folderPendingId();
 	if (config.recordedThumbnailAutoEnabled === false) return { remaining: 0, candidate: null };
 	const resolver = require('./lib/match-detail-resolver');
@@ -1604,6 +1669,7 @@ function getAutoThumbnailSummary() {
 	const openPaths = new Set(Array.from(activeRecordingOutputs, output => String(output.path || '')));
 	for (const item of recording) if (item.recorded) openPaths.add(path.resolve(__dirname, item.recorded));
 	return recordedThumbnail.summarizeMissing(recorded, RECORDED_THUMBNAIL_DIR, {
+		remainingIds,
 		taskStatus: id => recordedThumbnailGenerator.getTaskStatus(id),
 		excluded: entry => {
 			const key = resolver.makeCanonicalKey(entry);
@@ -1615,7 +1681,14 @@ function getAutoThumbnailSummary() {
 }
 
 function stopAutoIfRecordingLimitExceeded() {
-	if (postProcessingDelay() > 0) recordedMaintenance.interruptAutoThumbnail('録画開始・終了付近のため自動補完を中断しました。');
+	const delay = postProcessingDelay();
+	if (delay > 0) recordedMaintenance.interruptAutoThumbnail('録画開始・終了付近のため自動補完を中断しました。');
+	const importsBlocked = importRecordingBlocked(delay);
+	if (importsBlocked) {
+		recordedMaintenance.interruptImportForRecording();
+		for (const entry of activeDurationProbeJobs.values()) if (entry.importId) entry.interrupt(true);
+	} else if (importWasBlocked) wakePostProcessing();
+	importWasBlocked = importsBlocked;
 	if (!autoTsAnalysisEnabled) return;
 	const actual = recording.filter(program => program && !program.operatorRecordingEnd &&
 		!program.operatorResumePending && !program._operatorManualRemovalPending).length;
@@ -1649,30 +1722,36 @@ function wakePostProcessing(delay = 0) {
 }
 
 function runPostProcessing() {
+	if (isFolderOrganizing()) recordedFolderApply.resume();
 	if (isFolderOrganizing()) return;
 	if (recordedMaintenance.isBusy()) return;
 	if (shutdownStarted || matchLedgerProcess || activeDurationProbes.size !== 0 ||
 		recordedThumbnailGenerator.getState().active) return;
 	if (pendingRecordedLedgerWrites !== 0) return;
 	const now = Date.now();
-	while (durationProbeQueue.length && now - durationProbeQueue[0].queuedAt >= 10 * 60 * 1000) {
-		const expired = durationProbeQueue.shift();
+	const delay = postProcessingDelay();
+	const importsBlocked = importRecordingBlocked(delay);
+	const eligibleMatch = importsBlocked && matchLedgerUpdateReason === 'TS import' ? '' : matchLedgerUpdateReason;
+	const probeEligible = job => !importsBlocked || !job.importId;
+	for (let index = durationProbeQueue.findIndex(job => probeEligible(job) && now - job.queuedAt >= 10 * 60 * 1000);
+		index >= 0; index = durationProbeQueue.findIndex(job => probeEligible(job) && now - job.queuedAt >= 10 * 60 * 1000)) {
+		const [expired] = durationProbeQueue.splice(index, 1);
 		if (!expired.importId && matchLedgerProbesRemaining > 0) matchLedgerProbesRemaining--;
 		operatorLog('WARNING: ffprobe job expired in queue: ' + expired.filePath);
 		expired.callback(null, expired.queuedAt, 'queue-expired');
 	}
 	// A failed/expired probe's fallback callback can start a thumbnail directly.
 	if (recordedThumbnailGenerator.getState().active) return;
-	const delay = postProcessingDelay();
 	if ((matchLedgerUpdateReason || durationProbeQueue.length) && delay > 0) {
-		const expiryDelay = durationProbeQueue.length ? durationProbeQueue[0].queuedAt + 10 * 60 * 1000 - now : Infinity;
+		const nextExpiry = durationProbeQueue.find(probeEligible);
+		const expiryDelay = nextExpiry ? nextExpiry.queuedAt + 10 * 60 * 1000 - now : Infinity;
 		wakePostProcessing(Math.min(delay, expiryDelay));
 		return;
 	}
 	const thumbnail = recordedThumbnailGenerator.getState();
 	const nextProbeIndex = durationProbeQueue.findIndex(job => !job.importId);
 	const nextProbeAt = durationProbeQueue[nextProbeIndex]?.queuedAt ?? Infinity;
-	const nextMatchAt = matchLedgerUpdateReason && scheduler === null ? matchLedgerPendingAt : Infinity;
+	const nextMatchAt = eligibleMatch && scheduler === null ? matchLedgerPendingAt : Infinity;
 	const nextManualAt = recordedMaintenance.nextRequestedAt();
 	// An older recording's thumbnail must not fall behind every later batch.
 	if (thumbnail.pending && thumbnail.pendingSince < Math.min(nextProbeAt, nextMatchAt, nextManualAt)) {
@@ -1684,10 +1763,10 @@ function runPostProcessing() {
 		// A TS request may be deferred by recording. Existing automatic work can still proceed.
 		if (recordedMaintenance.isBusy()) return;
 	}
-	const matchDue = matchLedgerUpdateReason && scheduler === null && now >= matchLedgerReadyAt;
+	const matchDue = eligibleMatch && scheduler === null && now >= matchLedgerReadyAt;
 	// Drain up to the eight recordings in one handoff before rebuilding match.
 	// Later arrivals cannot extend the batch or crowd out older thumbnails.
-	if (matchLedgerUpdateReason && matchLedgerProbesRemaining === null) {
+	if (eligibleMatch && matchLedgerProbesRemaining === null) {
 		matchLedgerProbesRemaining = Math.min(8, durationProbeQueue.filter(job => !job.importId).length);
 	}
 	if (nextProbeIndex >= 0 && (!matchDue || matchLedgerProbesRemaining > 0)) {
@@ -1701,16 +1780,17 @@ function runPostProcessing() {
 		updateMatchLedger(reason);
 		return;
 	}
-	if (matchLedgerUpdateReason && scheduler === null) wakePostProcessing(Math.max(0, matchLedgerReadyAt - now));
+	if (eligibleMatch && scheduler === null) wakePostProcessing(Math.max(0, matchLedgerReadyAt - now));
 	else {
 		recordedThumbnailGenerator.resume();
 		recordedMaintenance.runNext();
 		// Optional full-file reads run only after existing post-processing work.
 		if (!recordedMaintenance.isBusy() &&
 			!recordedThumbnailGenerator.getState().pending && !recordedThumbnailGenerator.getState().active &&
-			!matchLedgerUpdateReason && scheduler === null &&
+			!eligibleMatch && scheduler === null &&
 			!Number.isFinite(recordedMaintenance.nextRequestedAt())) {
-			if (recordedMaintenance.runNextImport()) return;
+			if (importProbeVerifying) return;
+			if (!importsBlocked && recordedMaintenance.runNextImportMatch?.()) return;
 			const thumbnail = recordedMaintenance.thumbnailSummary().candidate;
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
 			const candidates = { thumbnail, ts };
@@ -1719,8 +1799,11 @@ function runPostProcessing() {
 			let folderChecked = false;
 			for (const kind of kinds) {
 				if (!candidates[kind]) continue;
+				if (importsBlocked && candidates[kind].importSource === 'ts') continue;
 				if (!folderChecked && candidates[kind].importSource === 'ts') {
 					folderChecked = true;
+					if (durationProbeQueue.length && delay === 0) break;
+					if (recordedMaintenance.runNextHandoffProbe?.()) return;
 					if (recordedMaintenance.runNextFolderImport()) return;
 				}
 				if (candidates[kind].importSource === 'ts' && durationProbeQueue.length && delay === 0) break;
@@ -1728,11 +1811,13 @@ function runPostProcessing() {
 					ts && recordedMaintenance.startAuto(ts);
 				if (started) { lastAutomaticPostProcessing = kind; break; }
 			}
-			if (!folderChecked && !recordedMaintenance.isBusy() && recordedMaintenance.runNextFolderImport()) return;
-			if (!recordedMaintenance.isBusy() && durationProbeQueue.length && delay === 0) {
+			if (!importsBlocked && !recordedMaintenance.isBusy() && !durationProbeQueue.length &&
+				recordedMaintenance.runNextHandoffProbe?.()) return;
+			if (!importsBlocked && !recordedMaintenance.isBusy() && durationProbeQueue.length && delay === 0) {
 				startDurationProbe(durationProbeQueue.shift());
 				return;
 			}
+			if (!folderChecked && !recordedMaintenance.isBusy() && recordedMaintenance.runNextFolderImport()) return;
 			if (!recordedMaintenance.isBusy() && thumbnail && delay > 0) wakePostProcessing(delay);
 		}
 	}
@@ -3566,6 +3651,7 @@ function doRecord(program, stream) {
 		recPath !== getRecordedPath(program, false, nameOptions);
 
 	lastRecordingTransitionAt = Date.now();
+	stopAutoIfRecordingLimitExceeded();
 	operatorLog('RECORD: ' + printProgram(program));
 
 	if (!program.operatorRecordingStart) {
@@ -4486,9 +4572,9 @@ function getRecordedThumbnailDuration(entry) {
 
 // Read-only snapshot. All queue data are already in Operator memory; do not stat TS files.
 function postProcessingMonitorStatus(recordingJobsOnly = false) {
-	const manual = recordedMaintenance.monitorState(recordingJobsOnly ? { pendingLimit: Infinity } : undefined);
+	const manual = recordedMaintenance.monitorState({ pendingLimit: Infinity, includeActiveStages: !recordingJobsOnly });
 	const thumbnail = recordedThumbnailGenerator.getState();
-	const thumbnailPending = recordedThumbnailGenerator.getPendingJobs(recordingJobsOnly ? Infinity : undefined);
+	const thumbnailPending = recordedThumbnailGenerator.getPendingJobs(Infinity);
 	if (recordingJobsOnly) {
 		const waiting = manual.pendingJobs.map(({ id, type }) => ({ id, type }));
 		const running = [];
@@ -4506,41 +4592,121 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		return { recordingJobsVersion: 1, waiting, running, autoTsEnabled: autoTsAnalysisEnabled,
 			sourceMissing: recordedThumbnailGenerator.getSourceMissingIds() };
 	}
-	const auto = recordedMaintenance.request({ action: 'auto-status' });
-	const autoThumbnail = recordedMaintenance.autoThumbnailStatus();
-	const matchPending = Boolean(matchLedgerUpdateReason);
+	const remaining = { ffprobe: new Set(), thumbnail: new Set(), ts: new Set() };
+	const auto = recordedMaintenance.autoStatus(remaining.ts);
+	const autoThumbnail = recordedMaintenance.autoThumbnailStatus(remaining.thumbnail);
+	const importTask = recordedMaintenance.folderImportStatus();
+	const followUp = recordedMaintenance.importFollowUpStatus();
+	const rename = recordedFolderApply.get();
+	const recordingWait = importRecordingBlocked();
 	const queued = [];
-	if (matchPending) queued.push({ type: 'match', title: matchLedgerUpdateReason,
-		queuedAt: matchLedgerPendingAt });
-	for (const job of durationProbeQueue) {
-		const row = recordedForPath(job.filePath);
-		queued.push({ type: 'ffprobe', title: row?.title || path.basename(job.filePath),
-			id: row?.id ?? null, queuedAt: job.queuedAt });
-	}
-	for (const job of thumbnailPending) queued.push({ type: 'thumbnail',
-		title: recordedTitleForId(job.id), id: job.id, queuedAt: job.requestedAt || job.queuedAt });
-	for (const job of manual.pendingJobs) queued.push({ ...job, title: recordedTitleForId(job.id) });
-	queued.sort((a, b) => (Number(a.queuedAt) || 0) - (Number(b.queuedAt) || 0));
-	const counts = { match: matchPending ? 1 : 0,
-		ffprobe: durationProbeQueue.length + manual.pendingCounts.ffprobe,
-		thumbnail: thumbnail.pending + manual.pendingCounts.thumbnail,
-		ts: manual.pendingCounts.ts };
 	const running = [];
-	if (matchLedgerProcess) running.push({ type: 'match', title: 'match更新' });
-	for (const job of activeDurationProbeJobs.values()) {
+	const grouped = [];
+	const queue = item => { queued.push(item); return item; };
+	const run = item => { running.push(item); return item; };
+	const group = (type, title, state, note, time) => {
+		const item = { type, title, state, note };
+		if (state === 'running') run({ ...item, startedAt: time });
+		else grouped.push({ ...item, queuedAt: time });
+	};
+	const matchActive = Boolean(matchLedgerProcess || followUp.activeMatch || followUp.legacyMatch && importTask.active);
+	const matchPending = Boolean(matchLedgerUpdateReason || followUp.matchAt !== null);
+	const matchPaused = !matchLedgerUpdateReason && followUp.legacyMatch && importTask.paused && !followUp.activeMatch;
+	const matchError = !matchLedgerUpdateReason && followUp.matchError;
+	const matchState = matchActive ? 'running' : matchError || matchPaused ? 'held' : matchPending ? 'waiting' : 'idle';
+	const matchNote = matchError || (matchPaused ? '停止中' :
+		!matchActive && recordingWait && !matchLedgerUpdateReason && matchPending ? '録画優先' : '');
+	if (matchActive || matchPending) {
+		group('match', matchLedgerProcess ? 'match更新' : matchLedgerUpdateReason || '取り込んだ録画の反映',
+			matchState, matchNote, followUp.activeMatch || (matchLedgerUpdateReason ? matchLedgerPendingAt : followUp.matchAt));
+	}
+	function durationTask(job) {
 		const row = recordedForPath(job.filePath);
-		running.push({ type: 'ffprobe', title: row?.title || path.basename(job.filePath),
-			id: row?.id ?? null, startedAt: job.startedAt });
+		return { type: 'ffprobe', title: row?.title || path.basename(job.filePath), file: job.filePath,
+			id: job.importId || row?.id || null, queuedAt: job.queuedAt, startedAt: job.startedAt,
+			note: job.importId && recordingWait ? '録画優先' : '' };
 	}
-	if (thumbnail.active) running.push({ type: 'thumbnail', id: thumbnail.active,
-		title: recordedTitleForId(thumbnail.active) });
-	if (manual.active?.type === 'ts') running.push({ type: 'ts', id: manual.active.id,
-		title: recordedTitleForId(manual.active.id), startedAt: manual.active.startedAt });
-	if (auto.current) running.push({ type: 'ts', id: auto.current.id,
-		title: auto.current.title || recordedTitleForId(auto.current.id) });
-	if (autoThumbnail.current && !running.some(job => String(job.id) === autoThumbnail.current.id)) {
-		running.push({ type: 'thumbnail', ...autoThumbnail.current });
+	for (const job of durationProbeQueue) queue(durationTask(job));
+	for (const job of activeDurationProbeJobs.values()) run(durationTask(job));
+	const retryableProbes = followUp.probes.filter(target => target.probe === 'retryable');
+	const automaticProbes = followUp.probes.length - retryableProbes.length;
+	for (const target of followUp.probes) {
+		queue({ type: 'ffprobe', id: target.id, title: path.basename(target.recorded), queuedAt: target.queuedAt,
+			state: target.probe === 'retryable' ? 'held' : 'waiting',
+			note: target.probe === 'retryable' ? '再試行待ち' : recordingWait ? '録画優先' : '' });
 	}
+	for (const job of thumbnailPending) queue({ type: 'thumbnail',
+		title: recordedTitleForId(job.id), id: job.id, queuedAt: job.requestedAt || job.queuedAt });
+	for (const job of manual.pendingJobs) queue({ ...job, title: recordedTitleForId(job.id) });
+	if (thumbnail.active) run({ type: 'thumbnail', id: thumbnail.active, title: recordedTitleForId(thumbnail.active) });
+	if (remaining[manual.active?.type]) run({ ...manual.active, title: recordedTitleForId(manual.active.id) });
+	if (auto.current) run({ type: 'ts', id: auto.current.id, title: auto.current.title || recordedTitleForId(auto.current.id) });
+	if (autoThumbnail.current) run({ type: 'thumbnail', ...autoThumbnail.current });
+
+	const importStages = { scan: '候補収集', inspect: '番組特定', review: '重複判定', register: '台帳登録', approval: '登録の承認待ち' };
+	const importing = importStages[importTask?.phase];
+	const importHeld = importTask?.held || 0;
+	const importRemaining = importing && importTask.phase === 'scan' ? null : importing ?
+		Math.max(importHeld, importTask.total - importTask.registered) : importHeld;
+	const importState = importTask?.error || importTask?.paused && importing ? 'held' :
+		importing ? (importTask.active && !importTask.recordingWait ? 'running' : 'waiting') : importHeld ? 'held' : 'idle';
+	const importNote = importTask?.error || (importTask?.paused && importing ? '停止中' :
+		importing ? [importTask.recordingWait ? '録画優先' : '', importing,
+			importHeld ? `保留 ${importHeld}件` : ''].filter(Boolean).join('・') :
+			importHeld ? '番組不明・重複等' : '');
+	if (importing) group('folder-import', importTask.folder || '全録画先', importState, importNote, importTask.startedAt);
+
+	const renaming = rename?.action === 'rename' && rename.status === 'running';
+	const renameRemaining = renaming && Number.isFinite(rename.progress.total) ?
+		Math.max(0, rename.progress.total - rename.progress.processed) : renaming ? null : 0;
+	if (renaming) {
+		group('rename', rename.title || 'シリーズのファイル名整理', rename.waiting ? 'waiting' : 'running',
+			rename.waiting ? '録画優先' : '', rename.startedAt);
+	}
+	// Count the same target only once across planned, queued and running work.
+	const key = item => item.type + ':' + (item.id ?? item.file);
+	const seen = new Set();
+	const unique = items => items.filter(item => {
+		if (!remaining[item.type]) return true;
+		const identity = key(item);
+		if (seen.has(identity)) return false;
+		seen.add(identity);
+		remaining[item.type].add(String(item.id ?? item.file));
+		return true;
+	});
+	const active = unique(running);
+	queued.sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0));
+	const waiting = unique(queued);
+	const stateFor = (type, autoEnabled) => active.some(item => item.type === type) ? 'running' :
+		waiting.some(item => item.type === type && item.state !== 'held') || remaining[type].size && autoEnabled ?
+			'waiting' : remaining[type].size ? 'held' : 'idle';
+	const ffprobeState = stateFor('ffprobe', false);
+	const thumbnailState = stateFor('thumbnail', !autoThumbnail.paused);
+	const tsState = stateFor('ts', auto.enabled && !auto.paused);
+	for (const [type, state, title, note] of [
+		['thumbnail', thumbnailState, '未生成の録画', autoThumbnail.paused ? '自動補完を停止中' : ''],
+		['ts', tsState, '未解析の録画', auto.paused ? '自動解析を停止中' : !auto.enabled ? '自動解析が無効' :
+			auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '']
+	]) {
+		if (state === 'waiting' && !waiting.some(item => item.type === type)) group(type, title, state, note);
+	}
+	const visibleWaiting = grouped.concat(waiting.slice(0, 5));
+	const taskStatus = [
+		{ type: 'match', state: matchState, remaining: Number(matchPending || matchActive),
+			note: matchNote, retry: Boolean(matchError) },
+		{ type: 'ffprobe', state: ffprobeState, remaining: remaining.ffprobe.size,
+			note: [recordingWait && automaticProbes ? '録画優先' : '',
+				retryableProbes.length ? `再試行待ち ${retryableProbes.length}件` : ''].filter(Boolean).join('・') },
+		{ type: 'thumbnail', state: thumbnailState,
+			remaining: autoThumbnail.remaining === null ? null : remaining.thumbnail.size,
+			note: autoThumbnail.paused ? '自動補完を停止中' : '' },
+		{ type: 'ts', state: tsState, remaining: remaining.ts.size,
+			note: !auto.enabled ? '自動解析が無効' : auto.paused ? '自動解析を停止中' :
+				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '' },
+		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote },
+		{ type: 'rename', state: renaming ? rename.waiting ? 'waiting' : 'running' : 'idle',
+			remaining: renameRemaining, note: renaming && rename.waiting ? '録画優先' : '' }
+	];
 	const recentTs = [];
 	for (const entry of recorded) {
 		const analysis = entry?.savedTsAnalysis;
@@ -4561,7 +4727,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		currentTs.recordedPath = row?.recorded || '';
 	}
 	// Use the already loaded ledger for HOVER; do not access TS files.
-	const ids = new Set([...queued.slice(0, 5), ...running, ...recentPostProcessing, ...recentTs, currentTs]
+	const ids = new Set([...visibleWaiting, ...active, ...recentPostProcessing, ...recentTs, currentTs]
 		.filter(item => item?.id !== null && item?.id !== undefined)
 		.map(item => String(item.id)));
 	const programs = {};
@@ -4576,24 +4742,19 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	}
 	return {
 		monitorVersion: 1, updatedAt: Date.now(),
-		queues: [
-			{ type: 'match', active: Boolean(matchLedgerProcess), pending: counts.match },
-			{ type: 'ffprobe', active: activeDurationProbes.size > 0 || manual.active?.type === 'ffprobe', pending: counts.ffprobe },
-			{ type: 'thumbnail', active: Boolean(thumbnail.active) || manual.active?.type === 'thumbnail' || Boolean(autoThumbnail.current),
-				pending: counts.thumbnail, remaining: autoThumbnail.remaining },
-			{ type: 'ts', active: Boolean(auto.current) || manual.active?.type === 'ts', pending: counts.ts,
-				remaining: auto.counts?.remaining || 0 }
-		],
-		running,
-		queuedTotal: counts.match + counts.ffprobe + counts.thumbnail + counts.ts,
-		waiting: queued.slice(0, 5),
+		queues: taskStatus,
+		running: active,
+		queuedTotal: grouped.length + waiting.length,
+		waiting: visibleWaiting,
 		completed: recentPostProcessing.slice(),
 		recentTs,
 		programs,
 		auto,
 		autoThumbnail,
 		currentTs,
-		folderImport: recordedMaintenance.folderImportStatus()
+		folderImport: importTask ? { id: importTask.id, all: importTask.all, phase: importTask.phase,
+			paused: importTask.paused, scanFailures: importTask.scanFailures, reasons: importTask.reasons } : null,
+		importProbeRetry: followUp.canRetryProbes === true
 	};
 }
 
@@ -4618,10 +4779,12 @@ function handleRecordedThumbnailRequest(request) {
 		if (request.action === 'state') return { version: 1, seriesRename: true, busy: isFolderOrganizing(),
 			job: recordedFolderApply.get(), pending: recordedFolderApply.pending() };
 		if (!['run', 'rename'].includes(request.action)) throw recordedThumbnailRequestError('invalid_request', 400, '振り分け操作が不正です。');
-		return { version: 1, job: recordedFolderApply.start(request.action, { requestId: request.requestId }) };
+		return { version: 1, job: recordedFolderApply.start(request.action, { requestId: request.requestId,
+			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
+			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined }) };
 	}
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
-		['state', 'monitor-status', 'import-status', 'import-cancel', 'folder-import-destinations',
+		['state', 'monitor-status', 'folder-import-destinations',
 			'folder-import-pause'].includes(request.maintenanceAction) : request?.action === 'status')) {
 		throw recordedThumbnailRequestError('folder_organize_busy', 409, '振り分け適用中です。完了後に再操作してください。');
 	}

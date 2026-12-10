@@ -17,7 +17,7 @@ import { createRecordedContextMenu } from '../components/recorded-context-menu.j
 import { subscribeMatchNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openRecordedFolderDialog } from '../components/recorded-folder-dialog.js';
-import { openTsFolderImportDialog } from '../components/ts-folder-import-dialog.js';
+import { bindTsImportStart } from '../services/ts-folder-import-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
 import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
@@ -229,7 +229,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
 	  cleanerButton.addEventListener('click', openCleanerDialog);
 	  toolbar.querySelector('.recorded-results-organize').addEventListener('click', openRecordedFolderDialog);
 
-  toolbar.querySelector('[data-ts-folder-import]').addEventListener('click', openTsFolderImportDialog);
+  bindTsImportStart(toolbar.querySelector('[data-ts-folder-import]'), actionFeedback);
 
   function isActive() {
     return active && page.isConnected;

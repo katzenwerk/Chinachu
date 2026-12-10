@@ -7,7 +7,9 @@ const TYPES = [
   ['match', 'match更新'],
   ['ffprobe', 'ffprobe'],
   ['thumbnail', 'サムネイル'],
-  ['ts', 'TS解析']
+  ['ts', 'TS解析'],
+  ['folder-import', 'TS取り込み'],
+  ['rename', 'ファイル一括リネーム']
 ];
 
 const SECTIONS = [
@@ -79,90 +81,57 @@ function dataTable(headers, rows, keys = []) {
 }
 function empty(message) { return node('p', 'postprocess-empty', message); }
 
-function renderTasks(data) {
-  const rows = (data.queues || []).map(item => {
-    const auto = data.auto || {};
-    const waiting = item.pending > 0 || item.type === 'ts' && auto.enabled && !auto.paused && item.remaining > 0 ||
-      item.type === 'thumbnail' && !data.autoThumbnail?.paused && item.remaining > 0;
-    const paused = item.type === 'ts' && auto.paused || item.type === 'thumbnail' && data.autoThumbnail?.paused;
-    const current = item.active ? status('running', '実行中') :
-      waiting ? status('waiting', '待機中') :
-      item.type === 'ts' && !auto.enabled ? status('idle', '無効') :
-      paused ? status('idle', '一時停止') : status('idle', '空き');
-    const note = item.type === 'ts'
-      ? `未解析残 ${number(item.remaining)}件（自動解析候補・キュー未投入）`
-      : item.type === 'thumbnail' && data.autoThumbnail ? `未生成 ${item.remaining === null ? '取得不能' : number(item.remaining) + '件'}（キュー未投入を含む）`
-      : item.type === 'match' ? '更新要求を集約' : '';
-    return [typeName(item.type), current, `${number(item.pending)}件`, note];
-  });
-  const keys = (data.queues || []).map(item => item.type);
-  if (data.folderImport) {
-    rows.push(folderImportRow(data.folderImport));
-    keys.push('folder-import');
-  }
-  if (!rows.length) return empty('状態を取得中です');
-  const box = node('div');
-  box.append(dataTable(['処理種別', '状態', '待機・進捗', '備考'], rows, keys));
-  const explanation = data.auto?.enabled === false ? '自動TS解析は無効です。' :
-    data.auto?.paused ? '自動TS解析は一時停止中です。' :
-    '録画や他の処理に支障がないときに、順次解析します。';
-  box.append(node('p', 'postprocess-muted',
-    `※ TS未解析残数は待機ジョブ数ではありません。${explanation}`));
-  return box;
+const TASK_STATES = { idle: '空き', running: '実行中', waiting: '待機中', held: '保留' };
+
+function actionButton(action, title, jobId) {
+  const button = node('button', 'button', title);
+  button.type = 'button';
+  button.dataset.folderImportAction = action;
+  if (jobId) button.dataset.jobId = jobId;
+  return button;
 }
 
-function folderImportRow(task) {
-  const labels = { scan: '一覧取得待ち・実行中', inspect: '番組を精査中', review: '登録可否を照合中',
-    approval: '登録確認待ち', register: '登録中', match: 'MATCH反映待ち', probe: '登録済み・ffprobe処理中',
-    complete: '登録工程終了', unavailable: '状態取得エラー' };
-  const state = task.ended ? '終了' : task.paused ? '停止中' : task.waiting ? '録画・後処理待ち' : labels[task.phase] || '状態不明';
-  const progress = node('div');
-  progress.append(node('div', '', `精査 ${number(task.inspected)} / ${task.total ?? '未確定'}件`));
-  progress.append(node('div', '', `登録可能 ${number(task.eligible)}件 ／ 保留 ${number(task.held)}件`));
-  progress.append(node('div', '', `登録済み ${number(task.registered)} / ${number(task.eligible)}件`));
-  const details = node('div');
-  if (task.folder) details.append(node('div', '', task.folder));
-  if (task.error) details.append(node('p', 'postprocess-error', task.error));
+function importControls(task, details) {
+  if (!task) return;
   const actions = node('div', 'postprocess-action-row');
-  const button = (action, title) => {
-    const element = node('button', 'button', title);
-    element.type = 'button';
-    element.dataset.folderImportAction = action;
-    element.dataset.jobId = task.id;
-    actions.append(element);
-  };
   if (task.id && task.phase !== 'complete') {
     if (task.paused) {
-      button('resume', '再開');
-      button('end', 'タスクを終了');
+      actions.append(actionButton('resume', '再開', task.id), actionButton('end', 'タスクを終了', task.id));
+    } else {
+      if (!task.all && task.phase === 'approval') actions.append(actionButton('approve', '登録可能な全件を登録', task.id));
+      actions.append(actionButton('pause', '停止', task.id));
     }
-    else {
-      if (task.phase === 'approval') button('approve', '登録可能な全件を登録');
-      button('pause', '停止');
-    }
-  } else if (task.id && !task.ended && task.probeRetryable > 0) {
-    button('resume', 'ffprobeを再試行');
   }
-  details.append(actions);
-  if (task.excluded || task.reasons?.length || ['match', 'probe', 'complete'].includes(task.phase)) {
+  if (actions.children.length) details.append(actions);
+  if (task.scanFailures || task.reasons?.length) {
     const more = node('details');
-    more.append(node('summary', '', '結果の内訳'));
-    if (task.excluded) more.append(node('p', '', `登録済みのため対象外 ${task.excluded}件`));
+    more.append(node('summary', '', '詳細'));
+    if (task.scanFailures) more.append(node('p', '', `到達不能 ${task.scanFailures}箇所`));
     for (const item of task.reasons || []) more.append(node('p', '', `${item.count}件 · ${item.reason}`));
-    if (task.registered) more.append(node('p', '',
-      `ffprobe済み ${number(task.probed)}件 ／ 再処理対象 ${number(task.probeRetryable)}件。サムネイルとTS解析は既存の自動処理に従います。`));
     details.append(more);
   }
-  return ['TSフォルダ取り込み', status(task.error ? 'failed' : task.phase === 'complete' ? 'complete' : 'waiting', state), progress, details];
+}
+
+function renderTasks(data) {
+  const queues = data.queues || [];
+  const rows = queues.map(item => {
+    const details = node('div', '', item.note);
+    if (item.type === 'folder-import') importControls(data.folderImport, details);
+    if ((item.type === 'ffprobe' && data.importProbeRetry) || (item.type === 'match' && item.retry)) {
+      const actions = node('div', 'postprocess-action-row');
+      actions.append(actionButton(item.type === 'match' ? 'retry-match' : 'retry-ffprobe', '再試行'));
+      details.append(actions);
+    }
+    return [typeName(item.type), status(item.state, TASK_STATES[item.state]),
+      item.remaining == null ? '—' : `${number(item.remaining)}件`, details];
+  });
+  return rows.length ? dataTable(['処理種別', '状態', '残件数', '備考'], rows, queues.map(item => item.type)) :
+    empty('状態を取得中です');
 }
 function renderAutoThumbnail(data) {
   const auto = data.autoThumbnail;
   if (!auto) return empty('Operatorが自動補完の状態表示に対応していません。');
   const box = node('div');
-  const labels = { running: '実行中', waiting: '待機中', complete: '完了', paused: '一時停止' };
-  box.append(status(auto.state === 'running' ? 'running' : auto.state === 'waiting' ? 'waiting' : 'idle', labels[auto.state] || '待機中'));
-  box.append(node('p', 'postprocess-muted', `未生成: ${auto.remaining === null ? '取得不能' : number(auto.remaining) + '件'}`));
-  if (auto.current) box.append(detailLink(auto.current.id, auto.current.title || auto.current.id, data.programs));
   if (auto.error) { const error = node('p', '', auto.error); error.setAttribute('role', 'alert'); box.append(error); }
   const control = node('button', 'button', auto.paused ? '再開' : '一時停止');
   control.type = 'button'; control.dataset.thumbnailAutoAction = auto.paused ? 'thumbnail-auto-resume' : 'thumbnail-auto-pause';
@@ -210,26 +179,35 @@ function renderCurrentTs(data) {
 function renderWaiting(data) {
   const running = (data.running || []).map(item => [
     status('running', '実行中'), typeName(item.type),
-    item.id ? detailLink(item.id, item.title || item.id, data.programs) : (item.title || '-'),
+    taskTarget(item, data),
     clock(item.startedAt)
   ]);
   const waiting = (data.waiting || []).map(item => [
-    status('waiting', '待機中'), typeName(item.type),
-    item.id ? detailLink(item.id, item.title || item.id, data.programs) : (item.title || '-'),
+    status(item.state || 'waiting', TASK_STATES[item.state || 'waiting']), typeName(item.type),
+    taskTarget(item, data),
     clock(item.queuedAt)
   ]);
   const rows = running.concat(waiting);
   if (!rows.length) return empty('実行中・待機中のタスクはありません。');
   const box = node('div');
   box.append(dataTable(['状態', '処理', '対象・内容', '開始／受付'], rows,
-    [...(data.running || []), ...(data.waiting || [])].map(item => `${item.type}:${item.id}:${item.startedAt || item.queuedAt}`)));
+    [...(data.running || []), ...(data.waiting || [])].map(item => `${item.type}:${item.id || item.file || item.title}:${item.startedAt || item.queuedAt}`)));
   if (number(data.queuedTotal) > waiting.length) {
     box.append(node('p', 'postprocess-muted',
-      `待機中のほか${number(data.queuedTotal) - waiting.length}件は省略しています。表示順は実行順を保証しません。`));
+      `ほか ${number(data.queuedTotal) - waiting.length}件を省略しています。`));
   }
   return box;
 }
+function taskTarget(item, data) {
+  const target = node('div');
+  target.append(item.id ? detailLink(item.id, item.title || item.id, data.programs) : node('span', '', item.title || '—'));
+  const detail = item.detail || item.note;
+  if (detail) target.append(node('div', 'postprocess-muted', detail));
+  return target;
+}
+
 function completedStatus(value) {
+  if (value === 'held') return status('held', '保留あり');
   return value === 'suspect' ? status('warning', '異常') :
     value === 'interrupted' ? status('idle', '中断') :
     value === 'failed' ? status('failed', '失敗') : status('complete', '完了');
@@ -238,11 +216,11 @@ function renderCompleted(data) {
   const rows = (data.completed || []).map(item => [
     clock(item.finishedAt),
     typeName(item.type),
-    item.id ? detailLink(item.id, item.title || item.id, data.programs) : (item.title || '-'),
+    taskTarget(item, data),
     elapsed(item.durationMs),
     completedStatus(item.status)
   ]);
-  return rows.length ? dataTable(['終了', '処理', '対象・内容', '所要', '結果'], rows,
+  return rows.length ? dataTable(['終了時刻', '処理種別', '対象・内容', '所要時間', '結果'], rows,
     (data.completed || []).map(item => `${item.type}:${item.id}:${item.finishedAt}`)) :
     empty('Operator起動後の完了履歴はまだありません。');
 }
@@ -331,7 +309,7 @@ export function renderPostprocessPage(container) {
       if (disposed) return;
       for (const [id, section] of sections) {
         // Retain unchanged rows and HOVER targets across the 5-second refresh.
-        const snapshot = id === 'tasks' ? [data.queues, data.auto?.enabled, data.auto?.paused, data.autoThumbnail?.paused, data.folderImport] :
+        const snapshot = id === 'tasks' ? [data.queues, data.folderImport, data.importProbeRetry] :
           id === 'thumbnails' ? [data.autoThumbnail, data.programs] :
           id === 'waiting' ? [data.running, data.waiting, data.queuedTotal, data.programs] :
           id === 'completed' ? [data.completed, data.programs] :

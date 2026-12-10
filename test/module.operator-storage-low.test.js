@@ -406,7 +406,7 @@ describe('Operator low-storage handling', function() {
 			require: name => { assert.strictEqual(name, './lib/match-detail-resolver'); return {}; },
 			recordedThumbnail: { summarizeMissing: () => { candidateChecks++; return { remaining: 1, candidate }; } }
 		});
-		vm.runInContext(source.slice(source.indexOf('function getAutoThumbnailSummary()'),
+		vm.runInContext(source.slice(source.indexOf('function getAutoThumbnailSummary('),
 			source.indexOf('function stopAutoIfRecordingLimitExceeded()')), thumbnailContext);
 		const enqueueStart = source.indexOf('\t\t\t\t\tif (generateThumbnailAfterClose');
 		assert.ok(enqueueStart !== -1);
