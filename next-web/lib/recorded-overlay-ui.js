@@ -32,10 +32,12 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
     name.textContent = programInfo.channelName;
     channel.append(name);
   }
-  const kind = document.createElement('span');
-  kind.className = 'program-live-label';
-  kind.textContent = programInfo.kind;
-  channel.append(kind);
+  if (programInfo.kind) {
+    const kind = document.createElement('span');
+    kind.className = 'program-live-label';
+    kind.textContent = programInfo.kind;
+    channel.append(kind);
+  }
   const title = document.createElement('div');
   title.className = 'program-live-program';
   title.textContent = programInfo.title;
@@ -66,7 +68,8 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
   const coarse = window.matchMedia('(pointer: coarse)');
   const portrait = window.matchMedia('(orientation: portrait)');
   const isPhone = () => mobile.matches && coarse.matches;
-  const isCompactPortrait = () => portrait.matches && narrow.matches;
+  const isDirect = () => stage.classList.contains('program-ts-direct');
+  const isCompactPortrait = () => portrait.matches && (isDirect() || narrow.matches);
   let timer = null, hovered = false, pressed = false;
   const disposers = [];
   const listen = (target, event, handler) => {
@@ -76,9 +79,10 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
   const show = () => {
     window.clearTimeout(timer);
     stage.classList.add('is-ui-visible');
-    if (isCompactPortrait()) return;
+    if (isCompactPortrait() && !isDirect()) return;
     timer = window.setTimeout(() => {
-      if (hovered || pressed || controls.querySelector(':focus-visible')) return;
+      if (pressed || picture.querySelector('.program-player-center :focus-visible')) return;
+      if (!isCompactPortrait() && (hovered || controls.querySelector(':focus-visible'))) return;
       stage.classList.remove('is-ui-visible');
     }, 3000);
   };
@@ -86,7 +90,8 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
     const outside = isCompactPortrait();
     stage.classList.toggle('is-touch-live', isPhone());
     stage.classList.toggle('is-portrait-live', outside);
-    if (outside) stage.append(chrome); else picture.append(chrome);
+    const parent = outside || isDirect() ? stage : picture;
+    if (chrome.parentElement !== parent) parent.append(chrome);
     hovered = false;
     pressed = false;
     show();
@@ -94,6 +99,9 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
   for (const media of [mobile, coarse, portrait, narrow]) listen(media, 'change', layout);
   for (const event of ['pointermove', 'pointerdown', 'keydown']) listen(stage, event, show);
   for (const event of ['focusin', 'focusout']) listen(controls, event, show);
+  for (const event of ['focusin', 'focusout']) listen(picture, event, event => {
+    if (isDirect() && event.target.closest('.program-player-center')) show();
+  });
   for (const button of buttons.children) {
     listen(button, 'pointerenter', event => {
       if (event.pointerType !== 'mouse' || isPhone()) return;
@@ -106,13 +114,18 @@ export function mountRecordedOverlayUi({ stage, picture, controls, captionsButto
       show();
     });
   }
-  listen(controls, 'pointerdown', () => { pressed = true; show(); });
+  const press = () => { pressed = true; show(); };
+  listen(controls, 'pointerdown', press);
+  listen(picture, 'pointerdown', event => {
+    if (isDirect() && event.target.closest('.program-player-center')) press();
+  });
   const release = () => { if (pressed) { pressed = false; show(); } };
   listen(window, 'pointerup', release);
   listen(window, 'pointercancel', release);
   listen(closeButton, 'click', onClose);
   layout();
   return {
+    layout,
     show,
     destroy() {
       window.clearTimeout(timer);

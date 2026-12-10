@@ -1,6 +1,7 @@
 import { loadResource } from './api-client.js';
 import { createLiveProgramController } from './live-program-controller.js';
 import { subscribeScheduleNotifications } from './realtime-client.js';
+import { isDesktopNonSafariEnvironment, isIPhoneOrIPad } from '../lib/player-device.js';
 
 const livePlayerModuleUrl = new URL('../lib/live-player.js', import.meta.url).href;
 const recordedPlayerModuleUrl = new URL('../lib/recorded-player.js', import.meta.url).href;
@@ -17,18 +18,7 @@ export function recordedPlaybackErrorText(error) {
 
 export function isRecordedCompatPlaybackAvailable(nav = typeof navigator === 'undefined' ? null : navigator) {
   if (!nav) return false;
-  const userAgent = String(nav.userAgent || '');
-  const vendor = String(nav.vendor || '');
-  const userAgentData = nav.userAgentData || null;
-  const platform = String(userAgentData?.platform || nav.platform || '');
-  const mobileOrTv = userAgentData?.mobile === true ||
-    /(?:Android|Mobile|Silk|Kindle|KF[A-Z0-9]+|AFT[A-Z0-9]*|Smart-?TV|SMART-TV|HbbTV|Tizen|Web0S|WebOS|NetCast)/i.test(userAgent);
-  if (mobileOrTv) return true;
-  const safari = /Safari\//.test(userAgent) && /Apple Computer/i.test(vendor) &&
-    !/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|FxiOS|Firefox)/i.test(userAgent);
-  if (safari) return true;
-  return !(/(?:Windows|Win32|Win64|MacIntel|macOS|Linux|Chrome OS)/i.test(platform) ||
-    /(?:Windows NT|Macintosh|X11|CrOS)/i.test(userAgent));
+  return isIPhoneOrIPad(nav) || !isDesktopNonSafariEnvironment(nav);
 }
 
 export function closeActiveLiveOverlay() {
@@ -118,7 +108,8 @@ export async function openRecordedPlaybackOverlay(model) {
     if (event.target === overlay) close();
   };
   const closeFromKeyboard = event => {
-    if (event.key === 'Escape' && !document.fullscreenElement) close();
+    if (event.key === 'Escape' && !document.fullscreenElement &&
+        !frame.querySelector('.program-ts-direct.program-ts-expanded')) close();
   };
   overlay.addEventListener('click', closeFromBackdrop);
   overlay.addEventListener('keydown', closeFromKeyboard);
@@ -139,12 +130,13 @@ export async function openRecordedPlaybackOverlay(model) {
       channelLogoUrl: model.channelLogoUrl || (model.channel?.id && model.channel.hasLogoData === true
         ? `/api/channel/${encodeURIComponent(model.channel.id)}/logo.png` : null),
       detail: model.detail || model.description || '',
-      kind: model.chase ? '追っかけ' : '録画済み'
+      kind: model.chase ? '追っかけ' : ''
     },
     onClose: close,
     statusElement: status,
     chaseStatusUrl,
     startSeconds: model.chase ? 0 : model.startSeconds,
+    directRecordedId: !model.chase && isIPhoneOrIPad(window.navigator) ? model.recordedId : undefined,
     compatUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
     compatHlsUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
     onStatus: text => { if (!closed) status.textContent = text; },
@@ -169,6 +161,8 @@ export async function mountRecordedPlayback(frame, model, { mode = 'standard', o
   const module = await import(recordedPlayerModuleUrl);
   const encodedId = encodeURIComponent(model.recordedId);
   const player = module.createRecordedPlayer(frame, {
+    directRecordedId: isIPhoneOrIPad(window.navigator) ? model.recordedId : undefined,
+    startSeconds: model.startSeconds,
     compatUrl: `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
     compatHlsUrl: `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
     onEnded: typeof onEnded === 'function' ? onEnded : () => {},

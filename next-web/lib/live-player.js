@@ -1,26 +1,12 @@
 import { Mpeg2TsPlayer } from './mpeg2toh264/index.js';
-import { Controller, MPEGTSFeeder, SVGDOMRenderer } from './mpeg2toh264/aribb24.js';
+import { DirectPlayback } from './ffmpeg-direct/playback.js';
+import { createDirectPlayButton, createDirectVolumeControls } from './direct-playback-controls.js';
 import { loadCaptionPreference, saveCaptionPreference } from './player-caption-preference.js';
+import { createPlayerCaptions } from './player-captions.js';
+import { isDesktopNonSafariEnvironment, isIPhoneOrIPad } from './player-device.js';
 import { MOBILE_QUERY } from '../components/mobile-layout.js';
 import { setControlLabel } from './player-control-icons.js';
-
-function isDesktopNonSafariEnvironment(nav) {
-	if (!nav) return false;
-	const userAgent = String(nav.userAgent || '');
-	const vendor = String(nav.vendor || '');
-	const userAgentData = nav.userAgentData || null;
-	const platform = String(userAgentData && userAgentData.platform || nav.platform || '');
-	const mobileOrTv = userAgentData && userAgentData.mobile === true ||
-		/(?:Android|Mobile|Silk|Kindle|KF[A-Z0-9]+|AFT[A-Z0-9]*|Smart-?TV|SMART-TV|HbbTV|Tizen|Web0S|WebOS|NetCast)/i.test(userAgent);
-	if (mobileOrTv) return false;
-
-	const safari = /Safari\//.test(userAgent) && /Apple Computer/i.test(vendor) &&
-		!/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|FxiOS|Firefox)/i.test(userAgent);
-	if (safari) return false;
-
-	return /(?:Windows|Win32|Win64|MacIntel|macOS|Linux|Chrome OS)/i.test(platform) ||
-		/(?:Windows NT|Macintosh|X11|CrOS)/i.test(userAgent);
-}
+import { closeCompatHlsSession, isStageFullscreen, openCompatHlsSession, setCaptionsButtonState, setFullscreenButtonState, supportsNativeHls as canPlayNativeHls, toggleStageFullscreen } from './player-common.js';
 
 /** Open the shared live overlay for a schedule channel and resolve its programme from the latest schedule. */
 export function openChannelLiveOverlay(channel, { onClose, getSchedule, apiBaseUrl } = {}) {
@@ -135,9 +121,8 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 	const compatButton = document.createElement('button');
 	compatButton.type = 'button';
 	setControlLabel(compatButton, 'FFmpeg互換再生', 'film');
-	const desktopNonSafari = isDesktopNonSafariEnvironment(
-		typeof navigator === 'undefined' ? null : navigator
-	);
+	const preferDirect = isIPhoneOrIPad(window.navigator);
+	const desktopNonSafari = !preferDirect && isDesktopNonSafariEnvironment(window.navigator);
 	compatButton.hidden = desktopNonSafari;
 	const closeButton = document.createElement('button');
 	closeButton.type = 'button';
@@ -158,12 +143,11 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 	overlay.append(panel);
 	document.body.append(overlay);
 
-	const player = new Mpeg2TsPlayer(video, {
-		mediaSource: 'auto', oversample: 2, recoveryInterval: 24,
-		splitFieldSamples: true
-	});
+	let player = null;
+	let direct = null;
+	let directClosing = null;
+	let directControls = [];
 	let destroyed = false;
-	let playerDestroyed = false;
 	let playbackMode = 'mpeg2toh264';
 	let hlsCloseUrl = null;
 	let captionsEnabled = loadCaptionPreference();
@@ -180,11 +164,13 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 	const showChrome = () => {
 		window.clearTimeout(chromeTimer);
 		stage.classList.add('is-ui-visible');
-		if (isCompactPortrait()) return;
+		if (isCompactPortrait() && !direct) return;
 		chromeTimer = window.setTimeout(() => {
 			chromeTimer = null;
 			const focused = isPhone() ? controls.querySelector(':focus-visible') : mouseUi.matches ? chrome.querySelector(':focus-visible') : chrome.contains(document.activeElement);
-			if ((!isPhone() && !desktopUi.matches && descriptionPinned) || controlsHovered || controlsPressed || focused) return;
+			if (controlsPressed) return;
+			const pinned = !isPhone() && !desktopUi.matches && descriptionPinned;
+			if (!isCompactPortrait() && (pinned || controlsHovered || focused)) return;
 			stage.classList.remove('is-ui-visible');
 		}, 3000);
 	};
@@ -215,8 +201,8 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		controlsPressed = false;
 		updateDescription();
 	};
-	const pressControls = () => {
-		if (!isPhone()) return;
+	const pressControls = event => {
+		if (!isPhone() && event.currentTarget === controls) return;
 		controlsPressed = true;
 		showChrome();
 	};
@@ -237,11 +223,8 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		controlsHovered = false;
 		showChrome();
 	};
-	const entries = [];
-	const feed = event => {
-		const { data, pts } = event.detail;
-		if (pts !== null) entries.forEach(entry => entry.feeder.feedB24(data, pts));
-	};
+	const captions = createPlayerCaptions(picture);
+	const { feed } = captions;
 	const failed = event => {
 		if (!destroyed) status.textContent = 'ライブ映像を読み込めませんでした: ' + event.detail.error.message;
 	};
@@ -252,8 +235,7 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		}
 	};
 	const fullscreenChanged = () => {
-		const fullscreen = document.fullscreenElement === stage || stage.classList.contains('program-live-expanded');
-		setControlLabel(fullscreenButton, fullscreen ? '全画面を終了' : '全画面', fullscreen ? 'minimize' : 'maximize');
+		setFullscreenButtonState(fullscreenButton, isStageFullscreen(stage, 'program-live-expanded'));
 		showChrome();
 	};
 	const keydown = event => {
@@ -272,27 +254,38 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 	};
 	const setCaptionEnabled = enabled => {
 		captionsEnabled = enabled;
-		for (const { type, controller, overlay: captionOverlay } of entries) {
-			if (type !== 'Caption') continue;
-			if (enabled) {
-				captionOverlay.style.removeProperty('display');
-				controller.show();
-			} else {
-				controller.hide();
-				captionOverlay.style.display = 'none';
-			}
-		}
-		setControlLabel(captionsButton, enabled ? '字幕を隠す' : '字幕を表示', enabled ? 'captions' : 'captions-off');
-		captionsButton.setAttribute('aria-pressed', String(enabled));
+		captions.setEnabled(enabled);
+		setCaptionsButtonState(captionsButton, enabled);
 	};
 	const closeHlsSession = () => {
 		if (!hlsCloseUrl) return;
 		const target = hlsCloseUrl;
 		hlsCloseUrl = null;
-		if (typeof window.fetch === 'function') {
-			window.fetch(target, { method: 'DELETE', keepalive: true }).catch(() => {});
-		}
+		closeCompatHlsSession(target);
 	};
+	function releasePlayback() {
+		captions.dispose();
+		if (player) {
+			player.removeEventListener('private_stream_1', feed);
+			player.removeEventListener('private_stream_2', feed);
+			player.removeEventListener('error', failed);
+			player.destroy();
+			player = null;
+		}
+		if (direct) {
+			const previous = direct;
+			direct = null;
+			directClosing = previous.destroy();
+			previous.canvas.remove();
+			for (const control of directControls.splice(0)) control.remove();
+			stage.classList.remove('program-live-direct', 'is-direct-paused');
+			stage.style.removeProperty('--program-live-aspect');
+			video.hidden = false;
+			if (!destroyed) syncLayout();
+		}
+		return directClosing;
+	}
+
 	function close() {
 		if (destroyed) return;
 		destroyed = true;
@@ -306,9 +299,6 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 			window.cancelAnimationFrame(progressFrame);
 			progressFrame = null;
 		}
-		player.removeEventListener('private_stream_1', feed);
-		player.removeEventListener('private_stream_2', feed);
-		player.removeEventListener('error', failed);
 		video.removeEventListener('error', nativeMediaFailed);
 		document.removeEventListener('fullscreenchange', fullscreenChanged);
 		document.removeEventListener('keydown', keydown);
@@ -333,18 +323,7 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 			target.removeEventListener('pointerenter', enterControls);
 			target.removeEventListener('pointerleave', leaveControls);
 		}
-		for (const { controller, feeder, renderer } of entries) {
-			controller.hide();
-			controller.detachMedia();
-			controller.detachFeeder();
-			controller.detachRenderer(renderer);
-			feeder.destroy();
-			renderer.destroy();
-		}
-		if (!playerDestroyed) {
-			playerDestroyed = true;
-			player.destroy();
-		}
+		releasePlayback();
 		if (document.fullscreenElement === stage) document.exitFullscreen().catch(() => {});
 		stage.classList.remove('program-live-expanded');
 		overlay.remove();
@@ -353,41 +332,26 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 	async function startCompatPlayback() {
 		if (destroyed || playbackMode === 'ffmpeg' || desktopNonSafari) return;
 		playbackMode = 'ffmpeg';
-		player.removeEventListener('private_stream_1', feed);
-		player.removeEventListener('private_stream_2', feed);
-		player.removeEventListener('error', failed);
+		const closing = releasePlayback();
 		video.addEventListener('error', nativeMediaFailed);
-		for (const { controller, feeder, renderer } of entries.splice(0)) {
-			controller.hide();
-			controller.detachMedia();
-			controller.detachFeeder();
-			controller.detachRenderer(renderer);
-			feeder.destroy();
-			renderer.destroy();
-		}
-		playerDestroyed = true;
-		player.destroy();
 		compatButton.disabled = true;
 		setControlLabel(compatButton, 'FFmpeg互換再生中', 'film');
-		const supportsNativeHls = typeof video.canPlayType === 'function' &&
-			video.canPlayType('application/vnd.apple.mpegurl') !== '';
+		const supportsNativeHls = canPlayNativeHls(video);
 		status.textContent = supportsNativeHls ?
 			'FFmpeg互換HLSを準備中…（ARIB字幕・文字スーパーなし）' :
 			'FFmpeg互換再生中（ARIB字幕・文字スーパーなし）';
+		if (closing) await closing;
+		if (destroyed) return;
 		if (supportsNativeHls && typeof window.fetch === 'function') {
 			try {
-				const createUrl = apiUrl('channel/' + encodeURIComponent(channelId) + '/watch-hls.json?profile=compat');
-				const result = await window.fetch(createUrl.href, { credentials: 'same-origin' });
-				if (!result.ok) throw new Error('HTTP ' + result.status);
-				const session = await result.json();
-				const playlistUrl = new URL(session.playlist, createUrl);
-				const closeUrl = new URL(session.close, createUrl);
+				const { playlistUrl, closeUrl } = await openCompatHlsSession(
+					apiUrl('channel/' + encodeURIComponent(channelId) + '/watch-hls.json?profile=compat'));
 				if (destroyed || playbackMode !== 'ffmpeg') {
-					window.fetch(closeUrl.href, { method: 'DELETE', keepalive: true }).catch(() => {});
+					closeCompatHlsSession(closeUrl);
 					return;
 				}
-				hlsCloseUrl = closeUrl.href;
-				video.src = playlistUrl.href;
+				hlsCloseUrl = closeUrl;
+				video.src = playlistUrl;
 				status.textContent = 'FFmpeg互換HLS再生中（ARIB字幕・文字スーパーなし）';
 			} catch (error) {
 				if (!destroyed) status.textContent = 'FFmpeg互換HLSを開始できませんでした: ' + error.message;
@@ -405,19 +369,7 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		saveCaptionPreference(captionsEnabled);
 	}
 	async function toggleFullscreen() {
-		if (document.fullscreenElement === stage) {
-			await document.exitFullscreen().catch(() => {});
-		} else if (stage.classList.contains('program-live-expanded')) {
-			stage.classList.remove('program-live-expanded');
-		} else if (typeof stage.requestFullscreen === 'function') {
-			try {
-				await stage.requestFullscreen();
-			} catch (_) {
-				if (!destroyed) stage.classList.add('program-live-expanded');
-			}
-		} else {
-			stage.classList.add('program-live-expanded');
-		}
+		await toggleStageFullscreen(stage, 'program-live-expanded', () => !destroyed);
 		fullscreenChanged();
 	}
 	overlay.addEventListener('keydown', keydown);
@@ -551,46 +503,97 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		overlay.focus();
 	}
 
-	try {
-		for (const type of ['Caption', 'Superimpose']) {
-			const feeder = new MPEGTSFeeder({ recieve: { type }, tokenizer: {}, offset: {} });
-			const renderer = new SVGDOMRenderer();
-			const controller = new Controller();
-			const entry = { type, feeder, renderer, controller };
-			entries.push(entry);
-			controller.attachFeeder(feeder);
-			controller.attachRenderer(renderer);
-			controller.attachMedia(video, picture);
-			entry.overlay = picture.lastElementChild;
-			entry.overlay.setAttribute('preserveAspectRatio', 'none');
-		}
-		setCaptionEnabled(captionsEnabled);
-		syncLayout();
-	} catch (error) {
-		close();
-		throw error;
-	}
-	player.addEventListener('private_stream_1', feed);
-	player.addEventListener('private_stream_2', feed);
-	player.addEventListener('error', failed);
-	status.textContent = 'ライブ映像を接続しています…';
 	const url = apiUrl('channel/' + encodeURIComponent(channelId) + '/watch.m2ts').href;
-	let loading;
+	function loadNative(loadingText = 'ライブ映像を接続しています…') {
+		playbackMode = 'mpeg2toh264';
+		player = new Mpeg2TsPlayer(video, {
+			mediaSource: 'auto', oversample: 2, recoveryInterval: 24,
+			splitFieldSamples: true
+		});
+		captions.attach(video);
+		setCaptionEnabled(captionsEnabled);
+		player.addEventListener('private_stream_1', feed);
+		player.addEventListener('private_stream_2', feed);
+		player.addEventListener('error', failed);
+		status.textContent = loadingText;
+		Promise.resolve(player.load(url)).then(() => {
+			if (destroyed || playbackMode !== 'mpeg2toh264') return;
+			status.textContent = '';
+			return video.play().catch(() => {
+				if (!destroyed && playbackMode === 'mpeg2toh264') status.textContent = '再生ボタンを押してください';
+			});
+		}).catch(error => {
+			if (!destroyed && playbackMode === 'mpeg2toh264') status.textContent = 'ライブ映像を読み込めませんでした: ' + error.message;
+		});
+	}
+
+	async function switchToNative(playback) {
+		if (destroyed || direct !== playback) return;
+		playbackMode = 'mpeg2toh264';
+		const closing = releasePlayback();
+		const loadingText = '従来のプレイヤーでライブ映像を接続しています…';
+		status.textContent = loadingText;
+		try {
+			if (closing) await closing;
+			if (!destroyed && playbackMode === 'mpeg2toh264') loadNative(loadingText);
+		} catch (error) {
+			releasePlayback();
+			status.textContent = 'ライブ映像を読み込めませんでした: ' + error.message;
+		}
+	}
+
+	function loadDirect() {
+		const canvas = document.createElement('canvas');
+		canvas.className = 'program-ts-canvas';
+		canvas.setAttribute('aria-label', 'LIVE映像');
+		const playback = new DirectPlayback(canvas);
+		direct = playback;
+		playbackMode = 'direct';
+		picture.prepend(canvas);
+		video.hidden = true;
+		stage.classList.add('program-live-direct');
+		captions.attachDirect(playback);
+		setCaptionEnabled(captionsEnabled);
+		const center = document.createElement('div');
+		center.className = 'program-player-center';
+		center.append(createDirectPlayButton(playback, paused => {
+			if (direct !== playback) return;
+			stage.classList.toggle('is-direct-paused', paused);
+			showChrome();
+		}));
+		center.addEventListener('focusin', showChrome);
+		center.addEventListener('focusout', showChrome);
+		center.addEventListener('pointerdown', pressControls);
+		picture.append(center);
+		const sound = document.createElement('div');
+		sound.className = 'program-ts-transport';
+		sound.append(...createDirectVolumeControls(playback));
+		buttonGroup.after(sound);
+		directControls = [center, sound];
+		playback.addEventListener('resize', () => {
+			stage.style.setProperty('--program-live-aspect', String(playback.aspect));
+		});
+		playback.addEventListener('status', event => { status.textContent = event.detail; });
+		playback.addEventListener('error', () => { void switchToNative(playback); });
+		status.textContent = 'ライブ映像を接続しています…';
+		playback.loadLive(url);
+		playback.play().catch(() => {
+			if (!destroyed && direct === playback) status.textContent = '再生ボタンを押してください';
+		});
+	}
+
 	try {
-		loading = player.load(url);
+		syncLayout();
+		if (preferDirect) {
+			try { loadDirect(); }
+			catch (_) {
+				releasePlayback();
+				loadNative('従来のプレイヤーでライブ映像を接続しています…');
+			}
+		} else loadNative();
 	} catch (error) {
 		close();
 		throw error;
 	}
-	Promise.resolve(loading).then(() => {
-		if (destroyed || playbackMode !== 'mpeg2toh264') return;
-		status.textContent = '';
-		return video.play().catch(() => {
-			if (!destroyed && playbackMode === 'mpeg2toh264') status.textContent = '再生ボタンを押してください';
-		});
-	}).catch(error => {
-		if (!destroyed && playbackMode === 'mpeg2toh264') status.textContent = 'ライブ映像を読み込めませんでした: ' + error.message;
-	});
-
-	return { close, player, overlay, stage, video, setCaptionEnabled, setProgramInfo };
+	return { close, get player() { return direct || player; }, overlay, stage, video, setCaptionEnabled, setProgramInfo };
 }

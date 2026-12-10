@@ -1,31 +1,25 @@
 // WUI adapter. Conversion, Range seeking and ManagedMediaSource are upstream's.
 import { Mpeg2TsPlayer } from './mpeg2toh264/index.js';
-import { Controller, MPEGTSFeeder, SVGDOMRenderer } from './mpeg2toh264/aribb24.js';
 import { loadCaptionPreference, saveCaptionPreference } from './player-caption-preference.js';
+import { createPlayerCaptions } from './player-captions.js';
+import { createDirectPlayButton, createDirectVolumeControls } from './direct-playback-controls.js';
 import { setControlLabel } from './player-control-icons.js';
 import { mountRecordedOverlayUi } from './recorded-overlay-ui.js';
+import { DirectPlayback } from './ffmpeg-direct/playback.js';
+import { isDesktopNonSafariEnvironment } from './player-device.js';
+import { closeCompatHlsSession, isStageFullscreen, openCompatHlsSession, setCaptionsButtonState, setFullscreenButtonState, supportsNativeHls as canPlayNativeHls, toggleStageFullscreen } from './player-common.js';
 
 const SEEK_SECONDS = 15;
 
-function isDesktopNonSafariEnvironment(nav) {
-	if (!nav) return false;
-	const userAgent = String(nav.userAgent || '');
-	const vendor = String(nav.vendor || '');
-	const userAgentData = nav.userAgentData || null;
-	const platform = String(userAgentData && userAgentData.platform || nav.platform || '');
-	const mobileOrTv = userAgentData && userAgentData.mobile === true ||
-		/(?:Android|Mobile|Silk|Kindle|KF[A-Z0-9]+|AFT[A-Z0-9]*|Smart-?TV|SMART-TV|HbbTV|Tizen|Web0S|WebOS|NetCast)/i.test(userAgent);
-	if (mobileOrTv) return false;
-
-	const safari = /Safari\//.test(userAgent) && /Apple Computer/i.test(vendor) &&
-		!/(?:Chrome|Chromium|CriOS|Edg|EdgiOS|OPR|FxiOS|Firefox)/i.test(userAgent);
-	if (safari) return false;
-
-	return /(?:Windows|Win32|Win64|MacIntel|macOS|Linux|Chrome OS)/i.test(platform) ||
-		/(?:Windows NT|Macintosh|X11|CrOS)/i.test(userAgent);
+function formatPlaybackTime(seconds) {
+	const whole = Math.floor(seconds);
+	const minutes = Math.floor(whole / 60);
+	const rest = String(whole % 60).padStart(2, '0');
+	return minutes < 60 ? `${minutes}:${rest}` :
+		`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${rest}`;
 }
 
-export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, onStatus = () => {}, programInfo = {}, onClose = () => {}, statusElement = null }) {
+export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, directRecordedId, onStatus = () => {}, programInfo = {}, onClose = () => {}, statusElement = null }) {
 	const independent = frame.classList.contains('recorded-playback-frame');
 	const labelControl = (button, label, icon) => {
 		if (independent) setControlLabel(button, label, icon);
@@ -89,7 +83,7 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 	const compatButton = document.createElement('button');
 	compatButton.type = 'button';
 	labelControl(compatButton, 'FFmpeg互換再生', 'film');
-	const desktopNonSafari = isDesktopNonSafariEnvironment(
+	const desktopNonSafari = !directRecordedId && isDesktopNonSafariEnvironment(
 		typeof navigator === 'undefined' ? null : navigator
 	);
 	compatButton.hidden = desktopNonSafari || (!compatUrl && !compatHlsUrl);
@@ -101,14 +95,16 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 	stage.append(controls);
 	frame.append(stage);
 
-	const player = new Mpeg2TsPlayer(video, {
-		mediaSource: 'auto', oversample: 2, recoveryInterval: 24,
-		splitFieldSamples: true, chaseStatusUrl
-	});
+	let player = null;
+	let direct = null;
+	let directControls = [];
+	const directPositionKey = directRecordedId ? 'chinachu:recorded-position:' + directRecordedId : null;
+	let savedAt = -Infinity;
+	let nativeStartSeconds = startSeconds;
 	let destroyed = false;
 	let overlayUi = null;
 	const applyPlaybackRate = () => {
-		if (!speedSelect || destroyed) return;
+		if (!speedSelect || destroyed || direct) return;
 		const rate = Number(speedSelect.value);
 		video.preservesPitch = true;
 		// load() restores playbackRate from defaultPlaybackRate during source changes.
@@ -124,7 +120,8 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 	let pendingRestore = null;
 	let cancelInitialSeek = null;
 	function seekInitialPosition() {
-		if (chaseStatusUrl || !Number.isFinite(startSeconds) || startSeconds <= 0) return Promise.resolve();
+		if (chaseStatusUrl || !Number.isFinite(nativeStartSeconds) || nativeStartSeconds <= 0) return Promise.resolve();
+		const target = nativeStartSeconds;
 		return new Promise((resolve, reject) => {
 			let applied = false;
 			const finish = error => {
@@ -138,16 +135,16 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 			const apply = () => {
 				if (destroyed || playerDestroyed) return finish();
 				if (applied) {
-					if (!video.seeking && video.readyState >= 2 && video.currentTime >= startSeconds) finish();
+					if (!video.seeking && video.readyState >= 2 && video.currentTime >= target) finish();
 					return;
 				}
 				if (player.duration === null || video.readyState < 1) return;
 				// A shortened recording cannot contain the requested episode.
-				if (startSeconds >= player.duration) return finish();
+				if (target >= player.duration) return finish();
 				for (let index = 0; index < video.seekable.length; index++) {
-					if (startSeconds < video.seekable.start(index) || startSeconds > video.seekable.end(index)) continue;
+					if (target < video.seekable.start(index) || target > video.seekable.end(index)) continue;
 					applied = true;
-					try { video.currentTime = startSeconds; }
+					try { video.currentTime = target; }
 					catch (error) { finish(error); }
 					return;
 				}
@@ -172,19 +169,14 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		status.textContent = text;
 		onStatus(text);
 	};
-	const entries = [];
-	// Same feeder/controller/renderer wiring as packages/demo/src/demo.ts.
-	const feed = event => {
-		const { data, pts } = event.detail;
-		if (pts !== null) entries.forEach(entry => entry.feeder.feedB24(data, pts));
-	};
+	const captions = createPlayerCaptions(picture);
+	const { feed } = captions;
 	const fullscreenChanged = () => {
-		const fullscreen = document.fullscreenElement === stage || stage.classList.contains('program-ts-expanded');
-		labelControl(fullscreenButton, fullscreen ? '全画面を終了' : '全画面', fullscreen ? 'minimize' : 'maximize');
+		setFullscreenButtonState(fullscreenButton, isStageFullscreen(stage, 'program-ts-expanded'), labelControl);
 		overlayUi?.show();
 	};
 	const escape = event => {
-		if (event.key === 'Escape') {
+		if (event.key === 'Escape' && stage.classList.contains('program-ts-expanded')) {
 			stage.classList.remove('program-ts-expanded');
 			fullscreenChanged();
 		}
@@ -193,9 +185,7 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		if (!hlsCloseUrl) return;
 		const target = hlsCloseUrl;
 		hlsCloseUrl = null;
-		if (typeof window.fetch === 'function') {
-			window.fetch(target, { method: 'DELETE', keepalive: true }).catch(() => {});
-		}
+		closeCompatHlsSession(target);
 	}
 	const ended = () => {
 		closeHlsSession();
@@ -214,7 +204,7 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 	};
 	const mediaFailed = () => {
 		// The chase watchdog owns the recovery deadline, including native stalls.
-		if (chaseStatusUrl) return;
+		if (chaseStatusUrl || destroyed || direct) return;
 		const mediaError = video.error;
 		const details = [
 			mediaError ? 'code=' + mediaError.code : 'code=unknown',
@@ -229,24 +219,19 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		if (playerDestroyed) return;
 		playerDestroyed = true;
 		cancelInitialSeek?.();
-		player.removeEventListener('private_stream_1', feed);
-		player.removeEventListener('private_stream_2', feed);
-		player.removeEventListener('error', failed);
-		player.removeEventListener('chase', chaseState);
-		if (pendingRestore) {
-			player.removeEventListener('seekable', pendingRestore);
-			video.removeEventListener('loadedmetadata', pendingRestore);
+		if (player) {
+			player.removeEventListener('private_stream_1', feed);
+			player.removeEventListener('private_stream_2', feed);
+			player.removeEventListener('error', failed);
+			player.removeEventListener('chase', chaseState);
+			if (pendingRestore) {
+				player.removeEventListener('seekable', pendingRestore);
+				video.removeEventListener('loadedmetadata', pendingRestore);
+			}
+			player.destroy();
 		}
 		pendingRestore = null;
-		for (const { controller, feeder, renderer } of entries.splice(0)) {
-			controller.hide();
-			controller.detachMedia();
-			controller.detachFeeder();
-			controller.detachRenderer(renderer);
-			feeder.destroy();
-			renderer.destroy();
-		}
-		player.destroy();
+		captions.dispose();
 	};
 	const startCompatPlayback = async (required = false) => {
 		if (destroyed || playerDestroyed) return;
@@ -254,28 +239,24 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 			if (required) throw new Error('このブラウザではFFmpeg互換再生を利用できません');
 			return;
 		}
+		const compatStart = direct ? direct.currentTime : 0;
+		disposeDirect();
 		disposeMpegPlayer();
 		compatButton.disabled = true;
 		labelControl(compatButton, 'FFmpeg互換再生中', 'film');
-		const supportsNativeHls = typeof video.canPlayType === 'function' &&
-			video.canPlayType('application/vnd.apple.mpegurl') !== '';
+		const supportsNativeHls = canPlayNativeHls(video);
 		status.textContent = supportsNativeHls && compatHlsUrl ?
 			'FFmpeg互換HLSを準備中…（ARIB字幕・文字スーパーなし）' :
 			'FFmpeg互換映像を読み込み中…（ARIB字幕・文字スーパーなし）';
 		if (supportsNativeHls && compatHlsUrl && typeof window.fetch === 'function') {
 			try {
-				const createUrl = new URL(compatHlsUrl, document.baseURI);
-				const result = await window.fetch(createUrl.href, { credentials: 'same-origin' });
-				if (!result.ok) throw new Error('HTTP ' + result.status);
-				const session = await result.json();
-				const playlistUrl = new URL(session.playlist, createUrl);
-				const closeUrl = new URL(session.close, createUrl);
+				const { playlistUrl, closeUrl } = await openCompatHlsSession(compatHlsUrl);
 				if (destroyed) {
-					window.fetch(closeUrl.href, { method: 'DELETE', keepalive: true }).catch(() => {});
+					closeCompatHlsSession(closeUrl);
 					return;
 				}
-				hlsCloseUrl = closeUrl.href;
-				video.src = playlistUrl.href;
+				hlsCloseUrl = closeUrl;
+				video.src = playlistUrl;
 				status.textContent = 'FFmpeg互換HLS再生中（ARIB字幕・文字スーパーなし）';
 			} catch (error) {
 				if (!destroyed) onError(new Error('FFmpeg互換HLSを開始できませんでした: ' + error.message));
@@ -286,6 +267,13 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		} else {
 			onError(new Error('このブラウザではFFmpeg互換再生を利用できません'));
 			return;
+		}
+		if (compatStart > 0) {
+			video.addEventListener('loadedmetadata', () => {
+				if (!destroyed && Number.isFinite(video.duration) && compatStart < video.duration) {
+					video.currentTime = compatStart;
+				}
+			}, { once: true });
 		}
 		video.load();
 		Promise.resolve(video.play()).then(() => {
@@ -306,10 +294,10 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		// Leave the native timeline so arrows use the existing 15-second shortcut.
 		if (!destroyed && document.activeElement === video) focusPicture();
 	};
-	const updatePlayOverlay = () => { playOverlay.hidden = useNativePlayControls || !video.paused; };
+	const updatePlayOverlay = () => { playOverlay.hidden = Boolean(direct) || useNativePlayControls || !video.paused; };
 	const playFromOverlay = () => {
 		try {
-			Promise.resolve(video.play()).then(() => {
+			Promise.resolve((direct || video).play()).then(() => {
 				if (!destroyed) focusPicture();
 			}, () => {
 				if (!destroyed) updatePlayOverlay();
@@ -327,17 +315,9 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 			seekFeedbackTimer = null;
 		}, 900);
 	};
-	const seekByArrow = event => {
-		if (controls.contains(event.target)) return;
-		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-		if (event.repeat) {
-			event.preventDefault();
-			event.stopPropagation();
-			return;
-		}
-		const currentTime = video.currentTime;
-		if (!Number.isFinite(currentTime) || !video.seekable.length) return;
-		const target = currentTime + (event.key === 'ArrowLeft' ? -SEEK_SECONDS : SEEK_SECONDS);
+	const moveTo = target => {
+		if (direct) return direct.seek(target);
+		if (!video.seekable.length) return false;
 		let seekTime = NaN;
 		let nearestDistance = Infinity;
 		for (let index = 0; index < video.seekable.length; index++) {
@@ -355,20 +335,35 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 				}
 			}
 		}
-		if (!Number.isFinite(seekTime)) return;
+		if (!Number.isFinite(seekTime)) return false;
 		try {
 			video.currentTime = seekTime;
+			return true;
+		} catch (_) {
+			return false;
+		}
+	};
+	const skip = direction => {
+		const media = direct || video;
+		const currentTime = media.currentTime;
+		if (!Number.isFinite(currentTime)) return false;
+		if (!moveTo(currentTime + (direction === 'backward' ? -SEEK_SECONDS : SEEK_SECONDS))) return false;
+		if (media.currentTime !== currentTime) showSeekFeedback(direction);
+		return true;
+	};
+	const seekByArrow = event => {
+		if (controls.contains(event.target)) return;
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		if (event.repeat || skip(event.key === 'ArrowLeft' ? 'backward' : 'forward')) {
 			event.preventDefault();
 			event.stopPropagation();
-			if (seekTime !== currentTime) showSeekFeedback(event.key === 'ArrowLeft' ? 'backward' : 'forward');
-		} catch (_) {
-			// Leave native key handling available if this seek cannot be applied.
 		}
 	};
 	const resize = () => {
-		if (video.videoWidth && video.videoHeight) {
-			picture.style.setProperty('--program-ts-aspect', String(video.videoWidth / video.videoHeight));
-			if (independent) stage.style.setProperty('--program-ts-aspect', String(video.videoWidth / video.videoHeight));
+		const aspect = direct ? direct.aspect : video.videoHeight && video.videoWidth / video.videoHeight;
+		if (aspect > 0) {
+			picture.style.setProperty('--program-ts-aspect', String(aspect));
+			if (independent) stage.style.setProperty('--program-ts-aspect', String(aspect));
 		}
 	};
 
@@ -377,6 +372,7 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		destroyed = true;
 		overlayUi?.destroy();
 		closeHlsSession();
+		disposeDirect();
 		disposeMpegPlayer();
 		video.removeEventListener('ended', ended);
 		video.removeEventListener('timeupdate', rememberTime);
@@ -404,45 +400,201 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 
 	function setCaptionEnabled(enabled) {
 		captionsEnabled = enabled;
-		for (const { type, controller, overlay } of entries) {
-			if (type !== 'Caption') continue;
-			if (enabled) {
-				overlay.style.removeProperty('display');
-				controller.show();
-			} else {
-				controller.hide();
-				overlay.style.display = 'none';
-			}
-		}
-		labelControl(captionsButton, enabled ? '字幕を隠す' : '字幕を表示', enabled ? 'captions' : 'captions-off');
-		captionsButton.setAttribute('aria-pressed', String(enabled));
+		captions.setEnabled(enabled);
+		setCaptionsButtonState(captionsButton, enabled, labelControl);
 	}
 
-	try {
-		for (const type of ['Caption', 'Superimpose']) {
-			const feeder = new MPEGTSFeeder({ recieve: { type }, tokenizer: {}, offset: {} });
-			const renderer = new SVGDOMRenderer();
-			const controller = new Controller();
-			const entry = { type, feeder, renderer, controller };
-			entries.push(entry);
-			controller.attachFeeder(feeder);
-			controller.attachRenderer(renderer);
-			controller.attachMedia(video, picture);
-			entry.overlay = picture.lastElementChild;
-			entry.overlay.setAttribute('preserveAspectRatio', 'none');
-		}
+	function saveDirectPosition(force = false) {
+		if (!direct || direct.ended || direct.positioning || !direct.hasPosition ||
+			(!force && performance.now() - savedAt < 5000)) return;
+		savedAt = performance.now();
+		try {
+			const time = direct.currentTime;
+			if (time >= 1) localStorage.setItem(directPositionKey, String(time));
+			else localStorage.removeItem(directPositionKey);
+		} catch (_) { /* Playback is available with storage disabled. */ }
+	}
+
+	function disposeDirect() {
+		if (!direct) return;
+		saveDirectPosition(true);
+		const previous = direct;
+		direct = null;
+		captions.dispose();
+		previous.destroy();
+		for (const control of directControls.splice(0)) control.remove();
+		previous.canvas.remove();
+		stage.classList.remove('program-ts-direct', 'is-direct-paused');
+		video.hidden = false;
+		if (speedSelect) speedSelect.hidden = false;
+		if (!destroyed) overlayUi?.layout();
+		updatePlayOverlay();
+	}
+
+	function mountDirect(url, start) {
+		const canvas = document.createElement('canvas');
+		canvas.className = 'program-ts-canvas';
+		canvas.setAttribute('aria-label', '録画映像');
+		const playback = new DirectPlayback(canvas);
+		direct = playback;
+		stage.classList.add('program-ts-direct');
+		overlayUi?.layout();
+		video.before(canvas);
+		video.hidden = true;
+		if (speedSelect) speedSelect.hidden = true;
+		captions.attachDirect(playback);
 		setCaptionEnabled(captionsEnabled);
-	} catch (error) {
-		destroy();
-		throw error;
+
+		const transport = document.createElement('div');
+		transport.className = 'program-ts-transport';
+		const center = document.createElement('div');
+		center.className = 'program-player-center';
+		const progress = document.createElement('div');
+		progress.className = 'program-ts-progress';
+		const playbackButton = createDirectPlayButton(playback, paused => {
+			if (direct !== playback) return;
+			stage.classList.toggle('is-direct-paused', paused);
+			updatePlayOverlay();
+			overlayUi?.show();
+		}, () => {
+			if (direct === playback && !playback.paused) focusPicture();
+		});
+		const back = document.createElement('button');
+		back.type = 'button';
+		setControlLabel(back, '15秒戻る', 'skip-back');
+		const forward = document.createElement('button');
+		forward.type = 'button';
+		setControlLabel(forward, '15秒進む', 'skip-forward');
+		const timeline = document.createElement('input');
+		timeline.type = 'range';
+		timeline.min = '0';
+		timeline.step = '0.1';
+		timeline.setAttribute('aria-label', '再生位置');
+		const time = document.createElement('span');
+		time.className = 'program-ts-time';
+		const audio = document.createElement('select');
+		audio.setAttribute('aria-label', '音声トラック');
+		const channels = document.createElement('select');
+		channels.setAttribute('aria-label', '音声チャンネル');
+		for (const [value, label] of [['both', '両音声'], ['left', '左（主）'], ['right', '右（副）']]) {
+			channels.add(new Option(label, value));
+		}
+		center.append(back, playbackButton, forward);
+		progress.append(timeline, time);
+		transport.append(...createDirectVolumeControls(playback, labelControl), audio, channels);
+		directControls = [center, progress, transport];
+		picture.append(center);
+		controls.prepend(progress, transport);
+
+		const updateTransport = () => {
+			const duration = playback.duration;
+			const seekable = Number.isFinite(duration);
+			timeline.disabled = back.disabled = forward.disabled = !seekable;
+			audio.disabled = !seekable && playback.currentTime > 0;
+			timeline.max = seekable ? String(duration) : '0';
+			if (!previewing) {
+				timeline.value = String(playback.currentTime);
+				timeline.setAttribute('aria-valuetext', formatPlaybackTime(playback.currentTime));
+				time.textContent = formatPlaybackTime(playback.currentTime) +
+					(seekable ? ' / ' + formatPlaybackTime(duration) : '');
+			}
+		};
+		let previewing = false;
+		timeline.addEventListener('input', () => {
+			previewing = true;
+			const preview = formatPlaybackTime(timeline.valueAsNumber);
+			timeline.setAttribute('aria-valuetext', preview);
+			time.textContent = preview + ' / ' + formatPlaybackTime(playback.duration);
+		});
+		timeline.addEventListener('change', () => {
+			previewing = false;
+			if (!moveTo(timeline.valueAsNumber)) updateTransport();
+		});
+		const cancelPreview = () => { previewing = false; updateTransport(); };
+		timeline.addEventListener('pointercancel', cancelPreview);
+		timeline.addEventListener('blur', cancelPreview);
+		back.addEventListener('click', () => skip('backward'));
+		forward.addEventListener('click', () => skip('forward'));
+		audio.addEventListener('change', () => {
+			playback.seek(playback.currentTime, Number(audio.value));
+		});
+		channels.addEventListener('change', () => { playback.channelMode = channels.value; });
+		audio.hidden = channels.hidden = true;
+		playback.addEventListener('audiotracks', () => {
+			audio.replaceChildren(...playback.audioTracks.map(({pid, language, selected}, index) =>
+				new Option(`音声 ${index + 1}${language ? ' (' + language + ')' : ''}`, String(pid), selected, selected)));
+			audio.hidden = playback.audioTracks.length < 2;
+		});
+		playback.addEventListener('audiochannels', () => { channels.hidden = playback.audioChannels !== 2; });
+		playback.addEventListener('durationchange', updateTransport);
+		playback.addEventListener('timeupdate', () => {
+			if (direct !== playback) return;
+			updateTransport();
+			saveDirectPosition();
+		});
+		playback.addEventListener('seeked', () => saveDirectPosition(true));
+		playback.addEventListener('pause', () => {
+			if (direct === playback) saveDirectPosition(true);
+		});
+		playback.addEventListener('resize', resize);
+		playback.addEventListener('status', event => { status.textContent = event.detail; });
+		playback.addEventListener('ended', () => {
+			try { localStorage.removeItem(directPositionKey); } catch (_) {}
+			ended();
+		});
+		playback.addEventListener('error', async event => {
+			if (destroyed || direct !== playback) return;
+			nativeStartSeconds = playback.currentTime || start;
+			disposeDirect();
+			try {
+				await loadNative(url, '従来のプレイヤーで読み込み中…');
+			} catch (error) {
+				if (!destroyed) onError(error?.message ? error : event.detail.error);
+			}
+		});
+		updateTransport();
+		playback.load(url, start);
+		playback.play().then(() => {
+			if (direct === playback && !playback.paused) focusPicture();
+		}, () => {});
 	}
-	player.addEventListener('private_stream_1', feed);
-	player.addEventListener('private_stream_2', feed);
-	player.addEventListener('error', failed);
-	if (chaseStatusUrl) {
-		player.addEventListener('chase', chaseState);
-		video.addEventListener('timeupdate', rememberTime);
+
+	async function loadNative(url, loadingText = '読み込み中…') {
+		player = new Mpeg2TsPlayer(video, {
+			mediaSource: 'auto', oversample: 2, recoveryInterval: 24,
+			splitFieldSamples: true, chaseStatusUrl
+		});
+		try {
+			captions.attach(video);
+			setCaptionEnabled(captionsEnabled);
+		} catch (error) {
+			disposeMpegPlayer();
+			throw error;
+		}
+		player.addEventListener('private_stream_1', feed);
+		player.addEventListener('private_stream_2', feed);
+		player.addEventListener('error', failed);
+		if (chaseStatusUrl) player.addEventListener('chase', chaseState);
+		status.textContent = loadingText;
+		try {
+			await player.load(url);
+		} catch (error) {
+			if (playerDestroyed || destroyed) return;
+			throw error;
+		}
+		if (destroyed || playerDestroyed) return;
+		await seekInitialPosition();
+		if (destroyed || playerDestroyed) return;
+		status.textContent = '';
+		try {
+			await video.play();
+			if (!destroyed) focusPicture();
+		} catch (_) {
+			if (!destroyed) status.textContent = '動画の再生ボタンを押してください';
+		}
 	}
+
+	if (chaseStatusUrl) video.addEventListener('timeupdate', rememberTime);
 	video.addEventListener('ended', ended);
 	video.addEventListener('error', mediaFailed);
 	video.addEventListener('resize', resize);
@@ -467,18 +619,7 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		saveCaptionPreference(captionsEnabled);
 	});
 	fullscreenButton.addEventListener('click', async () => {
-		if (document.fullscreenElement === stage) {
-			await document.exitFullscreen().catch(() => {});
-		} else if (stage.classList.contains('program-ts-expanded')) {
-			stage.classList.remove('program-ts-expanded');
-		} else {
-			try {
-				await stage.requestFullscreen();
-			} catch (_) {
-				// iPhone versions without element fullscreen: retain captions in-page.
-				if (!destroyed) stage.classList.add('program-ts-expanded');
-			}
-		}
+		await toggleStageFullscreen(stage, 'program-ts-expanded', () => !destroyed);
 		fullscreenChanged();
 	});
 
@@ -517,24 +658,22 @@ export function createRecordedPlayer(frame, { onEnded, onError, compatUrl, compa
 		},
 		async load(url) {
 			requestedUrl = url;
-			status.textContent = '読み込み中…';
-			try {
-				await player.load(url);
-			} catch (error) {
-				if (playerDestroyed || destroyed) return;
-				throw error;
+			if (directRecordedId && !chaseStatusUrl) {
+				let start = startSeconds;
+				if (!(start > 0)) {
+					try { start = Number(localStorage.getItem(directPositionKey)) || 0; } catch (_) {}
+				}
+				try {
+					mountDirect(url, start);
+					return;
+				} catch (_) {
+					disposeDirect();
+					nativeStartSeconds = start;
+					await loadNative(url, '従来のプレイヤーで読み込み中…');
+					return;
+				}
 			}
-			if (destroyed || playerDestroyed) return;
-			await seekInitialPosition();
-			if (destroyed || playerDestroyed) return;
-			status.textContent = '';
-			try {
-				await video.play();
-				if (!destroyed) focusPicture();
-			}
-			catch (_) {
-				if (!destroyed) status.textContent = '動画の再生ボタンを押してください';
-			}
+			await loadNative(url);
 		}
 	};
 }
