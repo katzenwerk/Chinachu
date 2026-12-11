@@ -50,13 +50,17 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-auto-ts[hidden] { display: none; }
 .header-auto-ts > summary { list-style: none; padding: 8px 10px; border-radius: 7px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .header-auto-ts > summary::-webkit-details-marker { display: none; }
-.header-auto-ts > summary { display: inline-flex; align-items: center; gap: 4px; }
-.header-auto-ts > summary.is-running::before { content: ''; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid currentColor; border-left-color: transparent; border-radius: 50%; animation: header-task-spin .8s linear infinite; }
-.header-auto-ts > summary.is-held .header-task-label { color: color-mix(in srgb,var(--warning) 55%,var(--header-ink)); }
-.header-task-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+.header-auto-ts > summary { display: inline-flex; align-items: center; gap: 2px; padding: 4px; }
+.header-band-icon { position: relative; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 7px; color: inherit; }
+.header-band-icon:hover { background: color-mix(in srgb,var(--header-ink) 16%,transparent); }
+.header-band-dot { position: absolute; top: 3px; right: 2px; width: 9px; height: 9px; box-sizing: border-box; border: 1px solid #fff; border-radius: 50%; background: #fff; pointer-events: none; }
+.header-band-dot[hidden] { display: none; }
+.header-band-dot.is-issue { background: var(--signal-caution); }
+.header-band-dot.is-held { background: var(--signal-caution); }
+.header-task-icon.is-running .header-band-dot { width: 11px; height: 11px; top: 2px; right: 1px; border: 2px solid #fff; border-left-color: transparent; background: transparent; animation: header-task-spin .8s linear infinite; }
 .header-task-totals { margin: 4px 0; }
 @keyframes header-task-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .header-auto-ts > summary.is-running::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .header-task-icon.is-running .header-band-dot { animation: none; } }
 .header-auto-ts > summary:hover,.header-auto-ts[open] > summary { background: color-mix(in srgb,var(--header-ink) 16%,transparent); }
 @media (width > 640px) and (not ((width <= 940px) and (height <= 500px) and (pointer: coarse))) {
   .app-header .header-common-actions .icon-button { height: var(--header-control-height); }

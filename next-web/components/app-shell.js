@@ -14,6 +14,8 @@ const sprite = `
     <symbol id="icon-film" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18m10-18v18M3 8h4m-4 8h4m10-8h4m-4 8h4"/></symbol>
     <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
     <symbol id="icon-rule" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></symbol>
+    <symbol id="icon-tasks" viewBox="0 0 24 24"><path d="M3.5 5.5l1.5 1.5 2.5-2.5M3.5 11.5l1.5 1.5 2.5-2.5M3.5 17.5l1.5 1.5 2.5-2.5M11 6h9M11 12h9M11 18h9"/></symbol>
+    <symbol id="icon-ts-analysis" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h2l1.5-3 3 6 1.5-3h2"/></symbol>
     <symbol id="icon-status" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
     <symbol id="icon-storage" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15h10m-2-6h2"/></symbol>
     <symbol id="icon-log" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4"/></symbol>
@@ -103,7 +105,10 @@ export function createAppShell(root) {
           <span class="recorded-deletion-label">削除処理中</span><span class="recorded-deletion-count"></span>
         </button>
         <details class="header-auto-ts" hidden>
-          <summary><span class="header-task-label">タスク</span> <span class="header-task-count">--</span></summary>
+          <summary aria-label="後処理タスクとTS解析">
+            <span class="header-band-icon header-task-icon" title="後処理タスク">${icon('tasks')}<span class="header-band-dot" hidden></span></span>
+            <a class="header-band-icon header-auto-ts-issues" href="#recorded?tsIssues=1" title="DROP／TS異常">${icon('ts-analysis')}<span class="header-band-dot is-issue" hidden></span></a>
+          </summary>
           <div class="header-auto-ts-panel">
             <strong>後処理タスク</strong>
             <p class="header-task-totals"></p>
@@ -282,9 +287,10 @@ export function createAppShell(root) {
   const commonActions = root.querySelector('.header-common-actions');
   const tsHeader = root.querySelector('.header-auto-ts');
   let tsRuntime = null;
-  const taskSummary = tsHeader.querySelector('summary');
-  const taskLabel = tsHeader.querySelector('.header-task-label');
-  const taskCount = tsHeader.querySelector('.header-task-count');
+  const taskIcon = tsHeader.querySelector('.header-task-icon');
+  const taskDot = taskIcon.querySelector('.header-band-dot');
+  const issueLink = tsHeader.querySelector('.header-auto-ts-issues');
+  const issueDot = issueLink.querySelector('.header-band-dot');
   const taskTotals = tsHeader.querySelector('.header-task-totals');
   let taskVisible = false;
   const syncTaskHeader = () => {
@@ -1075,15 +1081,18 @@ export function createAppShell(root) {
       const running = open.filter(row => row.state === 'running').length;
       const held = monitor?.hold?.held === true;
       taskVisible = open.length > 0;
-      taskSummary.classList.toggle('is-running', running > 0 && !held);
-      taskSummary.classList.toggle('is-held', held && open.length > 0);
-      taskLabel.textContent = held && open.length ? 'タスク停止中' : 'タスク';
-      taskCount.textContent = open.length ? String(count) : '0';
+      // Icon only: a dot means work exists, a spinning dot means it is running,
+      // amber means held. Numbers live in the hover panel and the title.
+      taskIcon.classList.toggle('is-running', running > 0 && !held);
+      taskDot.classList.toggle('is-held', held && open.length > 0);
+      taskDot.hidden = open.length === 0;
+      const taskLabel = open.length ? `後処理タスク ${count}件${held ? '（全体停止中）' : running ? '（実行中）' : '（待機中）'}` : '後処理タスクなし';
+      taskIcon.title = taskLabel;
+      taskIcon.setAttribute('aria-label', taskLabel);
       const names = { match: 'match更新', ffprobe: '録画時間', thumbnail: 'サムネイル', ts: 'TS解析', 'folder-import': 'TS取り込み', rename: '名前整理' };
       taskTotals.textContent = open.length
         ? open.map(row => `${names[row.type] || row.type} ${Number.isFinite(row.remaining) ? row.remaining + '件' : ''}${row.state === 'running' ? '（実行中）' : row.state === 'held' ? '（停止中）' : ''}`).join(' / ')
         : '待っているタスクはありません。';
-      tsHeader.title = held ? '後処理を全体停止中です' : running ? '後処理を実行中です' : '';
       syncTaskHeader();
     },
     setAutoTsStatus(status) {
@@ -1091,6 +1100,11 @@ export function createAppShell(root) {
       syncTaskHeader();
       if (status?.enabled !== true) return;
       const counts = status.counts || {};
+      const issues = Number.isFinite(counts.openIssues) ? counts.openIssues : counts.suspect;
+      issueDot.hidden = !(issues > 0);
+      const issueLabel = issues > 0 ? `DROP／TS異常 ${issues}件（クリックで一覧）` : 'DROP／TS異常なし';
+      issueLink.title = issueLabel;
+      issueLink.setAttribute('aria-label', issueLabel);
       const labels = {
         running: status.paused || status.held ? '現在のファイルを完了後に停止' : '解析中',
         paused: '一時停止中',
@@ -1103,7 +1117,7 @@ export function createAppShell(root) {
       };
       tsState.textContent = `状態：${labels[status.state] || '待機中'}`;
       const total = (counts.completed || 0) + (counts.remaining || 0) + (counts.failed || 0);
-      tsTotals.textContent = `解析済み${counts.completed ?? 0} / 対象${total}件 / 異常${counts.suspect ?? 0}件 / 失敗${counts.failed ?? 0}件`;
+      tsTotals.textContent = `解析済み${counts.completed ?? 0} / 対象${total}件 / 異常${issues ?? 0}件 / 失敗${counts.failed ?? 0}件`;
       const current = status.current;
       tsCurrent.textContent = current ? `${current.title || current.id || '解析中'}${current.stage === 'file' ? '（ファイル確認中）' : ''}` : '';
       const size = current?.size;

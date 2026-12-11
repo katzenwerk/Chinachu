@@ -376,7 +376,7 @@ async function checkMaintenanceState() {
 			savedTsAnalysis: { result: { status: 'NO_FINDINGS', completed: true } } }
 	];
 	const automatic = auto.summarize(available, now);
-	assert.deepStrictEqual(automatic.counts, { completed: 1, remaining: 2, failed: 0, suspect: 0 });
+	assert.deepStrictEqual(automatic.counts, { completed: 1, remaining: 2, failed: 0, suspect: 0, openIssues: 0 });
 	assert.strictEqual(automatic.candidate.id, 'newer');
 	assert.strictEqual(auto.summarize(available, now, entry => entry.id === 'newer').candidate.id, 'older');
 	const active = [{ id: 'active', end: now + 120000 }];
