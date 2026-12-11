@@ -1,3 +1,40 @@
+# Chinachu 0.10.7-thorn.48
+
+## Playback
+
+- Add LoTSumi, a playback method that plays TS recordings with FFmpeg running inside the device's browser. It draws the video itself and deinterlaces interlaced broadcasts (bob). The server does not transcode, so server load stays low, and ARIB captions and superimposed text are displayed. Uses LoTSumi 0.2.0.
+- Choose the playback method (LoTSumi, mpeg2toh264, or transcoding) for each device type (PC, iPhone/iPad, Android, TV) in Settings. LoTSumi is the default on every device type except TV, which defaults to transcoding.
+- If the selected method fails, playback automatically falls back to the others. The method can also be switched from the player controls.
+- Support chase playback of recordings in progress with every playback method.
+- Add an option to resume recorded programmes from where playback last stopped. Positions are saved in each browser.
+- Allow seeking anywhere in a recording during transcoded playback.
+- Improve transcoded playback on Android Chrome and Fire TV.
+- Show only the mute button on iPhone and iPad, where volume is controlled with the hardware buttons.
+
+## TS Recording Import
+
+- Run TS imports as background jobs, with candidate scanning on the task screen.
+- Register bulk imports without a separate approval step.
+
+## Post-processing and Tasks
+
+- Add a setting to pause all automatic post-processing. Running tasks finish, and queued tasks wait until it is resumed. The pause persists across restarts.
+- Show the task status as an icon in the header, with the task count and a link to the task screen.
+
+## Recorded Results
+
+- Filter by result type (recorded, deleted, missing, missed, skipped) and status (attention, DROP/TS issues) independently.
+- Treat CC errors confined to the last few seconds of a file as a programme-boundary artefact, and allow other TS findings to be marked as reviewed after playback.
+- Simplify status display and tags in the list.
+
+## WUI
+
+- Adjust styles and design tokens.
+
+## Miscellaneous
+
+- Add LoTSumi as a dependency. `./chinachu upgrade` installs it; see [README.md](README.md#updating).
+
 # Chinachu 0.10.7-thorn.47
 
 ## TS Recording Import
