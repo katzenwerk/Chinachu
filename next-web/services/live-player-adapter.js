@@ -1,10 +1,13 @@
 import { loadResource } from './api-client.js';
 import { createLiveProgramController } from './live-program-controller.js';
 import { subscribeScheduleNotifications } from './realtime-client.js';
-import { isDesktopNonSafariEnvironment, isIPhoneOrIPad } from '../lib/player-device.js';
+import { isTranscodeAvailable } from '../lib/player-device.js';
+import { prefetchPlaybackPreferences } from '../lib/playback-preferences.js';
 
 const livePlayerModuleUrl = new URL('../lib/live-player.js', import.meta.url).href;
 const recordedPlayerModuleUrl = new URL('../lib/recorded-player.js', import.meta.url).href;
+
+prefetchPlaybackPreferences();
 
 let activeOverlay = null;
 let requestGeneration = 0;
@@ -17,8 +20,7 @@ export function recordedPlaybackErrorText(error) {
 }
 
 export function isRecordedCompatPlaybackAvailable(nav = typeof navigator === 'undefined' ? null : navigator) {
-  if (!nav) return false;
-  return isIPhoneOrIPad(nav) || !isDesktopNonSafariEnvironment(nav);
+  return isTranscodeAvailable(nav);
 }
 
 export function closeActiveLiveOverlay() {
@@ -77,43 +79,19 @@ export async function openRecordedPlaybackOverlay(model) {
   const module = await import(recordedPlayerModuleUrl);
   if (generation !== requestGeneration) return null;
 
-  const overlay = document.createElement('div');
-  overlay.className = 'program-live-overlay recorded-playback-overlay';
-  overlay.tabIndex = -1;
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', `${model.title}の録画再生`);
-  overlay.innerHTML = `
-    <div class="program-live-panel program-live-overlay-panel recorded-playback-panel">
-      <div class="recorded-playback-frame"></div>
-    </div>`;
-  if (model.chase) overlay.setAttribute('aria-label', `${model.title}の追っかけ再生`);
   const status = document.createElement('span');
-  const frame = overlay.querySelector('.recorded-playback-frame');
-  document.body.append(overlay);
-
   let player = null;
   let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    if (activeOverlay?.overlay === overlay) activeOverlay = null;
-    player?.destroy();
-    overlay.removeEventListener('click', closeFromBackdrop);
-    overlay.removeEventListener('keydown', closeFromKeyboard);
-    window.removeEventListener('pagehide', close);
-    overlay.remove();
-  };
-  const closeFromBackdrop = event => {
-    if (event.target === overlay) close();
-  };
-  const closeFromKeyboard = event => {
-    if (event.key === 'Escape' && !document.fullscreenElement &&
-        !frame.querySelector('.program-ts-direct.program-ts-expanded')) close();
-  };
-  overlay.addEventListener('click', closeFromBackdrop);
-  overlay.addEventListener('keydown', closeFromKeyboard);
-  window.addEventListener('pagehide', close, { once: true });
+  const host = module.createPlayerOverlay({
+    ariaLabel: `${model.title}の${model.chase ? '追っかけ再生' : '録画再生'}`,
+    onClose: () => {
+      closed = true;
+      if (activeOverlay?.overlay === host.overlay) activeOverlay = null;
+      player?.destroy();
+    }
+  });
+  const { overlay } = host;
+  const close = () => host.close();
   activeOverlay = { close, overlay };
 
   const encodedId = encodeURIComponent(model.recordedId);
@@ -123,31 +101,29 @@ export async function openRecordedPlaybackOverlay(model) {
   const chaseBase = `/api/recording/${encodedId}/chase`;
   const chaseSuffix = chaseQuery.size ? `?${chaseQuery}` : '';
   const chaseStatusUrl = model.chase ? new URL(`${chaseBase}.json${chaseSuffix}`, document.baseURI).href : undefined;
-  player = module.createRecordedPlayer(frame, {
+  player = module.createRecordedPlayer(host.panel, {
+    variant: 'overlay',
     programInfo: {
       title: model.title || model.fullTitle || 'タイトル未取得',
       channelName: model.channelName || model.channel?.name || '',
-      channelLogoUrl: model.channelLogoUrl || (model.channel?.id && model.channel.hasLogoData === true
-        ? `/api/channel/${encodeURIComponent(model.channel.id)}/logo.png` : null),
+      logoUrl: model.channelLogoUrl || (model.channel?.id && model.channel.hasLogoData === true
+        ? `/api/channel/${encodeURIComponent(model.channel.id)}/logo.png` : ''),
       detail: model.detail || model.description || '',
-      kind: model.chase ? '追っかけ' : ''
+      badge: model.chase ? '追っかけ' : ''
     },
     onClose: close,
     statusElement: status,
     chaseStatusUrl,
     startSeconds: model.chase ? 0 : model.startSeconds,
-    directRecordedId: !model.chase && isIPhoneOrIPad(window.navigator) ? model.recordedId : undefined,
+    recordedId: model.chase ? undefined : model.recordedId,
     compatUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
-    compatHlsUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
+    compatHlsUrl: model.chase
+      ? `/api/recording/${encodedId}/chase-hls.json?profile=compat${chaseQuery.size ? `&${chaseQuery}` : ''}`
+      : `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
     onStatus: text => { if (!closed) status.textContent = text; },
     onEnded: () => { if (!closed) status.textContent = '再生が終了しました'; },
     onError: error => { if (!closed) status.textContent = recordedPlaybackErrorText(error); }
   });
-  try {
-    overlay.focus({ preventScroll: true });
-  } catch (_) {
-    overlay.focus();
-  }
   try {
     await player.load(model.chase ? new URL(`${chaseBase}.m2ts${chaseSuffix}`, document.baseURI).href : `/api/recorded/${encodedId}/file.m2ts`);
   } catch (error) {
@@ -161,7 +137,8 @@ export async function mountRecordedPlayback(frame, model, { mode = 'standard', o
   const module = await import(recordedPlayerModuleUrl);
   const encodedId = encodeURIComponent(model.recordedId);
   const player = module.createRecordedPlayer(frame, {
-    directRecordedId: isIPhoneOrIPad(window.navigator) ? model.recordedId : undefined,
+    variant: 'inline',
+    recordedId: model.recordedId,
     startSeconds: model.startSeconds,
     compatUrl: `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
     compatHlsUrl: `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
@@ -169,8 +146,9 @@ export async function mountRecordedPlayback(frame, model, { mode = 'standard', o
     onError: typeof onError === 'function' ? onError : () => {}
   });
   try {
-    if (mode === 'compat') await player.loadCompat();
-    else await player.load(`/api/recorded/${encodedId}/file.m2ts`);
+    const url = `/api/recorded/${encodedId}/file.m2ts`;
+    if (mode === 'compat') await player.loadCompat(url);
+    else await player.load(url);
     return player;
   } catch (error) {
     player.destroy();

@@ -1,0 +1,134 @@
+/* One player frame for live, recorded and chase playback (lib/player-shell.js).
+   The player keeps fixed dark colours so the picture stays the focus in every theme.
+   Layout follows the device only:
+   - pointer devices and landscape: controls overlay the picture and hide after 3 seconds;
+   - portrait phones (portrait, <=640px): header, picture and controls stack, centred. */
+
+/* Dialog */
+.player-overlay { position: fixed; inset: 0; z-index: 100001; display: flex; padding: max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); overflow: hidden; background: rgba(0,0,0,.88); color: #fff; }
+.player-overlay:focus { outline: none; }
+.player-overlay-panel { display: grid; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.player-overlay-panel > .player-stage { width: 100%; height: 100%; min-height: 0; }
+
+/* Stage and picture */
+.player-stage { --player-aspect: 1.77777778; position: relative; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); overflow: hidden; background: #000; color: #fff; font-size: 13px; }
+.player-viewport { display: grid; place-items: center; min-width: 0; min-height: 0; container-type: size; }
+.player-picture { position: relative; width: min(100cqw,calc(100cqh * var(--player-aspect))); aspect-ratio: var(--player-aspect); background: #000; }
+.player-picture:focus { outline: none; }
+.player-picture > video, .player-picture > canvas { display: block; width: 100%; height: 100%; }
+/* The picture box already has the display aspect (--player-aspect, with the stream's sample aspect
+   applied). A <video> reports that size itself, so contain only guards against odd sizes; a canvas
+   holds coded pixels (e.g. 1440x1080 for 16:9), so it must be stretched to the box, not contained. */
+.player-picture > video { object-fit: contain; }
+.player-picture > canvas { object-fit: fill; }
+.player-picture > video[hidden] { display: none; }
+.player-picture > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.player-stage[data-variant="inline"]:not(:fullscreen):not(.is-expanded) .player-viewport { container-type: inline-size; }
+.player-stage[data-variant="inline"]:not(:fullscreen):not(.is-expanded) .player-picture { width: 100%; }
+.player-stage[data-variant="inline"] .player-header { display: none; }
+.player-stage:fullscreen, .player-stage.is-expanded { width: 100%; height: 100%; }
+.player-stage.is-expanded { position: fixed; inset: 0; z-index: 100002; width: var(--wui-viewport-width); height: var(--wui-viewport-height); height: var(--wui-viewport-dynamic-height); }
+
+/* Controls overlaid on the picture */
+.player-chrome { position: absolute; inset: 0; z-index: 5; display: grid; grid-template-rows: auto minmax(0,1fr) auto; pointer-events: none; opacity: 0; transition: opacity .18s ease; }
+.player-chrome > * { pointer-events: none; }
+.player-stage:is(.is-ui-visible,.is-paused) .player-chrome,
+/* Keyboard/remote focus keeps the controls up (as show() does); focus left on a control by a mouse
+   click or tap does not, or the bars would stay after the centre buttons hide. */
+.player-chrome:has(:focus-visible),
+.player-chrome:has(.player-status:not(:empty)) { opacity: 1; }
+.player-stage:is(.is-ui-visible,.is-paused) .player-chrome > *,
+.player-chrome:has(:focus-visible) > * { pointer-events: auto; }
+
+/* Top: programme information and close */
+.player-header { grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px max(12px,env(safe-area-inset-right)) 22px max(12px,env(safe-area-inset-left)); background: linear-gradient(rgba(0,0,0,.86),rgba(0,0,0,.5) 65%,transparent); }
+.player-info { display: grid; flex: 1 1 auto; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 4px 10px; min-width: 0; }
+.player-channel { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
+.player-channel-logo { display: block; flex: 0 0 auto; width: 40px; height: 28px; object-fit: contain; }
+.player-channel-logo[hidden], .player-badge:empty, .player-channel-name:empty { display: none; }
+.player-channel-name { max-width: 12em; overflow: hidden; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.player-badge { flex: 0 0 auto; padding: 2px 6px; border-radius: 3px; background: #d9534f; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .06em; }
+.player-stage .player-title { display: block; width: auto; height: auto; min-width: 0; padding: 0; overflow: hidden; border-radius: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; line-height: 1.4; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
+.player-stage .player-title:hover { background: transparent; }
+.player-description { flex: 1 0 100%; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: rgba(255,255,255,.75); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.player-description[hidden] { display: none; }
+.player-header.is-description-open .player-description { -webkit-line-clamp: 6; }
+
+/* Centre: back, play/pause, forward */
+.player-center { position: absolute; inset: 50% auto auto 50%; z-index: 4; display: flex; align-items: center; gap: clamp(10px,5vw,32px); transform: translate(-50%,-50%); opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+.player-stage:is(.is-ui-visible,.is-paused) .player-center, .player-center:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+.player-stage .player-center button { width: 52px; height: 52px; border-radius: 50%; background: rgba(0,0,0,.5); }
+.player-stage .player-center .player-play { width: 68px; height: 68px; }
+.player-center .player-icon { width: 28px; height: 28px; }
+.player-center .player-play .player-icon { width: 36px; height: 36px; }
+.player-seek-feedback { position: absolute; top: 22%; left: 50%; z-index: 4; padding: 8px 14px; transform: translateX(-50%); border-radius: 24px; background: rgba(0,0,0,.68); font-size: 18px; font-weight: 600; pointer-events: none; }
+.player-seek-feedback[hidden] { display: none; }
+
+/* Bottom: status, timeline or programme progress, then the control bar */
+.player-bottom { grid-row: 3; display: grid; gap: 2px; padding: 22px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); background: linear-gradient(transparent,rgba(0,0,0,.6) 35%,rgba(0,0,0,.88)); }
+.player-status { overflow-wrap: anywhere; font-size: 12px; }
+.player-status:empty { display: none; }
+.player-progress { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.player-progress[hidden] { display: none; }
+.player-timeline { flex: 1 1 auto; width: 0; min-width: 48px; }
+.player-live-progress { flex: 0 0 auto; gap: 6px; color: rgba(255,255,255,.85); }
+.player-live-bar { flex: 0 0 auto; width: clamp(56px,10vw,120px); height: 3px; overflow: hidden; border-radius: 2px; background: rgba(255,255,255,.28); }
+.player-live-fill { display: block; width: 0; height: 100%; background: #e05252; transition: width .25s linear; }
+.player-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.player-bar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+.player-bar-group:last-child { justify-content: flex-end; }
+.player-volume { width: 76px; margin: 0 4px; }
+/* Thin sliders: a 3px track (played or set part in red, from --fill) and a small thumb; the touch area stays 28px. */
+.player-stage input[type="range"] { --fill: 0%; height: 28px; margin: 0; padding: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.player-stage input[type="range"]:disabled { cursor: default; opacity: .5; }
+.player-stage input[type="range"]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(#e05252,#e05252) 0 0 / var(--fill) 100% no-repeat, rgba(255,255,255,.3); }
+.player-stage input[type="range"]::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4.5px; border: 0; border-radius: 50%; background: #fff; -webkit-appearance: none; appearance: none; }
+.player-stage input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: rgba(255,255,255,.3); }
+.player-stage input[type="range"]::-moz-range-progress { height: 3px; border-radius: 2px; background: #e05252; }
+.player-stage input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+
+/* Controls */
+.player-stage button { display: inline-grid; flex: 0 0 auto; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; touch-action: manipulation; }
+.player-stage button:is(:hover,:focus-visible) { background: rgba(255,255,255,.16); }
+.player-stage button:disabled { opacity: .5; cursor: default; }
+.player-stage .player-text-button { width: auto; padding: 0 10px; border: 1px solid rgba(255,255,255,.6); }
+.player-stage select { height: 36px; max-width: 10rem; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: #fff; font: inherit; text-overflow: ellipsis; cursor: pointer; }
+.player-stage select:is(:hover,:focus-visible) { background: rgba(255,255,255,.16); }
+.player-stage option { background: #222; color: #fff; }
+.player-stage :is(button,select,input):focus-visible { outline: 3px solid #5bc0de; outline-offset: 2px; }
+.player-stage :is(button,select,input)[hidden] { display: none; }
+.player-icon { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (pointer: coarse) {
+  .player-stage button { width: 44px; height: 44px; }
+  .player-stage select { height: 44px; }
+}
+
+/* Phones held sideways: use the whole screen and keep the header to one line. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .player-overlay { padding: 0; }
+  .player-header .player-description { display: none; }
+  .player-header.is-description-open .player-description:not([hidden]) { display: -webkit-box; }
+  .player-header { padding-top: max(6px,env(safe-area-inset-top)); padding-bottom: 14px; }
+  .player-bottom { padding-top: 14px; }
+}
+
+/* Portrait phones: header, picture and controls stacked in the middle of the screen. */
+@media (orientation: portrait) and (max-width: 640px) {
+  .player-overlay { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .player-stage { display: flex; flex-direction: column; justify-content: center; }
+  .player-stage .player-viewport { flex: 0 0 auto; width: 100%; container-type: inline-size; }
+  .player-stage .player-picture { width: 100%; }
+  .player-chrome { display: contents; }
+  .player-chrome > * { pointer-events: auto; }
+  .player-header { order: -1; flex: 0 0 auto; padding: 8px 10px; background: #000; }
+  .player-bottom { order: 1; flex: 0 0 auto; padding: 6px 10px max(8px,env(safe-area-inset-bottom)); background: #000; }
+  .player-info { grid-template-columns: minmax(0,1fr); }
+  .player-channel-name { max-width: none; }
+  .player-bar { flex-wrap: wrap; }
+  .player-header { flex-wrap: wrap; }
+  .player-live-progress { order: 3; width: 100%; }
+  .player-header > .player-description { order: 4; }
+  .player-volume { width: 60px; }
+  .player-live-bar { flex: 1 1 auto; width: auto; }
+}

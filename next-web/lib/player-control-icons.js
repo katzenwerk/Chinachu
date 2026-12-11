@@ -19,6 +19,5 @@ const CONTROL_ICONS = {
 export function setControlLabel(button, label, icon) {
 	button.title = label;
 	button.setAttribute('aria-label', label);
-	button.classList.toggle('program-live-compat', icon === 'film');
-	button.innerHTML = `<svg class="program-live-control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${CONTROL_ICONS[icon]}</svg><span class="program-live-control-label" aria-hidden="true">${label}</span>${icon === 'film' ? '<span class="program-live-compat-short" aria-hidden="true">互換</span>' : ''}`;
+	button.innerHTML = `<svg class="player-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${CONTROL_ICONS[icon]}</svg>`;
 }

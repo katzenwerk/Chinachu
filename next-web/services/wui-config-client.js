@@ -44,3 +44,21 @@ export async function saveSeriesTitleDisplay(patch, signal) {
 export function showSeriesTitles(surface) {
   return seriesTitleDisplay[surface] === true;
 }
+
+/** Playback engine per device class ({ pc, ios, android, tv }). */
+// Playback settings as one object: the engine per device class plus `resume`.
+function playbackSettings(config) {
+  return { ...config.playbackEngines, resume: config.playbackResume === true };
+}
+
+export async function loadPlaybackEngines(signal) {
+  return playbackSettings(await readWuiConfig(signal));
+}
+
+export async function savePlaybackEngines(patch, signal) {
+  const { resume, ...engines } = patch;
+  const body = {};
+  if (Object.keys(engines).length) body.playbackEngines = engines;
+  if (typeof resume === 'boolean') body.playbackResume = resume;
+  return playbackSettings(await updateWuiConfig(body, signal));
+}

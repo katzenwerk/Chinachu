@@ -1,0 +1,93 @@
+import { closeCompatHlsSession, openCompatHlsSession, supportsNativeHls } from '../player-common.js';
+import { ENGINE_TRANSCODE, transcodeHlsSegment } from '../player-device.js';
+import { VideoEngine } from './video-engine.js';
+
+const NO_CAPTIONS = '（ARIB字幕・文字スーパーなし）';
+
+/** Server-side FFmpeg transcode played natively: HLS where supported, otherwise MP4. */
+export class TranscodeEngine extends VideoEngine {
+	#closeUrl = null;
+	#recordingStart = 0;
+
+	/** recordingStart (ms since epoch): chase playback, whose playlist runs to the programme's end. */
+	constructor({ video, live = false, recordingStart = 0 }) {
+		super(ENGINE_TRANSCODE, video, { seek: !live, rate: !live, live });
+		this.#recordingStart = recordingStart > 0 ? recordingStart : 0;
+		this.listen(video, 'ended', () => this.#closeSession());
+		// The status line keeps the controls on screen while it has text, so clear it once playing.
+		// (The captions control is hidden for this engine, which tells the viewer captions are unavailable.)
+		this.listen(video, 'playing', () => this.emit('status', ''));
+	}
+
+	/** source: { hlsUrl, mp4Url } */
+	async load({ hlsUrl, mp4Url } = {}, { startSeconds = 0 } = {}) {
+		const video = this.video;
+		const hls = Boolean(hlsUrl) && supportsNativeHls(video) && typeof window.fetch === 'function';
+		this.emit('status', (hls ? 'FFmpeg互換HLSを準備中…' : 'FFmpeg互換映像を読み込み中…') + NO_CAPTIONS);
+		if (hls) {
+			let session;
+			try {
+				const url = new URL(hlsUrl, document.baseURI);
+				if (transcodeHlsSegment(window.navigator) === 'ts') url.searchParams.set('segment', 'ts');
+				session = await openCompatHlsSession(url.href);
+			} catch (error) {
+				throw new Error('FFmpeg互換HLSを開始できませんでした: ' + error.message);
+			}
+			if (this.destroyed) {
+				closeCompatHlsSession(session.closeUrl);
+				return false;
+			}
+			this.#closeUrl = session.closeUrl;
+			video.src = session.playlistUrl;
+			this.emit('status', 'FFmpeg互換HLS再生中' + NO_CAPTIONS);
+		} else if (mp4Url) {
+			// Recorded MP4 is served from a cache that the server fills with the whole recording first.
+			if (!this.capabilities.live) this.emit('status', 'サーバーで録画全体を変換しています。完了後に再生を始めます…' + NO_CAPTIONS);
+			video.src = new URL(mp4Url, document.baseURI).href;
+		} else {
+			throw new Error('このブラウザではFFmpeg互換再生を利用できません');
+		}
+		if (startSeconds > 0) {
+			video.addEventListener('loadedmetadata', () => {
+				if (!this.destroyed && Number.isFinite(video.duration) && startSeconds < video.duration) {
+					video.currentTime = startSeconds;
+				}
+			}, { once: true });
+		}
+		video.load();
+		return true;
+	}
+
+	/**
+	 * In chase playback the part not recorded yet cannot be played: a seek there would leave the
+	 * browser waiting on a segment for minutes (and block later seeks), so it stops short of the edge.
+	 */
+	seek(seconds) {
+		if (this.#recordingStart) {
+			const recorded = (Date.now() - this.#recordingStart) / 1000 - 15;
+			seconds = Math.max(0, Math.min(seconds, recorded));
+		}
+		return super.seek(seconds);
+	}
+
+	mediaFailed() {
+		this.#closeSession();
+		super.mediaFailed();
+	}
+
+	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		this.releaseListeners();
+		this.#closeSession();
+		this.video.pause();
+		this.video.removeAttribute('src');
+		this.video.load();
+	}
+
+	#closeSession() {
+		const target = this.#closeUrl;
+		this.#closeUrl = null;
+		closeCompatHlsSession(target);
+	}
+}

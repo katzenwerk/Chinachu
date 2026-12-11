@@ -4,7 +4,9 @@ import { createNotificationSettings } from '../components/notification-settings.
 import { loadClockRuntime, loadConfig, loadDramaDictionaryStatus, loadMirakurunServices, loadRuntimeMode, saveConfig } from '../services/config-client.js';
 import { loadSeriesStatus } from '../services/series-client.js';
 import { seriesTitleDisplayEnabled } from '../services/program-title.js';
-import { loadSeriesTitleDisplay, saveSeriesTitleDisplay, SERIES_TITLE_DEFAULTS } from '../services/wui-config-client.js';
+import { loadPlaybackEngines, loadSeriesTitleDisplay, savePlaybackEngines, saveSeriesTitleDisplay, SERIES_TITLE_DEFAULTS } from '../services/wui-config-client.js';
+import { setPlaybackPreferences } from '../lib/playback-preferences.js';
+import { DEFAULT_PLAYBACK_ENGINES, DEVICE_CLASS_LABELS, DEVICE_CLASSES, detectDeviceClass, PLAYBACK_ENGINE_LABELS, PLAYBACK_ENGINES } from '../lib/player-device.js';
 import {
   beginTotpSetup,
   changeAdminPassword,
@@ -45,6 +47,13 @@ const TABS = [
 ];
 
 const SERIES_TITLE_SETTING_LABEL = 'シリーズに紐付いた番組情報を表示';
+const PLAYBACK_SETTING_LABEL = '再生方式';
+const PLAYBACK_RESUME_LABEL = '続きから再生';
+const PLAYBACK_ENGINE_DESCRIPTIONS = {
+  lotsumi: 'LoTSumi：端末のブラウザでTSを直接復号します。サーバーの負荷は小さく、端末の性能が必要です。',
+  mpeg2toh264: 'mpeg2toh264：ブラウザでH.264に変換して再生します。',
+  transcode: 'トランスコード：サーバーのFFmpegで変換します。古い端末でも再生しやすい反面、サーバーの負荷が大きく、字幕・文字スーパーは表示されません。'
+};
 const SERIES_TITLE_LABELS = { detail: '詳細', reserves: '予約済み', recorded: '録画済み' };
 
 const FIELD = {
@@ -230,6 +239,9 @@ export function renderSettingsPage(container) {
   let draftSeriesTitles = null;
   let seriesTitleSettingsError = '';
   let seriesTitlesEnabled = false;
+  let savedPlayback = { ...DEFAULT_PLAYBACK_ENGINES, resume: false };
+  let draftPlayback = { ...DEFAULT_PLAYBACK_ENGINES };
+  let playbackSettingsError = '';
   let applicationBaseline = null;
   let wuiApplicationBaseline = null;
   let savedEffects = null;
@@ -269,12 +281,16 @@ export function renderSettingsPage(container) {
     if (error?.name === 'AbortError') throw error;
     return {};
   });
+  const playbackRequest = loadPlaybackEngines(controller.signal).then(value => ({ value }), error => {
+    if (error?.name === 'AbortError') throw error;
+    return { error };
+  });
   const seriesTitleRequest = Promise.allSettled([
     loadSeriesTitleDisplay(controller.signal), loadSeriesStatus({ signal: controller.signal })
   ]);
   Promise.all([
-    loadConfig(controller.signal), loadRuntimeMode(controller.signal), clockRuntimeRequest, authenticationRequest, seriesTitleRequest
-  ]).then(([config, mode, clock, authentication, [seriesTitles, seriesStatus]]) => {
+    loadConfig(controller.signal), loadRuntimeMode(controller.signal), clockRuntimeRequest, authenticationRequest, seriesTitleRequest, playbackRequest
+  ]).then(([config, mode, clock, authentication, [seriesTitles, seriesStatus], playback]) => {
     if (disposed) return;
     original = cloneConfig(config);
     applicationBaseline = cloneConfig(config);
@@ -282,6 +298,9 @@ export function renderSettingsPage(container) {
     draft = configDraft(config);
     savedSeriesTitles = seriesTitles.value || SERIES_TITLE_DEFAULTS;
     draftSeriesTitles = { ...savedSeriesTitles };
+    savedPlayback = { ...DEFAULT_PLAYBACK_ENGINES, resume: false, ...playback.value };
+    draftPlayback = { ...savedPlayback };
+    playbackSettingsError = playback.error ? playback.error.message : '';
     seriesTitleSettingsError = seriesTitles.reason?.message || seriesStatus.reason?.message || '';
     seriesTitlesEnabled = !seriesTitleSettingsError && seriesTitleDisplayEnabled(seriesStatus.value);
     runtimeMode = mode;
@@ -392,8 +411,65 @@ export function renderSettingsPage(container) {
     const device = bindValueField('vaapiDevice', '動画変換に使用するGPUデバイスを指定します。通常は変更する必要はありません。', { placeholder: '例: /dev/dri/renderD128' });
     dependentUpdates.push(() => { device.input.disabled = draft.vaapiEnabled !== true; device.wrap.classList.toggle('is-disabled', device.input.disabled); });
     video.body.append(vaapi.wrap, device.wrap);
-    tab.append(connection.section, video.section);
+    tab.append(connection.section, video.section, createPlaybackCard().section);
     return tab;
+  }
+
+  function createPlaybackCard() {
+    const playback = card(PLAYBACK_SETTING_LABEL, '録画・ライブ・追っかけ再生で最初に使う再生方式を、端末の種類ごとに選びます。' +
+      '再生できない場合は残りの方式へ自動で切り替え、再生中もプレイヤーの操作バーから変更できます。');
+    const current = detectDeviceClass();
+    const grid = document.createElement('div');
+    grid.className = 'settings-fields';
+    for (const device of DEVICE_CLASSES) {
+      const shell = fieldShell(DEVICE_CLASS_LABELS[device] + (device === current ? '（この端末）' : ''), null,
+        `初期値: ${PLAYBACK_ENGINE_LABELS[DEFAULT_PLAYBACK_ENGINES[device]]}`, { compact: true });
+      const select = document.createElement('select');
+      select.className = 'settings-input';
+      select.setAttribute('aria-label', `${DEVICE_CLASS_LABELS[device]}の${PLAYBACK_SETTING_LABEL}`);
+      for (const engine of PLAYBACK_ENGINES) select.add(new Option(PLAYBACK_ENGINE_LABELS[engine], engine));
+      select.value = draftPlayback[device];
+      select.disabled = Boolean(playbackSettingsError);
+      select.addEventListener('change', () => {
+        draftPlayback[device] = select.value;
+        markChanged();
+      });
+      dependentUpdates.push(() => { select.value = draftPlayback[device]; });
+      shell.control.append(select);
+      grid.append(shell.wrap);
+    }
+    const resumeShell = fieldShell(PLAYBACK_RESUME_LABEL, null,
+      '録画を、前回止めた位置から再生します。位置はブラウザごとに記録します。初期値: しない', { compact: true });
+    const resume = switchControl(PLAYBACK_RESUME_LABEL, draftPlayback.resume);
+    resume.input.disabled = Boolean(playbackSettingsError);
+    resume.input.addEventListener('change', () => {
+      draftPlayback.resume = resume.input.checked;
+      markChanged();
+    });
+    dependentUpdates.push(() => {
+      resume.input.checked = draftPlayback.resume;
+      resume.wrap.querySelector('.settings-switch-state').textContent = draftPlayback.resume ? 'ON' : 'OFF';
+    });
+    resumeShell.control.append(resume.wrap);
+    grid.append(resumeShell.wrap);
+    const notes = document.createElement('div');
+    notes.className = 'settings-field-help';
+    for (const engine of PLAYBACK_ENGINES) {
+      const line = document.createElement('p');
+      line.textContent = PLAYBACK_ENGINE_DESCRIPTIONS[engine];
+      notes.append(line);
+    }
+    if (playbackSettingsError) {
+      const note = document.createElement('p');
+      note.className = 'settings-muted';
+      note.textContent = '再生方式の設定を読み込めないため、変更できません: ' + playbackSettingsError;
+      notes.append(note);
+    }
+    const devices = document.createElement('p');
+    devices.textContent = 'TVはFire TV・Android TV・各社のスマートTVのブラウザです。端末の種類はブラウザの名乗り（User-Agent）で判定します。';
+    notes.append(devices);
+    playback.body.append(grid, notes);
+    return playback;
   }
 
   function createRecordedDirsEditor() {
@@ -1474,9 +1550,13 @@ export function renderSettingsPage(container) {
     return Object.keys(SERIES_TITLE_LABELS).filter(key => savedSeriesTitles[key] !== draftSeriesTitles[key]);
   }
 
+  function playbackChanges() {
+    return [...DEVICE_CLASSES, 'resume'].filter(key => savedPlayback[key] !== draftPlayback[key]);
+  }
+
   function updateStatus() {
     if (!draft) return;
-    const changes = configChanges(original, draft).length + seriesTitleChanges().length;
+    const changes = configChanges(original, draft).length + seriesTitleChanges().length + playbackChanges().length;
     const count = container.querySelector('.settings-change-count');
     const save = container.querySelector('.settings-save');
     const discard = container.querySelector('.settings-discard');
@@ -1487,8 +1567,9 @@ export function renderSettingsPage(container) {
 
   function openSaveDialog() {
     const titleChanges = seriesTitleChanges();
+    const enginesChanged = playbackChanges();
     const configChanged = configChanges(original, draft).length > 0;
-    if (!configChanged && !titleChanges.length) return;
+    if (!configChanged && !titleChanges.length && !enginesChanged.length) return;
     const saveDraft = configForSave(draft);
     const errors = configChanged ? [...fieldErrors.values(), ...validateConfig(saveDraft)] : [];
     if (errors.length) {
@@ -1514,6 +1595,12 @@ export function renderSettingsPage(container) {
     }
     const displayChanges = titleChanges.map(key => ({
       key: SERIES_TITLE_SETTING_LABEL + '・' + SERIES_TITLE_LABELS[key], before: savedSeriesTitles[key], after: draftSeriesTitles[key]
+    }));
+    displayChanges.push(...enginesChanged.map(key => key === 'resume' ? {
+      key: PLAYBACK_RESUME_LABEL, before: savedPlayback.resume ? 'する' : 'しない', after: draftPlayback.resume ? 'する' : 'しない'
+    } : {
+      key: PLAYBACK_SETTING_LABEL + '・' + DEVICE_CLASS_LABELS[key],
+      before: PLAYBACK_ENGINE_LABELS[savedPlayback[key]], after: PLAYBACK_ENGINE_LABELS[draftPlayback[key]]
     }));
     [...changes, ...displayChanges].forEach(change => {
       const row = document.createElement('div');
@@ -1542,6 +1629,12 @@ export function renderSettingsPage(container) {
         if (Object.keys(titlePatch).length) {
           savedSeriesTitles = await saveSeriesTitleDisplay(titlePatch, controller.signal);
           draftSeriesTitles = { ...savedSeriesTitles };
+        }
+        const enginePatch = Object.fromEntries(playbackChanges().map(key => [key, draftPlayback[key]]));
+        if (Object.keys(enginePatch).length) {
+          savedPlayback = await savePlaybackEngines(enginePatch, controller.signal);
+          draftPlayback = { ...savedPlayback };
+          setPlaybackPreferences(savedPlayback);
         }
         fieldErrors.clear();
         dialog.close();
@@ -1647,13 +1740,14 @@ export function renderSettingsPage(container) {
   });
 
   function openDiscardDialog() {
-    if (!configChanges(original, draft).length && !seriesTitleChanges().length) return;
+    if (!configChanges(original, draft).length && !seriesTitleChanges().length && !playbackChanges().length) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'settings-save-dialog settings-discard-dialog';
     dialog.innerHTML = '<form method="dialog"><header><h2>未保存の変更を破棄</h2><button value="cancel" aria-label="閉じる">×</button></header><p>最後に保存された設定値へ戻します。保存済みの設定は変更しません。</p><footer><button class="button" value="cancel">キャンセル</button><button class="button is-danger" value="default" type="button" data-discard>変更を破棄</button></footer></form>';
     dialog.querySelector('[data-discard]').addEventListener('click', () => {
       draft = configDraft(original);
       draftSeriesTitles = { ...savedSeriesTitles };
+      draftPlayback = { ...savedPlayback };
       fieldErrors.clear();
       services = null;
       broadcastClockChannels = null;

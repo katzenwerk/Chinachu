@@ -329,9 +329,6 @@
   .log-search,.log-selection,.log-level { flex: 1 1 100%; min-width: 0; }
   .program-detail-header,.program-detail-grid,.program-detail-recording-layout { grid-template-columns: minmax(0,1fr); }
   .program-detail-header-side { flex-wrap: wrap; justify-content: flex-start; }
-  .program-live-overlay { padding: max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); }
-  .program-live-controls button { min-height: 44px; }
-  .chinachu-live-player-close { flex-basis: 44px; width: 44px; height: 44px; }
 
   /* Existing dialogs become sheets; overflow remains local and content is kept. */
   dialog { max-width: calc(100% - 16px); max-height: calc(var(--wui-viewport-dynamic-height) - env(safe-area-inset-top) - 16px); overflow-y: auto; }

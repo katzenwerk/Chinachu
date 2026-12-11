@@ -38,6 +38,9 @@ const fs = require('fs');
 const util = require('util');
 
 const NEXT_WEB_ROOT = path.resolve(__dirname, 'next-web');
+// LoTSumi (npm dependency from its GitHub release tag): only the playback engine is served.
+const LOTSUMI_ENGINE_ROOT = path.resolve(__dirname, 'node_modules', 'lotsumi', 'engine');
+const LOTSUMI_PATTERN = /^(?:\/next)?\/vendor\/lotsumi(?=\/)/;
 
 function resolveStaticFilename(root, requestPath) {
 	const relative = requestPath.replace(/^\/+/, '');
@@ -861,7 +864,10 @@ function httpServerMain(req, res, query) {
 			return;
 		}
 
-		if (staticLocation.indexOf('/next/') === 0) {
+		if (LOTSUMI_PATTERN.test(staticLocation)) {
+			staticRoot = LOTSUMI_ENGINE_ROOT;
+			staticLocation = staticLocation.replace(LOTSUMI_PATTERN, '');
+		} else if (staticLocation.indexOf('/next/') === 0) {
 			staticRoot = NEXT_WEB_ROOT;
 			staticLocation = staticLocation.slice('/next'.length);
 		}
@@ -1007,7 +1013,9 @@ function httpServerMain(req, res, query) {
 		if (ext === 'xspf') { type = 'application/xspf+xml'; }
 		if (ext === 'm3u8') { type = 'application/vnd.apple.mpegurl'; }
 		if (ext === 'm4s') { type = 'video/iso.segment'; }
+		if (ext === 'ts') { type = 'video/mp2t'; }
 		if (ext === 'svg') { type = 'image/svg+xml'; }
+		if (ext === 'wasm') { type = 'application/wasm'; }
 		if (ext === 'woff2') { type = 'font/woff2'; }
 		if (ext === 'ttf') { type = 'font/ttf'; }
 

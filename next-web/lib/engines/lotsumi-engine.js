@@ -1,0 +1,101 @@
+import { ENGINE_LOTSUMI } from '../player-device.js';
+import { PlaybackEngine } from './engine-base.js';
+
+// LoTSumi is an npm dependency (package.json); app-wui.js serves its engine/ directory as
+// vendor/lotsumi/. It is loaded on demand so that a missing copy only disables this engine.
+const LOTSUMI_URL = new URL('../../vendor/lotsumi/playback.js', import.meta.url).href;
+let DirectPlayback = null;
+let loading = null;
+
+/** Resolves to true once LoTSumi can be constructed, false when it cannot be loaded. */
+export function loadLotsumi() {
+	loading ??= import(LOTSUMI_URL).then(module => {
+		DirectPlayback = module.DirectPlayback;
+		return true;
+	}, error => {
+		console.warn('LoTSumi could not be loaded:', error);
+		return false;
+	});
+	return loading;
+}
+
+const FORWARDED = ['play', 'pause', 'playing', 'timeupdate', 'durationchange', 'seeking', 'seeked',
+	'ended', 'resize', 'audiotracks', 'audiochannels', 'status'];
+
+/** LoTSumi: FFmpeg (WebAssembly) decoding to a WebGL2 canvas with Web Audio output. */
+export class LotsumiEngine extends PlaybackEngine {
+	#playback;
+	#captions;
+	#closing = null;
+	#chaseStatusUrl;
+
+	constructor({ picture, captions = null, label, live = false, chaseStatusUrl }) {
+		const canvas = document.createElement('canvas');
+		canvas.className = 'player-canvas';
+		canvas.setAttribute('aria-label', label);
+		if (!DirectPlayback) throw new Error('LoTSumi を読み込めませんでした');
+		// Chase playback needs a LoTSumi that follows a growing file (it has `chasing`); an older
+		// one would stop where the file ended when it was opened, so the next engine is used instead.
+		if (chaseStatusUrl && !('chasing' in DirectPlayback.prototype)) throw new Error('この LoTSumi は追っかけ再生に対応していません');
+		// Throws where WebAssembly, workers, WebGL2 or Web Audio are unavailable.
+		const playback = new DirectPlayback(canvas);
+		super(ENGINE_LOTSUMI, canvas, { seek: !live, captions: Boolean(captions), audioTracks: !live, dualMono: true, live });
+		this.#playback = playback;
+		this.#captions = captions;
+		picture.prepend(canvas);
+		captions?.attachDirect(playback);
+		this.#chaseStatusUrl = chaseStatusUrl;
+		this.forward(playback, chaseStatusUrl ? [...FORWARDED, 'chase'] : FORWARDED);
+		this.listen(playback, 'error', event => this.emit('error', { error: event.detail.error, source: 'engine' }));
+	}
+
+	get paused() { return this.#playback.paused; }
+	get currentTime() { return this.#playback.currentTime; }
+	get duration() { return this.#playback.duration; }
+	get aspect() { return this.#playback.aspect; }
+	get volume() { return this.#playback.volume; }
+	get muted() { return this.#playback.muted; }
+	get audioTracks() { return this.#playback.audioTracks; }
+	get audioChannels() { return this.#playback.audioChannels; }
+	get channelMode() { return this.#playback.channelMode; }
+	set channelMode(value) { this.#playback.channelMode = value; }
+	/** True when the current position is settled enough to be remembered. */
+	get canSavePosition() {
+		const playback = this.#playback;
+		return !playback.ended && !playback.positioning && playback.hasPosition;
+	}
+
+	/** Not async: a synchronous failure lets the caller fall back immediately. */
+	load(url, { startSeconds = 0 } = {}) {
+		if (this.capabilities.live) this.#playback.loadLive(url);
+		else if (this.#chaseStatusUrl) this.#playback.load(url, startSeconds, { chaseStatusUrl: this.#chaseStatusUrl });
+		else this.#playback.load(url, startSeconds);
+		return Promise.resolve(true);
+	}
+
+	play() {
+		// iOS mutes Web Audio with the ring/silent switch unless the page asks for media playback
+		// (Safari 16.4+/iOS 17); <video> playback is not affected, so only LoTSumi needs this.
+		try {
+			if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+		} catch (_) { /* Older Safari and other browsers: nothing to change. */ }
+		return this.#playback.play();
+	}
+	pause() { this.#playback.pause(); }
+	seek(seconds) { return this.#playback.seek(seconds); }
+	selectAudioTrack(pid) { return this.#playback.seek(this.#playback.currentTime, pid); }
+	setVolume(volume, muted) { this.#playback.setVolume(volume, muted); }
+
+	destroy() {
+		if (this.destroyed) return this.#closing;
+		this.destroyed = true;
+		this.releaseListeners();
+		this.#captions?.dispose();
+		this.#closing = this.#playback.destroy();
+		try {
+			if (navigator.audioSession?.type === 'playback') navigator.audioSession.type = 'auto';
+		} catch (_) {}
+		this.element.remove();
+		return this.#closing;
+	}
+}
