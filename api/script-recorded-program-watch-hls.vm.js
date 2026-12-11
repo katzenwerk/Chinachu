@@ -22,13 +22,16 @@
 
 	if (!data.status.feature.streamer) return response.error(403);
 	if (request.query.profile !== 'compat') return response.error(400);
+	// segment=ts asks for MPEG-TS segments (Chromium's built-in HLS); omitted keeps fMP4.
+	if (request.query.segment !== undefined && request.query.segment !== 'ts') return response.error(400);
+	var segmentType = request.query.segment === 'ts' ? 'mpegts' : 'fmp4';
 	var program = findRecorded();
 	if (program === null) return response.error(404);
 	if (program._recordedDeleted || program.fileMissing) return response.error(410);
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);
 	if (!program.recorded || !fs.existsSync(program.recorded)) return response.error(410);
 
-	mediaDelivery.createRecordedHlsSession(request.param.id, program.recorded).then(function(session) {
+	mediaDelivery.createRecordedHlsSession(request.param.id, program.recorded, { segmentType: segmentType }).then(function(session) {
 		var base = './watch-hls/' + encodeURIComponent(session.id) + '/';
 		response.head(200);
 		response.end(JSON.stringify({

@@ -7,8 +7,11 @@
 	if (channel === null) return response.error(404);
 	if (!data.status.feature.streamer) return response.error(403);
 	if (request.query.profile !== 'compat') return response.error(400);
+	// segment=ts asks for MPEG-TS segments (Chromium's built-in HLS); omitted keeps fMP4.
+	if (request.query.segment !== undefined && request.query.segment !== 'ts') return response.error(400);
+	var segmentType = request.query.segment === 'ts' ? 'mpegts' : 'fmp4';
 
-	mediaDelivery.createLiveSession(channel.id).then(function(session) {
+	mediaDelivery.createLiveSession(channel.id, { segmentType: segmentType }).then(function(session) {
 		var base = './watch-hls/' + encodeURIComponent(session.id) + '/';
 		response.head(200);
 		response.end(JSON.stringify({

@@ -23,6 +23,12 @@
     "types": ["json", "m2ts"]
   },
 
+  "/:id/chase-hls": {
+    "script": "recording-program-chase-hls",
+    "methods": ["get"],
+    "types": ["json"]
+  },
+
   "/:id/watch": {
     "script" : "recording-program-watch",
     "methods": ["get"],
