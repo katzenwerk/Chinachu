@@ -103,8 +103,11 @@ export function createAppShell(root) {
           <span class="recorded-deletion-label">削除処理中</span><span class="recorded-deletion-count"></span>
         </button>
         <details class="header-auto-ts" hidden>
-          <summary>TS解析 <span class="header-auto-ts-counts">残--</span><a class="header-auto-ts-issues" href="#recorded?tsIssues=1">異常--</a></summary>
+          <summary><span class="header-task-label">タスク</span> <span class="header-task-count">--</span></summary>
           <div class="header-auto-ts-panel">
+            <strong>後処理タスク</strong>
+            <p class="header-task-totals"></p>
+            <a class="header-task-link" href="#log?tab=task">タスク画面を開く</a>
             <strong>保存TSファイル解析</strong>
             <p class="header-auto-ts-state"></p>
             <p class="header-auto-ts-totals"></p>
@@ -278,8 +281,16 @@ export function createAppShell(root) {
   const mobileHeaderActions = root.querySelector('.mobile-header-actions');
   const commonActions = root.querySelector('.header-common-actions');
   const tsHeader = root.querySelector('.header-auto-ts');
-  const tsSummary = tsHeader.querySelector('.header-auto-ts-counts');
-  const tsIssuesLink = tsHeader.querySelector('.header-auto-ts-issues');
+  let tsRuntime = null;
+  const taskSummary = tsHeader.querySelector('summary');
+  const taskLabel = tsHeader.querySelector('.header-task-label');
+  const taskCount = tsHeader.querySelector('.header-task-count');
+  const taskTotals = tsHeader.querySelector('.header-task-totals');
+  let taskVisible = false;
+  const syncTaskHeader = () => {
+    tsHeader.hidden = tsRuntime?.enabled !== true && !taskVisible;
+    if (tsHeader.hidden) { cancelTsClose(); tsHeader.open = false; }
+  };
   const tsState = tsHeader.querySelector('.header-auto-ts-state');
   const tsTotals = tsHeader.querySelector('.header-auto-ts-totals');
   const tsCurrent = tsHeader.querySelector('.header-auto-ts-current');
@@ -321,7 +332,6 @@ export function createAppShell(root) {
     cancelTsClose();
     tsHeader.open = false;
   }));
-  let tsRuntime = null;
   let tsActionPending = false;
   tsPause.addEventListener('click', async () => {
     if (tsActionPending || !tsRuntime?.enabled) return;
@@ -1056,13 +1066,31 @@ export function createAppShell(root) {
         notificationButton.classList.add('is-alerting');
       }
     },
+    // Post-processing queues (Operator monitor): a count of outstanding work and
+    // a spinner while any task runs. Held work shows 停止中 instead of a spinner.
+    setTaskStatus(monitor) {
+      const queues = Array.isArray(monitor?.queues) ? monitor.queues : [];
+      const open = queues.filter(row => row && row.state !== 'idle');
+      const count = open.reduce((total, row) => total + (Number.isFinite(row.remaining) ? row.remaining : 0), 0);
+      const running = open.filter(row => row.state === 'running').length;
+      const held = monitor?.hold?.held === true;
+      taskVisible = open.length > 0;
+      taskSummary.classList.toggle('is-running', running > 0 && !held);
+      taskSummary.classList.toggle('is-held', held && open.length > 0);
+      taskLabel.textContent = held && open.length ? 'タスク停止中' : 'タスク';
+      taskCount.textContent = open.length ? String(count) : '0';
+      const names = { match: 'match更新', ffprobe: '録画時間', thumbnail: 'サムネイル', ts: 'TS解析', 'folder-import': 'TS取り込み', rename: '名前整理' };
+      taskTotals.textContent = open.length
+        ? open.map(row => `${names[row.type] || row.type} ${Number.isFinite(row.remaining) ? row.remaining + '件' : ''}${row.state === 'running' ? '（実行中）' : row.state === 'held' ? '（停止中）' : ''}`).join(' / ')
+        : '待っているタスクはありません。';
+      tsHeader.title = held ? '後処理を全体停止中です' : running ? '後処理を実行中です' : '';
+      syncTaskHeader();
+    },
     setAutoTsStatus(status) {
       tsRuntime = status;
-      tsHeader.hidden = status?.enabled !== true;
-      if (tsHeader.hidden) { cancelTsClose(); tsHeader.open = false; return; }
+      syncTaskHeader();
+      if (status?.enabled !== true) return;
       const counts = status.counts || {};
-      tsSummary.textContent = `残${counts.remaining ?? '-'}`;
-      tsIssuesLink.textContent = `異常${counts.suspect ?? '-'}`;
       const labels = {
         running: status.paused || status.held ? '現在のファイルを完了後に停止' : '解析中',
         paused: '一時停止中',

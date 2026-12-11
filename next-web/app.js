@@ -21,7 +21,7 @@ import { invalidateResources, loadResource } from './services/api-client.js';
 import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications } from './services/realtime-client.js';
 import { receiveRecordedDeletionProgress, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from './services/recorded-delete-action.js';
 import { subscribeRecordingData } from './services/recording-store.js';
-import { loadAutoTsStatus, subscribeAutoTsStatus } from './services/auto-ts-analysis-client.js';
+import { loadAutoTsStatus, loadTaskMonitor, subscribeAutoTsStatus } from './services/auto-ts-analysis-client.js';
 import { loadRecordedResultsCounts } from './services/recorded-results-client.js';
 import { pushSystemActivity, subscribeNotificationCenter } from './services/notification-store.js';
 import {
@@ -72,7 +72,32 @@ async function refreshAutoTsStatus() {
   }
 }
 void refreshAutoTsStatus();
-const unsubscribeAutoTsRecorded = subscribeRecordedNotifications(() => { void refreshAutoTsStatus(); });
+let taskPollTimer = null;
+let taskPolling = false;
+async function refreshTaskStatus() {
+  if (!autoTsActive || taskPolling) return;
+  clearTimeout(taskPollTimer);
+  taskPolling = true;
+  let nextDelay = 30000;
+  try {
+    const monitor = await loadTaskMonitor();
+    shell.setTaskStatus(monitor);
+    if ((monitor.queues || []).some(row => row?.state === 'running')) nextDelay = 4000;
+  } catch (_) {
+    nextDelay = 120000; // An older Operator may not offer the monitor.
+  } finally {
+    taskPolling = false;
+    if (autoTsActive) taskPollTimer = setTimeout(refreshTaskStatus, nextDelay);
+  }
+}
+void refreshTaskStatus();
+// Recorded notifications can arrive in bursts; coalesce them into one monitor read.
+let taskNotifyTimer = null;
+const unsubscribeAutoTsRecorded = subscribeRecordedNotifications(() => {
+  void refreshAutoTsStatus();
+  clearTimeout(taskNotifyTimer);
+  taskNotifyTimer = setTimeout(refreshTaskStatus, 1500);
+});
 window.addEventListener('chinachu-auth-state', event => shell.setAuthentication(event.detail?.enabled === true, logout));
 const uninstallProgramDetailDialogLinks = installProgramDetailDialogLinks();
 setWuiConnectionSocketSubscriber(subscribeRealtimeConnection);
@@ -380,6 +405,8 @@ window.addEventListener('pagehide', event => {
   unsubscribeRecordingCount();
   autoTsActive = false;
   clearTimeout(autoTsPollTimer);
+  clearTimeout(taskPollTimer);
+  clearTimeout(taskNotifyTimer);
   unsubscribeAutoTsRecorded();
   unsubscribeAutoTsStatus();
   unsubscribeDeletionProgress();

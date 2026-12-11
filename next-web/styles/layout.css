@@ -50,7 +50,13 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-auto-ts[hidden] { display: none; }
 .header-auto-ts > summary { list-style: none; padding: 8px 10px; border-radius: 7px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .header-auto-ts > summary::-webkit-details-marker { display: none; }
-.header-auto-ts-issues { margin-left: 6px; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.header-auto-ts > summary { display: inline-flex; align-items: center; gap: 4px; }
+.header-auto-ts > summary.is-running::before { content: ''; width: 11px; height: 11px; box-sizing: border-box; border: 2px solid currentColor; border-left-color: transparent; border-radius: 50%; animation: header-task-spin .8s linear infinite; }
+.header-auto-ts > summary.is-held .header-task-label { color: color-mix(in srgb,var(--warning) 55%,var(--header-ink)); }
+.header-task-count { font-variant-numeric: tabular-nums; font-weight: 700; }
+.header-task-totals { margin: 4px 0; }
+@keyframes header-task-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .header-auto-ts > summary.is-running::before { animation: none; } }
 .header-auto-ts > summary:hover,.header-auto-ts[open] > summary { background: color-mix(in srgb,var(--header-ink) 16%,transparent); }
 @media (width > 640px) and (not ((width <= 940px) and (height <= 500px) and (pointer: coarse))) {
   .app-header .header-common-actions .icon-button { height: var(--header-control-height); }

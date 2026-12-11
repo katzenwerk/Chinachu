@@ -25,6 +25,13 @@ async function request(action, signal) {
 }
 
 export const loadAutoTsStatus = signal => request('auto-status', signal);
+// Same Operator monitor the task screen reads; the header shows its queue counts.
+export async function loadTaskMonitor(signal) {
+  const response = await fetch(`${URL}?monitor=1`, { headers: { Accept: 'application/json' }, cache: 'no-store', signal });
+  const value = await response.json();
+  if (!response.ok || value?.monitorVersion !== 1) throw new Error(value?.message || 'タスクの状態を取得できませんでした。');
+  return value;
+}
 export const requestAutoTsAction = action => request(action);
 export const requestAutoThumbnailAction = (action, signal) => request(action, signal);
 export const requestPostProcessingHold = (held, signal) => request(held ? 'postprocess-hold' : 'postprocess-release', signal);
