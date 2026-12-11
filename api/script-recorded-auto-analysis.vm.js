@@ -6,7 +6,8 @@
     ? 'monitor-status' : 'auto-status';
   if (request.method === 'POST') {
     action = request.query && request.query.action;
-    if (['auto-pause', 'auto-resume', 'thumbnail-auto-pause', 'thumbnail-auto-resume'].indexOf(action) === -1) return response.error(400);
+    if (['auto-pause', 'auto-resume', 'thumbnail-auto-pause', 'thumbnail-auto-resume',
+        'postprocess-hold', 'postprocess-release'].indexOf(action) === -1) return response.error(400);
   } else if (request.method !== 'GET') {
     return response.error(405);
   }
@@ -15,7 +16,8 @@
     { maintenance: true, action: 'status', maintenanceAction: action, recordingJobsOnly: recordingJobsOnly })
     .then(function(result) {
       if (!result || (recordingJobsOnly ? result.recordingJobsVersion !== 1 : action === 'monitor-status' ? result.monitorVersion !== 1 :
-          action.indexOf('thumbnail-auto-') === 0 ? result.autoThumbnailVersion !== 1 : result.autoAnalysisVersion !== 1)) {
+          action.indexOf('thumbnail-auto-') === 0 ? result.autoThumbnailVersion !== 1 :
+          action.indexOf('postprocess-') === 0 ? result.postProcessingHoldVersion !== 1 : result.autoAnalysisVersion !== 1)) {
         response.head(503);
         response.end(JSON.stringify({ message: 'Operatorは自動TS解析に未対応です。' }));
         return;

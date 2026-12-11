@@ -1,5 +1,5 @@
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
-import { requestAutoThumbnailAction } from '../services/auto-ts-analysis-client.js';
+import { requestAutoThumbnailAction, requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
 import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
 
 const REFRESH_MS = 5000;
@@ -148,6 +148,7 @@ function renderCurrentTs(data) {
     const explanations = {
       disabled: '自動解析は無効です。手動解析は録画詳細から実行できます。',
       paused: '自動解析は一時停止中です。',
+      held: '後処理の全体停止中です。',
       complete: '対象の未解析録画はありません。',
       'recording-limit': '録画本数の条件が整うまで待機しています。',
       'recording-transition': '録画切替が近いため待機しています。',
@@ -248,8 +249,17 @@ export function renderPostprocessPage(container) {
   const root = node('div', 'postprocess-page');
   const heading = node('div', 'postprocess-heading');
   heading.append(node('h2', '', '後処理モニター'));
+  const headingSide = node('div', 'postprocess-heading-side');
   const updated = node('span', 'postprocess-muted', '状態取得中…');
-  heading.append(updated);
+  // Operator-wide hold: running work finishes, nothing new starts until released.
+  const holdState = node('span', 'postprocess-state is-held', '全体停止中');
+  holdState.hidden = true;
+  const holdButton = node('button', 'button postprocess-hold-button', '後処理をすべて一時停止');
+  holdButton.type = 'button';
+  holdButton.hidden = true;
+  holdButton.title = '実行中の処理は完了まで続け、新しい処理を始めません。再起動後も停止を保ちます。';
+  headingSide.append(updated, holdState, holdButton);
+  heading.append(headingSide);
   root.append(heading);
   const error = node('p', 'postprocess-error');
   error.hidden = true;
@@ -371,6 +381,12 @@ export function renderPostprocessPage(container) {
       }
       error.hidden = true;
       updated.textContent = `${clock(data.updatedAt)} 更新 · 5秒間隔`;
+      const held = data.hold?.held === true;
+      holdButton.hidden = data.hold?.postProcessingHoldVersion !== 1;
+      holdButton.dataset.held = String(held);
+      holdButton.textContent = held ? '後処理を再開' : '後処理をすべて一時停止';
+      holdState.hidden = !held;
+      holdState.title = held && data.hold.since ? `${clock(data.hold.since)} から停止中` : '';
     } catch (cause) {
       if (disposed || cause?.name === 'AbortError') return;
       error.textContent = cause.message || String(cause);
@@ -384,6 +400,13 @@ export function renderPostprocessPage(container) {
     try { await requestAutoThumbnailAction(button.dataset.thumbnailAutoAction, controller.signal); await refresh(); }
     catch (cause) { if (!disposed) { error.textContent = cause.message; error.hidden = false; } }
     finally { if (!disposed && button.isConnected) button.disabled = false; }
+  });
+  holdButton.addEventListener('click', async () => {
+    if (holdButton.disabled) return;
+    holdButton.disabled = true;
+    try { await requestPostProcessingHold(holdButton.dataset.held !== 'true', controller.signal); await refresh(); }
+    catch (cause) { if (!disposed && cause?.name !== 'AbortError') { error.textContent = cause.message; error.hidden = false; } }
+    finally { if (!disposed) holdButton.disabled = false; }
   });
   const timer = window.setInterval(refresh, REFRESH_MS);
   document.addEventListener('visibilitychange', refresh);

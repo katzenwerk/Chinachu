@@ -633,6 +633,7 @@ function operatorFixture(t, f) {
   let now = Date.now();
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
+    postProcessingHold: { held: () => false, status: () => ({ postProcessingHoldVersion: 1, held: false, since: null }) },
     fs, path, recorded: [], recordedForPath: file => f.read('recorded').find(row => row.recorded === file),
     recordedTitleForId: id => f.read('recorded').find(row => row.id === id)?.title || id,
     recentPostProcessing: [], rememberPostProcessing: (...event) => completedTasks.push(event),
@@ -1431,6 +1432,7 @@ test('both WUI entries share one confirmation and the task table preserves contr
   assert.equal(manager.get().progress.processed, 1);
   const operator = source('app-operator.js');
   const monitorState = vm.createContext({
+    postProcessingHold: { held: () => false, status: () => ({ postProcessingHoldVersion: 1, held: false, since: null }) },
     path, recorded: [], recentPostProcessing: [], recordedFolderApply: manager,
     recordedMaintenance: {
       monitorState: () => ({ pendingJobs: [{ id: 'both', type: 'ts' }, { id: 'redo', type: 'thumbnail' }] }),

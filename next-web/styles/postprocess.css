@@ -2,6 +2,10 @@
 .postprocess-page { display: grid; gap: 14px; padding: 18px 22px 28px; }
 .postprocess-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .postprocess-heading h2 { margin: 0; font-size: 20px; color: var(--text); }
+.postprocess-heading { flex-wrap: wrap; }
+.postprocess-heading-side { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; }
+.postprocess-heading-side [hidden] { display: none; }
+.postprocess-hold-button { min-height: 0; padding: 3px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; }
 .postprocess-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "tasks completed" "waiting completed" "current results" "thumbnails results"; gap: 14px; align-items: stretch; }
 .postprocess-section { min-width: 0; padding: 15px 16px; }
 .postprocess-section[data-section="tasks"] { grid-area: tasks; }

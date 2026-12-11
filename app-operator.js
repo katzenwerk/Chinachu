@@ -22,6 +22,7 @@ const RECORDED_THUMBNAIL_DIR = __dirname + '/data/thumbnails';
 const SCHEDULER_STATE_FILE = __dirname + '/data/scheduler-state.json';
 const LEGACY_SCHEDULER_STATE_FILE = __dirname + '/data/epg-scheduler-state.json';
 const BROADCAST_CLOCK_STATE_FILE = __dirname + '/data/broadcast-clock-state.json';
+const POSTPROCESS_HOLD_FILE = __dirname + '/data/postprocess-hold.json';
 const BROADCAST_CLOCK_TOOL = __dirname + '/tools/mirakurun-broadcast-clock.js';
 
 // 標準モジュールのロード
@@ -438,6 +439,21 @@ const failedRecordingSaves = new Set();
 let lastRecordingTransitionAt = 0;
 let importWasBlocked = false;
 let recordedMaintenance = null;
+const postProcessingHold = require('./lib/postprocess-hold').createPostProcessingHold({
+	file: POSTPROCESS_HOLD_FILE, log: message => operatorLog(message)
+});
+// Running work finishes; queued work waits without aging and resumes on release.
+function setPostProcessingHold(held) {
+	const heldMs = postProcessingHold.set(held);
+	if (!held) {
+		for (const job of durationProbeQueue) job.queuedAt += heldMs;
+		recordedThumbnailGenerator.shiftQueued(heldMs);
+		recordedFolderApply.resume();
+		wakePostProcessing();
+		recordedThumbnailGenerator.resume();
+	}
+	return postProcessingHold.status();
+}
 let autoPostProcessingReviewTimer = null;
 let lastAutomaticPostProcessing = 'ts';
 // Dashboard-only, bounded in-memory history; never writes to recording ledgers.
@@ -466,12 +482,15 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 	maxQueueAgeMs: 10 * 60 * 1000,
 	probe: filePath => new Promise(resolve => startDurationProbe({ filePath, queuedAt: Date.now(), maintenance: true,
 		callback: duration => resolve(duration) })),
+	isHeld: () => postProcessingHold.held(),
 	getRunDelay: job => {
 		if (isFolderOrganizing()) return Infinity;
 		if (recordedMaintenance && recordedMaintenance.isBusy() && !recordedMaintenance.currentThumbnail(job)) return Infinity;
 		if (shutdownStarted || matchLedgerProcess || activeDurationProbes.size !== 0 ||
 			pendingRecordedLedgerWrites !== 0) return Infinity;
 		if (recordedMaintenance && recordedMaintenance.currentThumbnail(job)) return postProcessingDelay();
+		// Only an explicitly requested maintenance thumbnail (above) runs during a hold.
+		if (postProcessingHold.held()) return Infinity;
 		const nextProbeAt = durationProbeQueue.find(probe => !probe.importId)?.queuedAt ?? Infinity;
 		const nextMatchAt = matchLedgerUpdateReason && scheduler === null ? matchLedgerPendingAt : Infinity;
 		if (job.requestedAt >= Math.min(nextProbeAt, nextMatchAt)) return Infinity;
@@ -508,6 +527,7 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		event.status, event.startedAt, event.id, event.mode === 'manual' ? '手動解析' : '自動解析'),
 	canStart: () => !shutdownStarted && !isFolderOrganizing() && !matchLedgerProcess && activeDurationProbes.size === 0 &&
 		pendingRecordedLedgerWrites === 0 && !recordedThumbnailGenerator.getState().active,
+	isHeld: () => postProcessingHold.held(),
 	wake: delay => { wakePostProcessing(delay); completeOperatorShutdown(); },
 	importDelay: () => postProcessingDelay(),
 	importBlocked: importRecordingBlocked,
@@ -543,7 +563,7 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 
 recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 	root: __dirname, compact: true,
-	renameBlocked: importRecordingBlocked,
+	renameBlocked: () => postProcessingHold.held() || importRecordingBlocked(),
 	canStart: action => {
 		if (shutdownStarted || recordedMaintenance.isBusy() || (recordedThumbnailGenerator.getState().active || recordedThumbnailGenerator.getState().pending) ||
 			durationProbeQueue.length || activeDurationProbes.size || importProbeVerifying || pendingRecordedLedgerWrites || matchLedgerProcess ||
@@ -1728,6 +1748,12 @@ function runPostProcessing() {
 	if (shutdownStarted || matchLedgerProcess || activeDurationProbes.size !== 0 ||
 		recordedThumbnailGenerator.getState().active) return;
 	if (pendingRecordedLedgerWrites !== 0) return;
+	if (postProcessingHold.held()) {
+		// Requests the user made explicitly from a recording's detail still run.
+		// Automatic queues neither start nor expire until the hold is released.
+		if (Number.isFinite(recordedMaintenance.nextRequestedAt())) recordedMaintenance.runNext();
+		return;
+	}
 	const now = Date.now();
 	const delay = postProcessingDelay();
 	const importsBlocked = importRecordingBlocked(delay);
@@ -4707,6 +4733,12 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		{ type: 'rename', state: renaming ? rename.waiting ? 'waiting' : 'running' : 'idle',
 			remaining: renameRemaining, note: renaming && rename.waiting ? '録画優先' : '' }
 	];
+	if (postProcessingHold.held()) {
+		for (const row of taskStatus) {
+			if (row.state === 'running') row.note = ['完了後に停止', row.note].filter(Boolean).join('・');
+			else if (row.state === 'waiting') Object.assign(row, { state: 'held', note: '全体停止中' });
+		}
+	}
 	const recentTs = [];
 	for (const entry of recorded) {
 		const analysis = entry?.savedTsAnalysis;
@@ -4742,6 +4774,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	}
 	return {
 		monitorVersion: 1, updatedAt: Date.now(),
+		hold: postProcessingHold.status(),
 		queues: taskStatus,
 		running: active,
 		queuedTotal: grouped.length + waiting.length,
@@ -4782,6 +4815,10 @@ function handleRecordedThumbnailRequest(request) {
 		return { version: 1, job: recordedFolderApply.start(request.action, { requestId: request.requestId,
 			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
 			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined }) };
+	}
+	// Allowed while a rename runs: holding is how the user stops the rest of the pipeline.
+	if (request?.maintenance === true && ['postprocess-hold', 'postprocess-release'].includes(request.maintenanceAction)) {
+		return setPostProcessingHold(request.maintenanceAction === 'postprocess-hold');
 	}
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
 		['state', 'monitor-status', 'folder-import-destinations',

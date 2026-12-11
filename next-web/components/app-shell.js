@@ -1064,8 +1064,9 @@ export function createAppShell(root) {
       tsSummary.textContent = `残${counts.remaining ?? '-'}`;
       tsIssuesLink.textContent = `異常${counts.suspect ?? '-'}`;
       const labels = {
-        running: status.paused ? '現在のファイルを完了後に停止' : '解析中',
+        running: status.paused || status.held ? '現在のファイルを完了後に停止' : '解析中',
         paused: '一時停止中',
+        held: '後処理の全体停止中',
         'recording-limit': '録画本数・予約のため待機中',
         'recording-transition': '録画切替のため待機中',
         'manual-running': '手動メンテナンス中',
