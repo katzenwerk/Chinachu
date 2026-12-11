@@ -15,7 +15,6 @@ const sprite = `
     <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
     <symbol id="icon-rule" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></symbol>
     <symbol id="icon-tasks" viewBox="0 0 24 24"><path d="M3.5 5.5l1.5 1.5 2.5-2.5M3.5 11.5l1.5 1.5 2.5-2.5M3.5 17.5l1.5 1.5 2.5-2.5M11 6h9M11 12h9M11 18h9"/></symbol>
-    <symbol id="icon-ts-analysis" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h2l1.5-3 3 6 1.5-3h2"/></symbol>
     <symbol id="icon-status" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
     <symbol id="icon-storage" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15h10m-2-6h2"/></symbol>
     <symbol id="icon-log" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4"/></symbol>
@@ -105,10 +104,7 @@ export function createAppShell(root) {
           <span class="recorded-deletion-label">削除処理中</span><span class="recorded-deletion-count"></span>
         </button>
         <details class="header-auto-ts" hidden>
-          <summary aria-label="後処理タスクとTS解析">
-            <span class="header-band-icon header-task-icon" title="後処理タスク">${icon('tasks')}<span class="header-band-dot" hidden></span></span>
-            <a class="header-band-icon header-auto-ts-issues" href="#recorded?tsIssues=1" title="DROP／TS異常">${icon('ts-analysis')}<span class="header-band-dot is-issue" hidden></span></a>
-          </summary>
+          <summary class="header-band-icon header-task-icon" aria-label="後処理タスク" title="後処理タスク">${icon('tasks')}<span class="header-band-dot" hidden></span></summary>
           <div class="header-auto-ts-panel">
             <strong>後処理タスク</strong>
             <p class="header-task-totals"></p>
@@ -120,7 +116,7 @@ export function createAppShell(root) {
             <progress max="100" value="0" hidden></progress>
             <p class="header-auto-ts-error" role="status"></p>
             <div class="header-auto-ts-actions">
-              <a href="#recorded?tsIssues=1">DROP／TS異常の録画を表示</a>
+              <a class="header-auto-ts-issues" href="#recorded?tsIssues=1">DROP／TS異常の録画を表示</a>
               <button class="button header-auto-ts-pause" type="button">一時停止</button>
             </div>
           </div>
@@ -290,7 +286,6 @@ export function createAppShell(root) {
   const taskIcon = tsHeader.querySelector('.header-task-icon');
   const taskDot = taskIcon.querySelector('.header-band-dot');
   const issueLink = tsHeader.querySelector('.header-auto-ts-issues');
-  const issueDot = issueLink.querySelector('.header-band-dot');
   const taskTotals = tsHeader.querySelector('.header-task-totals');
   let taskVisible = false;
   const syncTaskHeader = () => {
@@ -1101,10 +1096,8 @@ export function createAppShell(root) {
       if (status?.enabled !== true) return;
       const counts = status.counts || {};
       const issues = Number.isFinite(counts.openIssues) ? counts.openIssues : counts.suspect;
-      issueDot.hidden = !(issues > 0);
-      const issueLabel = issues > 0 ? `DROP／TS異常 ${issues}件（クリックで一覧）` : 'DROP／TS異常なし';
-      issueLink.title = issueLabel;
-      issueLink.setAttribute('aria-label', issueLabel);
+      // Issues are a recorded-results concern; the panel only mentions them.
+      issueLink.textContent = issues > 0 ? `DROP／TS異常 ${issues}件を表示` : 'DROP／TS異常の録画を表示';
       const labels = {
         running: status.paused || status.held ? '現在のファイルを完了後に停止' : '解析中',
         paused: '一時停止中',
