@@ -98,7 +98,10 @@ function importControls(task, details) {
     if (task.paused) {
       actions.append(actionButton('resume', '再開', task.id), actionButton('end', 'タスクを終了', task.id));
     } else {
-      if (!task.all && task.phase === 'approval') actions.append(actionButton('approve', '登録可能な全件を登録', task.id));
+      // Only journals from the retired per-folder import stop at approval; bulk imports register without review.
+      if (!task.all && task.phase === 'approval') {
+        details.append(node('p', 'postprocess-muted', '旧方式で開始したタスクです。停止してタスクを終了し、TS取り込みをやり直してください。'));
+      }
       actions.append(actionButton('pause', '停止', task.id));
     }
   }

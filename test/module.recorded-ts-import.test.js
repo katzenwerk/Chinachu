@@ -1354,10 +1354,12 @@ test('both WUI entries share one confirmation and the task table preserves contr
   assert.equal(rendered.keys[0], 'folder-import');
   assert.equal(rendered.rows[0][2], '1500件');
   const controls = descendants(rendered.rows[0][3]);
-  const approve = controls.find(element => element.dataset.folderImportAction === 'approve');
-  assert.equal(approve.value, '登録可能な全件を登録');
-  await click({ target: { closest: () => approve } });
-  assert.equal(JSON.stringify(submissions), JSON.stringify([{ action: 'approve', jobId: 'fixture' }]));
+  // A legacy per-folder journal at approval offers only stop-and-end; bulk imports never wait for approval.
+  assert.ok(!controls.some(element => element.dataset.folderImportAction === 'approve'));
+  assert.ok(controls.some(element => /旧方式で開始したタスク/.test(element.value)));
+  const pause = controls.find(element => element.dataset.folderImportAction === 'pause');
+  await click({ target: { closest: () => pause } });
+  assert.equal(JSON.stringify(submissions), JSON.stringify([{ action: 'pause', jobId: 'fixture' }]));
   const ended = context.renderTasks({ queues: [{ type: 'ffprobe', state: 'held', remaining: 1 }], importProbeRetry: true });
   const retry = descendants(ended.rows[0][3]).find(element => element.dataset.folderImportAction === 'retry-ffprobe');
   await click({ target: { closest: () => retry } });
@@ -1460,7 +1462,8 @@ test('both WUI entries share one confirmation and the task table preserves contr
   assert.equal(completions, 1);
 
   let ipc;
-  const approval = await postImport(submissions[0], input => { ipc = input; return { phase: 'register' }; });
+  // The API keeps approve for compatibility even though the WUI no longer offers it.
+  const approval = await postImport({ action: 'approve', jobId: 'fixture' }, input => { ipc = input; return { phase: 'register' }; });
   assert.deepEqual(approval, { status: 200, body: { phase: 'register' } });
   assert.equal(ipc.jobId, 'fixture');
   assert.equal(ipc.maintenanceAction, 'folder-import-approve');

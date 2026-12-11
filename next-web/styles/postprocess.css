@@ -25,6 +25,8 @@
 .postprocess-section[data-section="tasks"] .postprocess-table td { vertical-align: top; line-height: 1.5; }
 .postprocess-section[data-section="tasks"] .postprocess-action-row { margin-top: 4px; }
 .postprocess-action-row { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Table controls follow the 12px table text and 11px state badges, not the 34px toolbar buttons. */
+.postprocess-table .postprocess-action-row .button { min-height: 0; padding: 2px 8px; border-radius: 7px; font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
 .postprocess-state { display: inline-block; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .postprocess-state.is-running,.postprocess-state.is-complete { color: #08783b; background: #e1f4e7; }
 .postprocess-state.is-waiting,.postprocess-state.is-idle { color: var(--muted); background: var(--panel-subtle); }
