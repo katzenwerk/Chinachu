@@ -5,6 +5,7 @@ import { createSeriesIdentificationIcon } from './series-identification-tag.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { channelDetailText } from '../services/recording-model.js';
 import { isRecordedResultPlayable, recordedResultWarnings, recordedFileState, savedTsResultInfo } from '../services/recorded-result-warnings.js';
+import { tsIssueState } from '../services/ts-analysis-review.js';
 import { epgProgramTitle } from '../services/program-title.js';
 import { showSeriesTitles } from '../services/wui-config-client.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from './program-hover.js';
@@ -67,7 +68,8 @@ function cardState(item) {
   return { key: 'recorded', label: null };
 }
 
-function savedTsCardSummary(saved) {
+function savedTsCardSummary(item) {
+  const saved = item?.savedTsAnalysis;
   const result = saved?.result;
   if (!result) return null;
   const info = savedTsResultInfo(saved);
@@ -79,6 +81,12 @@ function savedTsCardSummary(saved) {
   const labels = { NO_FINDINGS: '解析:OK', SUSPECT: '解析:異常', ERROR: '解析:失敗' };
   const label = result.completed === false && result.status !== 'ERROR' ? '解析:未完了' : labels[result.status];
   if (!label) return null;
+  // No room on a card for the reason: show OK; the list and detail say why.
+  const review = tsIssueState(item)?.state;
+  if (review === 'boundary' || review === 'reviewed') {
+    return { label: '解析:OK', findings: false, description: `TS解析：${parts.join(' / ')}\n${review === 'boundary'
+      ? '録画末尾の番組境界だけで検出された異常のため、問題なしとして扱います。' : '再生で確認し、問題なしにしました。'}` };
+  }
   return { label, findings: info.findings || result.status === 'ERROR' || result.completed === false,
     description: `TS解析：${parts.length ? parts.join(' / ') : info.label}${info.description ? '\n' + info.description : ''}` };
 }
@@ -111,7 +119,7 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
     durationText: formatDuration(recordedDuration || operatorDuration),
     series: seriesIdentificationIndex?.get(item?.key) || null,
     recordingWarnings: recordedResultWarnings(item),
-    savedTsSummary: recordedFileState(item) === 'deleted' ? null : savedTsCardSummary(item?.savedTsAnalysis)
+    savedTsSummary: recordedFileState(item) === 'deleted' ? null : savedTsCardSummary(item)
   };
 }
 

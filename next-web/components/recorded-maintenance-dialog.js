@@ -2,6 +2,7 @@ import { loadRecordedMaintenance, requestRecordedMaintenance } from '../services
 import { invalidateResources } from '../services/api-client.js';
 import { notifyRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 import { formatRecordingSeconds, savedTsResultInfo } from '../services/recorded-result-warnings.js';
+import { tsIssueState, reviewFingerprint, TAIL_BOUNDARY_SECONDS } from '../services/ts-analysis-review.js';
 
 const STEP_LABELS = { checking: '対象確認中', running: '実行中', failed: '失敗', interrupted: '中断' };
 export function savedTsLabel(value) {
@@ -14,7 +15,56 @@ function fact(host, name, value) {
   dt.textContent = name; dd.textContent = String(value);
   host.append(dt, dd);
 }
-export function createSavedTsSummary(value, { onPlay = null, compactEvents = false, broadcastStart = null } = {}) {
+const REVIEW_LABELS = { boundary: 'OK（終了境界）', reviewed: 'OK（確認済み）' };
+function reviewTime(value) {
+  return Number.isFinite(value) ? new Date(value).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+}
+// Note and button for DROP/TS findings that are boundary-only or checked by playback.
+function createTsReviewControl(review) {
+  const state = tsIssueState(review?.item);
+  if (!state) return null;
+  const box = document.createElement('div');
+  box.className = `program-saved-ts-review is-${state.state}`;
+  const text = document.createElement('p');
+  if (state.state === 'boundary') {
+    text.textContent = `CC異常は録画末尾${TAIL_BOUNDARY_SECONDS}秒以内（番組の終了境界）だけで検出されました。放送の切り替わりによるもので視聴への影響は小さいため、一覧と絞り込みでは問題なし（OK・終了境界）として扱います。`;
+    box.append(text);
+    return box;
+  }
+  const canSave = typeof review.recordedId === 'string' && review.recordedId !== '';
+  if (state.state === 'reviewed') {
+    const at = reviewTime(state.review.reviewedAt);
+    text.textContent = `再生で確認し、問題なし（OK・確認済み）にしています${at ? `（${at}）` : ''}。解析結果やファイルが変わると自動で解除されます。`;
+  } else {
+    const fingerprint = reviewFingerprint(review.item);
+    if (!canSave || !fingerprint || review.item?.savedTsAnalysis?.result?.completed !== true) return null;
+    text.textContent = '異常位置を再生して、CMの切り替わりなど視聴に問題がないことを確かめたら「問題なしにする」を押してください。解析結果やファイルが変わると自動で解除されます。';
+  }
+  box.append(text);
+  if (!canSave) return box;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'program-saved-ts-review-button';
+  button.textContent = state.state === 'reviewed' ? '確認済みを解除' : '問題なしにする';
+  const status = document.createElement('span'); status.className = 'program-saved-ts-review-status'; status.setAttribute('role', 'status');
+  button.addEventListener('click', async () => {
+    button.disabled = true; status.textContent = '保存中…';
+    try {
+      await requestRecordedMaintenance(review.recordedId, state.state === 'reviewed'
+        ? { action: 'ts-review', verdict: 'clear' }
+        : { action: 'ts-review', verdict: 'ok', fingerprint: reviewFingerprint(review.item) });
+      invalidateResources(['match', 'recorded']);
+      status.textContent = '保存しました。';
+      box.dispatchEvent(new CustomEvent('ts-review-changed', { bubbles: true }));
+    } catch (error) {
+      status.textContent = error?.message || '保存できませんでした。';
+      button.disabled = false;
+    }
+  });
+  box.append(button, status);
+  return box;
+}
+export function createSavedTsSummary(value, { onPlay = null, compactEvents = false, broadcastStart = null, review = null } = {}) {
   if (!value) return null;
   const section = document.createElement('section');
   section.className = 'program-saved-ts-summary';
@@ -58,7 +108,8 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
     if (!Number.isFinite(total) || truncated) return `${name}（詳細${rows.length}件・${truncated ? '保存上限あり' : '全件数不明'}）`;
     return name;
   }
-  summaryFact('結果', savedTsLabel(value), 'is-wide is-result');
+  const reviewState = review ? tsIssueState(review.item)?.state : null;
+  summaryFact('結果', REVIEW_LABELS[reviewState] || savedTsLabel(value), `is-wide is-result${REVIEW_LABELS[reviewState] ? ' is-reviewed' : ''}`);
   summaryFact('CC異常', count(result.ccErrorEvents));
   summaryFact('GAP候補', count(result.pcrGapEvents));
   summaryFact('その他の異常', `TEI ${count(result.teiPackets)} / 同期 ${count(result.syncErrorEvents)} / ヘッダー ${count(result.invalidHeaderPackets)}`, 'is-wide');
@@ -66,6 +117,8 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
   if (result.completed && result.pcrSamples === 0) summaryFact('PCR評価', 'PCR未検出のため時間飛びは評価できません。', 'is-wide');
   if (value.lastAttempt) summaryFact('直近の再解析', `${value.lastAttempt.status}: ${value.lastAttempt.reason || ''}（前回の完了結果を保持）`, 'is-wide');
   section.append(heading, list);
+  const reviewControl = review ? createTsReviewControl(review) : null;
+  if (reviewControl) section.append(reviewControl);
   const gaps = Array.isArray(result.pcrGapSamples) ? result.pcrGapSamples : [];
   const cc = Array.isArray(result.ccSamples) ? result.ccSamples : [];
   function ccContent(sample) {

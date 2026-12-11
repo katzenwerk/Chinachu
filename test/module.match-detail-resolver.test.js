@@ -448,7 +448,8 @@ describe('Match detail resolver', function() {
 
 		// The WUI combines recording warnings with the existing API's TS predicate;
 		// deleted history must never enter through the recording-warning branch.
-		const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8');
+		const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8')
+		.replace("from './ts-analysis-review.js'", `from '${require('url').pathToFileURL(path.join(__dirname, '../next-web/services/ts-analysis-review.js')).href}'`);
 		const { hasRecordedResultWarnings } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
 		const cases = [
 			['normal', false, false, false], ['attention', true, false, false],

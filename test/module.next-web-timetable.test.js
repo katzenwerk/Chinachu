@@ -46,7 +46,8 @@ test('timetable and recording-history positions preserve intervals and tuner ide
 	assert.strictEqual(model.programState(program, [{ id: program.id }], [{ id: program.id }]).key, 'recording');
 	assert.strictEqual(model.programState(program, [{ id: 'other-program', isConflict: true }], []).key, 'none');
 
-	const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8');
+	const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8')
+		.replace("from './ts-analysis-review.js'", `from '${require('url').pathToFileURL(path.join(__dirname, '../next-web/services/ts-analysis-review.js')).href}'`);
 	const { operatorRecordingInfo } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
 	const timelineSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/conflicts-page.js'), 'utf8');
 	const context = vm.createContext({ operatorRecordingInfo });

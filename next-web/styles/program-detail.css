@@ -256,3 +256,9 @@ button.program-modal-thumbnail.is-empty span { top: 50%; left: 50%; transform: t
 @media (max-width:640px) {
   .recorded-maintenance-row[data-maintenance-row="thumbnail"] { grid-template-columns: auto minmax(0,1fr) auto; gap: 6px; }
 }
+.program-saved-ts-review { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 12px; }
+.program-saved-ts-review > p { flex: 1 1 100%; margin: 0; color: var(--muted); }
+.program-saved-ts-review-button { min-height: 28px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface, var(--panel)); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.program-saved-ts-review-button:disabled { opacity: .6; cursor: default; }
+.program-saved-ts-review-status { color: var(--muted); }
+.program-saved-ts-facts > .is-result.is-reviewed dd { color: var(--brand-text, var(--brand)); }

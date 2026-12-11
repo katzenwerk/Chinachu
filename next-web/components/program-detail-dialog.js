@@ -229,7 +229,8 @@ function createManagement(model, seriesContext, seriesError, onPlay) {
   const savedTsSummary = createSavedTsSummary(model.savedTsAnalysis, {
     onPlay: model.media.playable ? onPlay : null,
     compactEvents: true,
-    broadcastStart: model.broadcast.start
+    broadcastStart: model.broadcast.start,
+    review: model.tsReview
   });
   if (savedTsSummary) aside.append(savedTsSummary);
   if (seriesError) {
@@ -1047,6 +1048,8 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     if (activeDialog?.dialog === dialog) activeDialog = null;
   }
   dialog.addEventListener('close', dispose, { once: true });
+  // The TS review control saved a verdict: reload so tags and filters agree.
+  dialog.addEventListener('ts-review-changed', () => { void refreshAfterMutation(); });
   const handle = { close, dialog, reload: load };
   activeDialog = handle;
   load();

@@ -1,3 +1,4 @@
+import { tsIssueState } from './ts-analysis-review.js';
 function text(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
@@ -141,7 +142,15 @@ export function savedTsResultInfo(saved) {
 export function recordedResultWarnings(item) {
   const warnings = [];
   const analysis = savedTsResultInfo(item?.savedTsAnalysis);
-  if (analysis.findings) warnings.push(warning('saved-ts', `Analyze: ${analysis.label}`, analysis.description));
+  // Boundary-only or reviewed findings stay visible but read as OK.
+  const tsReview = tsIssueState(item)?.state;
+  const tsOk = tsReview === 'boundary' || tsReview === 'reviewed';
+  if (analysis.findings) {
+    warnings.push(tsOk
+      ? warning('saved-ts', `Analyze: ${tsReview === 'boundary' ? 'OK（終了境界）' : 'OK（確認済み）'}`,
+        `${analysis.label}。${tsReview === 'boundary' ? '録画末尾の番組境界だけで検出された異常です。' : '再生で確認し、問題なしにしました。'}`, 'confirmed', 'muted')
+      : warning('saved-ts', `Analyze: ${analysis.label}`, analysis.description));
+  }
   if (item?.status === 'MISSED') {
     warnings.push(warning('missed', '未録画', '録画されませんでした', 'confirmed', 'danger'));
   }
@@ -220,7 +229,8 @@ export function recordedResultWarnings(item) {
   const dropTotal = Number(item?.mirakurunDrop?.dropTotal);
   if (Number.isFinite(dropTotal) && dropTotal > 0) {
     warnings.push(warning('drop', `Mirakurun: ${dropTotal.toLocaleString('ja-JP')}`,
-      '録画中にMirakurunが観測したDROP数です。保存TSの詳細解析とは検出方法が異なります。', 'confirmed'));
+      '録画中にMirakurunが観測したDROP数です。保存TSの詳細解析とは検出方法が異なります。' +
+      (tsReview === 'reviewed' ? '再生で確認し、問題なしにしました。' : ''), 'confirmed', tsReview === 'reviewed' ? 'muted' : 'warning'));
   }
   const tsDrop = item?.tsDrop && typeof item.tsDrop === 'object' ? item.tsDrop : null;
   if (tsDrop) {

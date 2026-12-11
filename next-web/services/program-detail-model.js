@@ -337,6 +337,9 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
     operatorRecording: recordedState || state.key === 'recording' ? operatorRecordingInfo(program) : null,
     savedTsAnalysis: program.savedTsAnalysis || null,
     mirakurunDrop: program.mirakurunDrop || null,
+    // What the DROP/TS review classifier and the manual "checked" verdict read.
+    tsReview: { recordedId: recordedState && file.key !== 'deleted' && file.key !== 'file-missing' ? recordedId : null, item: { savedTsAnalysis: program.savedTsAnalysis || null, mirakurunDrop: program.mirakurunDrop || null,
+      tsDrop: program.tsDrop || null, recordedDurationSeconds: program.recordedDurationSeconds, start, end: finitePositive(match.end) || finitePositive(program.end) } },
     recordingWarnings,
     tsDropInfo,
     recordingPath,

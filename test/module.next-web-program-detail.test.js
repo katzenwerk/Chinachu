@@ -386,7 +386,8 @@ async function checkMaintenanceState() {
 		[{ id: 'next', start: now + 60000, end: now + 240000 }], () => false, now), 2);
 
 	// Distinguish a completed clean result, a quality finding, and processing progress.
-	const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8');
+	const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8')
+		.replace("from './ts-analysis-review.js'", `from '${require('url').pathToFileURL(path.join(__dirname, '../next-web/services/ts-analysis-review.js')).href}'`);
 	const { savedTsResultInfo, recordedResultWarnings, recordingPostProcessingStates, seriesRecordingStatuses,
 		seriesRecordingIndicator } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
 	const clean = { result: { status: 'NO_FINDINGS', completed: true, ccErrorEvents: 0, pcrGapEvents: 0 } };
