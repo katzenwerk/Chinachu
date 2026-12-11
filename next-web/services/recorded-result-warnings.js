@@ -298,8 +298,10 @@ export function seriesRecordingIndicator(statuses) {
   return statuses.length ? 'muted' : null;
 }
 
+// The "attention" state: problems of the recording itself. Result kinds (missed,
+// missing, deleted) have their own filter, and DROP/TS findings have theirs.
 export function hasRecordedResultWarnings(item) {
   if (recordedFileState(item) === 'deleted') return false;
   return recordedResultWarnings(item).some(value =>
-    !['saved-ts', 'drop', 'ts-cc', 'ts-tei', 'ts-scrambled', 'ts-sync'].includes(value.key));
+    !['saved-ts', 'drop', 'ts-cc', 'ts-tei', 'ts-scrambled', 'ts-sync', 'missed', 'file-missing'].includes(value.key));
 }

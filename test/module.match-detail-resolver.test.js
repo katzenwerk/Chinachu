@@ -479,7 +479,8 @@ describe('Match detail resolver', function() {
 		const titles = async options => Array.from(await context.loadScopedResults(options), item => item.fullTitle).sort();
 		const options = { results: ['recorded', 'deleted', 'missing', 'missed'] };
 		assert.deepStrictEqual(await titles(options), ['attention', 'both']);
-		assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED' }), true);
+		// Missed recordings are a result kind, not an attention state.
+		assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED' }), false);
 		assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED', deletionKind: 'explicit' }), false);
 		for (const tsDrop of [{ ccErrorEvents: 1 }, { teiPackets: 1 }, { scrambledPackets: 1 }, { syncErrorEvents: 1 }]) {
 			assert.strictEqual(hasRecordedResultWarnings({ status: 'RECORDED', tsDrop: { completed: true, ...tsDrop } }), false);

@@ -35,9 +35,11 @@ const RESULT_OPTIONS = [
   ['skipped', 'スキップ']
 ];
 const DEFAULT_RESULTS = ['recorded', 'deleted', 'missing', 'missed'];
-// Attention mode always checks all result categories except intentionally skipped ones.
-const ATTENTION_RESULTS = RESULT_OPTIONS.map(([value]) => value).filter(value => value !== 'skipped');
-const ATTENTION_DESCRIPTION = '削除済み・スキップを除き、未録画、録画中断、録画時間不足、録画ファイル欠損などの注意が記録された結果だけを表示します。DROP／TS解析異常だけの結果は含めません。';
+// Result kinds and states are independent groups: any checked kind AND any checked
+// state. An unchecked group does not narrow the list (no state = normal ones too).
+const ALL_RESULTS = RESULT_OPTIONS.map(([value]) => value);
+const ATTENTION_DESCRIPTION = '録画中止、頭切れ・尻切れ、録画時間不足、台帳不整合など、録画そのものに注意がある結果です。未録画・行方不明・削除済みは種類で選んでください。DROP／TS解析異常は含めません。';
+const TS_ISSUES_DESCRIPTION = 'Mirakurun DROPまたはTS解析で異常を検出した録画です。解析失敗は含めません。';
 const RESULT_VALUES = new Set(RESULT_OPTIONS.map(([value]) => value));
 const LIST_PAGE_SIZE = 50;
 const CARD_PAGE_SIZE = 25;
@@ -86,7 +88,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   let storageData = null;
   let selectedResults = readSelectedResults(query);
   let viewMode = readStoredView();
-  let warningsOnly = false;
+  let warningsOnly = query.get('attention') === '1';
   let tsIssuesOnly = query.get('tsIssues') === '1';
   let filteredCache = null;
   let items = [];
@@ -127,10 +129,12 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
             <div class="reserves-filter list-control-popup recorded-results-filter">
               <button class="reserves-filter-control list-control-popup-trigger" type="button" aria-haspopup="true" aria-expanded="false"><span>対象</span><strong></strong></button>
               <div class="list-control-popup-panel recorded-results-filter-menu" hidden>
+                <p class="recorded-results-filter-group">種類</p>
                 ${RESULT_OPTIONS.map(([value, label]) => `<label><input type="checkbox" data-recorded-result value="${value}"><span>${label}</span></label>`).join('')}
                 <div class="recorded-results-warning-divider" role="separator"></div>
-                <label class="recorded-results-warning-option"><input type="checkbox" value="attention"><span>⚠ 注意ありのみ</span></label>
-                <label class="recorded-results-ts-option"><input type="checkbox" value="tsIssues"><span>DROP／TS異常ありのみ</span></label>
+                <p class="recorded-results-filter-group">状態</p>
+                <label class="recorded-results-warning-option"><input type="checkbox" value="attention"><span>⚠ 注意あり</span></label>
+                <label class="recorded-results-ts-option"><input type="checkbox" value="tsIssues"><span>DROP／TS異常あり</span></label>
               </div>
             </div>
 	            <button class="button recorded-results-organize" type="button">振り分け</button>
@@ -182,7 +186,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   const attentionOption = filter.querySelector('.recorded-results-warning-option');
   const filterLabel = filterTrigger.querySelector('span');
   attentionOption.title = ATTENTION_DESCRIPTION;
-  attentionInput.setAttribute('aria-label', '注意ありのみ（削除済み・スキップ・DROP／TS異常のみを除く）');
+  attentionInput.setAttribute('aria-label', '状態: 注意あり');
+  tsIssuesInput.closest('label').title = TS_ISSUES_DESCRIPTION;
+  tsIssuesInput.setAttribute('aria-label', '状態: DROP／TS異常あり');
   const cleanerButton = toolbar.querySelector('.recorded-results-cleaner');
   const content = page.querySelector('.reserves-list-content');
   const listRenderer = createReservationListRenderer(content, { compactMobile: true });
@@ -240,7 +246,8 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   }
 
   function resultValues() {
-    return warningsOnly || tsIssuesOnly ? ATTENTION_RESULTS.slice() : selectedResultValues();
+    const selected = selectedResultValues();
+    return selected.length ? selected : ALL_RESULTS.slice();
   }
 
   function invalidateFilteredCache() {
@@ -357,22 +364,20 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   }
 
   function updateFilterControl() {
-    filterInputs.forEach(input => { input.checked = warningsOnly || tsIssuesOnly
-      ? ATTENTION_RESULTS.includes(input.value) : selectedResults.has(input.value); });
+    filterInputs.forEach(input => { input.checked = selectedResults.has(input.value); });
     attentionInput.checked = warningsOnly;
     tsIssuesInput.checked = tsIssuesOnly;
     filter.classList.toggle('is-warning-only', warningsOnly || tsIssuesOnly);
     const selectedLabels = RESULT_OPTIONS
       .filter(([value]) => selectedResults.has(value))
       .map(([, label]) => label);
-    filterLabel.textContent = warningsOnly && tsIssuesOnly ? '⚠ 注意／DROP・TS異常' : warningsOnly ? '⚠ 注意あり' : tsIssuesOnly ? 'DROP／TS異常' : '対象';
-    filterSummary.hidden = warningsOnly || tsIssuesOnly;
-    filterSummary.textContent = warningsOnly || tsIssuesOnly ? '' : `${selectedLabels.length}/${RESULT_OPTIONS.length}`;
-    filterTrigger.title = warningsOnly && tsIssuesOnly ? '録画結果の注意、またはDROP／TS解析異常がある結果を表示します。削除済みはDROP／TS異常条件に該当するものだけ含めます。' : warningsOnly ? ATTENTION_DESCRIPTION : tsIssuesOnly ? 'Mirakurun DROPまたはTS解析で異常を検出した録画のみ表示します。解析失敗は含めません。' : '';
-    filterTrigger.setAttribute('aria-label', warningsOnly && tsIssuesOnly ? '対象フィルター: 注意あり、またはDROP／TS異常あり'
-      : warningsOnly ? '対象フィルター: 注意ありのみ（削除済み・スキップ・DROP／TS異常のみを除く）'
-      : tsIssuesOnly ? '対象フィルター: DROP／TS異常ありのみ'
-      : `対象フィルター: ${selectedLabels.length === 0 ? '選択なし' : selectedLabels.join('、')}`);
+    const stateLabels = [warningsOnly ? '⚠ 注意' : '', tsIssuesOnly ? 'DROP／TS異常' : ''].filter(Boolean);
+    const kinds = selectedLabels.length === 0 || selectedLabels.length === RESULT_OPTIONS.length ? 'すべて' : selectedLabels.join('、');
+    filterLabel.textContent = stateLabels.length ? stateLabels.join('／') : '対象';
+    filterSummary.hidden = false;
+    filterSummary.textContent = selectedLabels.length === 0 ? 'すべて' : `${selectedLabels.length}/${RESULT_OPTIONS.length}`;
+    filterTrigger.title = [warningsOnly ? ATTENTION_DESCRIPTION : '', tsIssuesOnly ? TS_ISSUES_DESCRIPTION : ''].filter(Boolean).join('\n');
+    filterTrigger.setAttribute('aria-label', `対象フィルター: 種類 ${kinds}${stateLabels.length ? `、状態 ${stateLabels.join('または')}` : ''}`);
   }
 
   function updateViewControl() {
@@ -387,7 +392,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     if (channelId !== null) params.set('channelId', channelId);
     if (storageToken !== null) params.set('storage', storageToken);
     if (tsIssuesOnly) params.set('tsIssues', '1');
-    // Preserve the user's manual selection in the URL while attention mode is temporary.
+    if (warningsOnly) params.set('attention', '1');
     const values = selectedResultValues();
     if (values.join(',') !== DEFAULT_RESULTS.join(',')) params.set('results', values.join(','));
     const suffix = params.toString();
@@ -766,15 +771,11 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   }
 
   filterInputs.forEach(input => input.addEventListener('change', () => {
-    // A manual category edit leaves attention mode and starts from the displayed 3/4.
-    warningsOnly = false;
-    tsIssuesOnly = false;
     selectedResults = new Set(filterInputs.filter(item => item.checked).map(item => item.value));
     storePreference(RESULTS_STORAGE_KEY, JSON.stringify(Array.from(selectedResults)));
     onResultsFilterChanged();
   }));
   attentionInput.addEventListener('change', () => {
-    // Do not overwrite the user's saved categories. Turning this off restores them.
     warningsOnly = attentionInput.checked;
     onResultsFilterChanged();
   });
