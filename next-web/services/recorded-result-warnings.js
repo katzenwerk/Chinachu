@@ -148,7 +148,7 @@ export function recordedResultWarnings(item) {
   if (recordedFileState(item) === 'deleted') {
     warnings.push(warning('deleted', '削除済み', '削除済みです', 'confirmed', 'danger'));
   } else if (recordedFileState(item) === 'missing') {
-    warnings.push(warning('file-missing', '行方不明', '正常に捜索を完了しましたが、録画ファイルが見つかりませんでした。明示的に再捜索できます。', 'confirmed', 'muted'));
+    warnings.push(warning('file-missing', '行方不明', '正常に捜索を完了しましたが、録画ファイルが見つかりませんでした。明示的に再捜索できます。', 'confirmed', 'warning'));
   }
   if (item?.deletionKind === 'missing' || item?.deletion?.reason === 'recorded-missing') {
     warnings.push(warning('recorded-unknown', '台帳不整合', item?.fileMissing ? '録画ファイルの行方不明に加え、録画管理情報にも対応する項目がありません。' : '録画管理台帳に対応する項目がありません。', 'confirmed', 'muted'));

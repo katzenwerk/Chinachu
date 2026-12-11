@@ -53,7 +53,7 @@ function formatDuration(seconds) {
 
 function primaryStatus(item) {
   if (recordedFileState(item) === 'deleted') return { key: 'deleted', label: '削除済み' };
-  if (recordedFileState(item) === 'missing') return { key: 'file-missing', label: '行方不明' };
+  // A missing file is still a recording; the 行方不明 warning tag carries the file state.
   if (item?.status === 'RECORDED' || item?.status === 'RECORDED_UNTRACKED') {
     return { key: 'recorded', label: '録画済' };
   }
@@ -68,8 +68,9 @@ function reservationTag(type) {
   return { key: 'unknown', label: '予約種別不明' };
 }
 
+// Rule reservations are the norm (nearly every row); tag only the exceptions.
 function resultTags(item) {
-  return [reservationTag(item.reservationType)];
+  return item.reservationType === 'rule' ? [] : [reservationTag(item.reservationType)];
 }
 
 function channelLogoUrl(channel) {

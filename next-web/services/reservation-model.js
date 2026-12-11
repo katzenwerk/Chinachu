@@ -150,7 +150,8 @@ export function buildReservationListModels(programs, options = {}) {
       channelFallbackText: identifier || channelName || '不明',
       channelTooltip: channelDetailText(channel),
       searchText,
-      tags: reservationTags(program),
+      // Rule reservations are the norm; the row tags only exceptions (hover keeps the full set).
+      tags: reservationTags(program).filter(tag => tag.key !== 'rule'),
       seriesTag: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
       storageTag: storageDisplay.tag,
       storageNotice: storageDisplay.notice,

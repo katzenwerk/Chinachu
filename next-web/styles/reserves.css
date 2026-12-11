@@ -87,7 +87,7 @@ html:has(.reserves-page) { min-width: 0; }
 .reservation-list-tag.is-storage { border-color: var(--border); background: var(--panel); color: var(--muted); }
 .reservation-list-tag.is-series,:root[data-theme="dark"] .reservation-list-tag.is-series { flex: 0 0 auto; border-color: var(--border); background: var(--panel); color: var(--muted); }
 .reservation-list-primary-status.is-status-recorded { border-color: color-mix(in srgb,var(--brand) 32%,var(--border)); }
-.reservation-list-primary-status.is-status-missed,.reservation-list-tag.is-drop-danger { border-color: var(--danger-border); background: color-mix(in srgb,var(--danger) 11%,transparent); color: var(--danger); }
+.reservation-list-primary-status:is(.is-status-missed,.is-status-deleted),.reservation-list-tag.is-drop-danger { border-color: var(--danger-border); background: color-mix(in srgb,var(--danger) 11%,transparent); color: var(--danger); }
 .reservation-list-primary-status.is-status-skipped,.reservation-list-tag.is-abort,.reservation-list-tag.is-drop-warning { border-color: var(--warning-border); background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }
 .reservation-list-primary-status.is-status-unknown,.reservation-list-tag.is-unknown,.reservation-list-tag.is-deleted { border-color: var(--border); background: var(--panel); color: var(--muted); }
 .reservation-list-tag.is-recording-status.is-estimated,.reservation-list-tag.is-recording-status.is-warning { border-color: var(--warning-border); background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }

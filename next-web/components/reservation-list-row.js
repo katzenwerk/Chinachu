@@ -29,7 +29,8 @@ function tagsForModel(model) {
     ...(model.seriesTag ? [model.seriesTag] : []),
     ...model.tags.filter(tag => tag.key !== 'skip'),
     ...(model.recordingWarnings || [])
-      .filter(status => status.key !== 'missed' || model.primaryStatus?.key !== 'missed')
+      // The left status already says 未録画 / 削除済み; do not repeat it as a tag.
+      .filter(status => !['missed', 'deleted'].includes(status.key) || status.key !== model.primaryStatus?.key)
       .map(status => ({
         key: 'recording-status',
         statusKey: status.key,
