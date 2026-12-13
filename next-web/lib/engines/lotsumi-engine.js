@@ -29,7 +29,7 @@ export class LotsumiEngine extends PlaybackEngine {
 	#closing = null;
 	#chaseStatusUrl;
 
-	constructor({ picture, captions = null, label, live = false, chaseStatusUrl }) {
+	constructor({ picture, captions = null, label, live = false, chaseStatusUrl, telecineHint = null }) {
 		const canvas = document.createElement('canvas');
 		canvas.className = 'player-canvas';
 		canvas.setAttribute('aria-label', label);
@@ -38,7 +38,9 @@ export class LotsumiEngine extends PlaybackEngine {
 		// one would stop where the file ended when it was opened, so the next engine is used instead.
 		if (chaseStatusUrl && !('chasing' in DirectPlayback.prototype)) throw new Error('この LoTSumi は追っかけ再生に対応していません');
 		// Throws where WebAssembly, workers, WebGL2 or Web Audio are unavailable.
-		const playback = new DirectPlayback(canvas);
+		// Inverse telecine runs for every programme; the hint ('film' for anime and films) lets a
+		// LoTSumi that knows it lock with less evidence, and is ignored by one that does not.
+		const playback = new DirectPlayback(canvas, { inverseTelecine: true, telecineHint });
 		super(ENGINE_LOTSUMI, canvas, { seek: !live, captions: Boolean(captions), audioTracks: !live, dualMono: true, live });
 		this.#playback = playback;
 		this.#captions = captions;
@@ -85,6 +87,8 @@ export class LotsumiEngine extends PlaybackEngine {
 	seek(seconds) { return this.#playback.seek(seconds); }
 	selectAudioTrack(pid) { return this.#playback.seek(this.#playback.currentTime, pid); }
 	setVolume(volume, muted) { this.#playback.setVolume(volume, muted); }
+	/** Change the telecine hint, for example when a live programme changes. */
+	setTelecineHint(hint) { this.#playback.setTelecineHint?.(hint); }
 
 	destroy() {
 		if (this.destroyed) return this.#closing;

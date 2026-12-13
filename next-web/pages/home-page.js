@@ -907,7 +907,7 @@ export function renderHomePage(container, options = {}) {
       if (action === 'play') {
         return void openRecordedPlaybackOverlay({
           channel: item.channel, detail: item.detail || item.description,
-          playable: true, recordedId: item.recordedId,
+          playable: true, recordedId: item.recordedId, category: item.category,
           title: item.fullTitle || item.title || 'タイトル未取得'
         }).catch(showActionError);
       }

@@ -1,5 +1,5 @@
 // Recorded and chase playback: the shared player frame (player-shell.js) plus recorded engines.
-import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable } from './player-device.js';
+import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
 import { createPlaybackEngine, preparePlaybackEngine } from './engines/index.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
 import { createPlayerShell } from './player-shell.js';
@@ -10,7 +10,7 @@ export { createPlayerOverlay } from './player-shell.js';
  * variant 'overlay' fills a player dialog (programInfo and onClose fill its header);
  * 'inline' sits inside a page without a header.
  */
-export function createRecordedPlayer(container, { variant = 'inline', onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, recordedId, onStatus = () => {}, programInfo = {}, onClose = null, statusElement = null }) {
+export function createRecordedPlayer(container, { variant = 'inline', onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, recordedId, category = null, onStatus = () => {}, programInfo = {}, onClose = null, statusElement = null }) {
 	const chase = Boolean(chaseStatusUrl);
 	// The chase status URL names the recording take; its start bounds how far the transcode can seek.
 	const chaseRecordingStart = chase ? Number(new URL(chaseStatusUrl, document.baseURI).searchParams.get('recordingStart')) || 0 : 0;
@@ -38,6 +38,8 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	const positionKey = recordedId && !chase ? 'chinachu:recorded-position:' + recordedId : null;
 	// Set from the playback settings in load(): without resume, positions are neither kept nor used.
 	let resumeEnabled = false;
+	// The programme's genre (passed by the caller) gives LoTSumi a telecine hint.
+	const telecineHint = telecineHintForCategory(category);
 	const setStatus = text => { if (!destroyed) shell.setStatus(text); };
 
 	function savePosition(current, force = false) {
@@ -128,7 +130,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 
 	function createEngine(type) {
 		switch (type) {
-		case ENGINE_LOTSUMI: return createPlaybackEngine(type, { picture: shell.picture, captions, label: '録画映像', chaseStatusUrl });
+		case ENGINE_LOTSUMI: return createPlaybackEngine(type, { picture: shell.picture, captions, label: '録画映像', chaseStatusUrl, telecineHint });
 		case ENGINE_MPEG2TOH264: return createPlaybackEngine(type, { video, captions, chaseStatusUrl });
 		default: return createPlaybackEngine(type, { video, recordingStart: chaseRecordingStart });
 		}

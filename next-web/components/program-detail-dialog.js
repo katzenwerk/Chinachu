@@ -630,7 +630,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     close();
     if (model.media.playable) {
       await openRecordedPlaybackOverlay({ playable: true, recordedId: model.media.recordedId, title: model.title, startSeconds,
-        channelName: model.channel.name, channelLogoUrl: model.channel.logoUrl, detail: model.detail });
+        channelName: model.channel.name, channelLogoUrl: model.channel.logoUrl, detail: model.detail, category: model.ruleSeed?.category });
     } else if (model.media.liveModel) {
       await openRecordingLiveOverlay(model.media.liveModel);
     }

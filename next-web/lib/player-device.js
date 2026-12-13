@@ -75,3 +75,16 @@ export function isTranscodeAvailable(nav = typeof navigator === 'undefined' ? nu
 export function transcodeHlsSegment(nav = typeof navigator === 'undefined' ? null : navigator) {
 	return nav && /Apple/i.test(String(nav.vendor || '')) ? 'fmp4' : 'ts';
 }
+
+/**
+ * Genres whose programmes are often film material with 2:3 pulldown burned into 29.97i
+ * (Chinachu categories from the EPG: anime covers tokusatsu, cinema covers films).
+ * LoTSumi's inverse telecine runs for every programme with its standard rules; for these
+ * genres it is told that film is likely, so that it may lock with less evidence.
+ */
+const FILM_CATEGORIES = new Set(['anime', 'cinema']);
+
+/** LoTSumi's telecine hint for a programme of this category: 'film', or null for the standard rules. */
+export function telecineHintForCategory(category) {
+	return FILM_CATEGORIES.has(String(category || '')) ? 'film' : null;
+}

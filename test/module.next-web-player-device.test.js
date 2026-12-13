@@ -64,4 +64,13 @@ describe('next-web player device rules', () => {
 		assert.equal(transcodeHlsSegment(ANDROID), 'ts');
 		assert.equal(transcodeHlsSegment(FIRE_TV_SILK), 'ts');
 	});
+
+	it('hints film for anime and cinema programmes and leaves the others to the standard rules', async () => {
+		const { telecineHintForCategory } = await load();
+		assert.equal(telecineHintForCategory('anime'), 'film');
+		assert.equal(telecineHintForCategory('cinema'), 'film');
+		for (const category of ['drama', 'news', 'sports', 'hobby', 'variety', 'etc', '', null, undefined]) {
+			assert.equal(telecineHintForCategory(category), null, String(category));
+		}
+	});
 });

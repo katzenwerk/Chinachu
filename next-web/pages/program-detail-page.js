@@ -341,7 +341,8 @@ function renderMedia(model) {
     try {
       const nextPlayer = await mountRecordedPlayback(playerHost, {
         playable: true,
-        recordedId: model.media.recordedId
+        recordedId: model.media.recordedId,
+        category: model.ruleSeed?.category
       }, {
         mode,
         onEnded: () => { if (!disposed && currentAttempt === attempt) restorePoster('再生が終了しました'); },

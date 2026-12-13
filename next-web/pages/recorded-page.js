@@ -711,7 +711,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         openRecordedPlaybackOverlay({
           channel: item.channel, detail: item.detail || item.description,
           playable: true,
-          recordedId: item.recordedId,
+          recordedId: item.recordedId, category: item.category,
           title: item.fullTitle || item.title || 'タイトル未取得'
         }).catch(showContextError);
       } else if (action === 'download') {

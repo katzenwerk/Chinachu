@@ -381,7 +381,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
         ? { id: programId, title: validText(program.fullTitle) || validText(program.title) || 'タイトル未取得',
           recordingStart: program.operatorRecordingStart, programStart: start,
           channelName: validText(channel.name), channelLogoUrl: channelLogoUrl(channel),
-          detail: validText(program.detail) || validText(program.description) } : null,
+          detail: validText(program.detail) || validText(program.description), category: validText(program.category) } : null,
       recordedId,
       playable,
       canCreateThumbnail: recordedResourceAvailable && ['recorded', 'aborted'].includes(state.key) &&

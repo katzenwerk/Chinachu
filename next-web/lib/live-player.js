@@ -1,5 +1,5 @@
 // Live playback: the shared player frame (player-shell.js) plus live engines and programme info.
-import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable } from './player-device.js';
+import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
 import { createPlaybackEngine, preparePlaybackEngine } from './engines/index.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
 import { createPlayerOverlay, createPlayerShell } from './player-shell.js';
@@ -88,7 +88,7 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 
 	function createEngine(type) {
 		switch (type) {
-		case ENGINE_LOTSUMI: return createPlaybackEngine(type, { picture: shell.picture, captions, label: 'LIVE映像', live: true });
+		case ENGINE_LOTSUMI: return createPlaybackEngine(type, { picture: shell.picture, captions, label: 'LIVE映像', live: true, telecineHint: telecineHintForCategory(activeProgram?.category) });
 		case ENGINE_MPEG2TOH264: return createPlaybackEngine(type, { video, captions, live: true });
 		default: return createPlaybackEngine(type, { video, live: true });
 		}
@@ -201,9 +201,14 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 			progress.hidden = true;
 		}
 	};
+	// The telecine hint follows the genre of the programme on air.
+	const followProgramGenre = () => {
+		if (engine?.type === ENGINE_LOTSUMI) engine.setTelecineHint(telecineHintForCategory(activeProgram?.category));
+	};
 	const setProgramInfo = (currentProgram, { now = Date.now(), rebaseProgress: shouldRebase = false } = {}) => {
 		if (destroyed) return;
 		activeProgram = currentProgram || null;
+		followProgramGenre();
 		showProgram(activeProgram);
 		if (managedProgramInfo && shouldRebase) rebaseProgress(now);
 		else updateProgress(now);
@@ -215,8 +220,10 @@ export function openLiveOverlay(channelId, { onClose, channelName, getCurrentPro
 		} catch (_) {
 			// Schedule data may be briefly unavailable while it is being refreshed.
 		}
-		if (!sameProgram(activeProgram, currentProgram)) showProgram(currentProgram);
+		const changed = !sameProgram(activeProgram, currentProgram);
+		if (changed) showProgram(currentProgram);
 		activeProgram = currentProgram;
+		if (changed) followProgramGenre();
 		updateProgress(now);
 	};
 	if (managedProgramInfo) {

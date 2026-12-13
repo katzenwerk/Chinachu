@@ -116,6 +116,7 @@ export async function openRecordedPlaybackOverlay(model) {
     chaseStatusUrl,
     startSeconds: model.chase ? 0 : model.startSeconds,
     recordedId: model.chase ? undefined : model.recordedId,
+    category: model.category || null,
     compatUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
     compatHlsUrl: model.chase
       ? `/api/recording/${encodedId}/chase-hls.json?profile=compat${chaseQuery.size ? `&${chaseQuery}` : ''}`
@@ -139,6 +140,7 @@ export async function mountRecordedPlayback(frame, model, { mode = 'standard', o
   const player = module.createRecordedPlayer(frame, {
     variant: 'inline',
     recordedId: model.recordedId,
+    category: model.category || null,
     startSeconds: model.startSeconds,
     compatUrl: `/api/recorded/${encodedId}/watch.mp4?profile=compat`,
     compatHlsUrl: `/api/recorded/${encodedId}/watch-hls.json?profile=compat`,
