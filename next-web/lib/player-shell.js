@@ -388,8 +388,15 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	}
 
 	// Actions
-	const togglePlay = () => {
+	// One click reaches both the centre button and the picture under it. Acting on it
+	// twice would pause and at once play again, so each event toggles only once.
+	let toggledBy = null;
+	const togglePlay = event => {
 		if (!engine) return;
+		if (event) {
+			if (event === toggledBy) return;
+			toggledBy = event;
+		}
 		if (engine.paused) {
 			Promise.resolve(engine.play()).then(() => {
 				if (!destroyed && !engine?.paused) focusWithoutScroll(picture);
@@ -431,7 +438,9 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 			}
 			return;
 		}
-		const formControl = event.target.closest?.('input, select, textarea');
+		// The timeline is a range input, but its own one-step arrows and ignored space are
+		// of no use here: the player's skip and play/pause keys apply on it as elsewhere.
+		const formControl = event.target !== timeline && event.target.closest?.('input, select, textarea');
 		if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !formControl) {
 			if (event.repeat || skip(event.key === 'ArrowLeft' ? 'backward' : 'forward')) event.preventDefault();
 		} else if (event.key === ' ' && !formControl && !event.target.closest?.('button')) {
@@ -453,8 +462,10 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	listen(forwardButton, 'click', () => skip('forward'));
 	listen(picture, 'click', event => {
 		// A mouse click on the picture plays or pauses; a tap only shows the controls.
-		if (event.target.closest('button') || event.pointerType === 'touch' || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-		togglePlay();
+		// The path is taken at dispatch, so a button whose icon was just redrawn still counts.
+		const onButton = event.composedPath().some(node => node instanceof HTMLButtonElement);
+		if (onButton || event.pointerType === 'touch' || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+		togglePlay(event);
 	});
 	listen(picture, 'dblclick', event => {
 		if (!event.target.closest('button')) void toggleFullscreen();
@@ -465,9 +476,14 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		timeline.setAttribute('aria-valuetext', preview);
 		time.textContent = preview + ' / ' + formatPlaybackTime(engine?.duration || 0);
 	});
+	// After a drag the focus leaves the timeline, so no thumb or focus ring stays behind.
+	let timelineDragged = false;
+	listen(timeline, 'pointerdown', () => { timelineDragged = true; });
 	listen(timeline, 'change', () => {
 		previewing = false;
 		if (!engine?.seek(timeline.valueAsNumber)) updateTime();
+		if (timelineDragged) focusWithoutScroll(picture);
+		timelineDragged = false;
 	});
 	for (const type of ['pointercancel', 'blur']) listen(timeline, type, () => { previewing = false; updateTime(); });
 	listen(muteButton, 'click', () => {

@@ -1,3 +1,4 @@
+import { formatRecordedCardDuration, recordedChannelLogoUrl as channelLogoUrl } from './recorded-display.js';
 import {
   formatRecordingSeconds,
   isRecordedResultPlayable,
@@ -194,11 +195,6 @@ export function programRecordingAction(program, now = Date.now()) {
   return end !== null && now < end ? 'reserve-now' : null;
 }
 
-function channelLogoUrl(channel) {
-  const id = validText(channel?.id);
-  return id !== null && channel?.hasLogoData === true ? `/api/channel/${encodeURIComponent(id)}/logo.png` : null;
-}
-
 function recordingPathInfo(detail, state, file) {
   const historyStatus = validText(detail.match?.status);
   const visible = state.key === 'recording' || ['recorded', 'aborted', 'deleted', 'unknown', 'file-missing'].includes(state.key) ||
@@ -214,6 +210,45 @@ function recordingPathInfo(detail, state, file) {
     label: 'ファイルパス',
     value: unavailable || path || 'パス不明',
     copyValue: unavailable === null ? path : null
+  };
+}
+
+function programDescription(program) {
+  return {
+    summary: validText(program.description),
+    detail: validText(program.detail) || validText(program.description),
+    attributes: [validText(program.category),
+      ...(Array.isArray(program.flags) ? program.flags.map(validText) : [])].filter(Boolean)
+  };
+}
+
+export function buildMp4DetailModel(file, context = null) {
+  const seriesTitle = validText(context?.series?.title);
+  const episodeLabel = [context?.episode != null ? '第' + context.episode + '話' : '', validText(context?.subtitle)].filter(Boolean).join(' ');
+  const program = file.program || {};
+  const start = finitePositive(file.start);
+  const stamp = value => finitePositive(value) ? formatDateTime(value, null) : '';
+  return {
+    title: validText(program.fullTitle) || file.title || file.name,
+    seriesTitle, episodeLabel,
+    ...programDescription(program),
+    overlappingReservations: null,
+    phase: { key: 'mp4', label: 'MP4' },
+    channel: { name: file.channel || '放送局未取得',
+      logoUrl: channelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData }) || file.channelLogoUrl },
+    dateTime: start ? formatDateTime(start, finitePositive(program.end))
+      : file.createdAt ? '作成 ' + stamp(file.createdAt) : file.modifiedAt ? '更新 ' + stamp(file.modifiedAt) : '日時未取得',
+    fileFacts: [
+      ['所属作品', seriesTitle], ['話数', episodeLabel],
+      ['ファイル名', file.name], ['保存先', [file.storageName, file.folder].filter(Boolean).join(' / ')],
+      ['再生時間', formatRecordedCardDuration(file.duration)],
+      ['容量', Number.isFinite(file.size) ? new Intl.NumberFormat('ja-JP').format(file.size) + ' バイト' : ''],
+      ['ファイル名の放送情報', [file.channelCode, stamp(start)].filter(Boolean).join(' · ')],
+      ['作成日時', stamp(file.createdAt)], ['更新日時', stamp(file.modifiedAt)], ['取り込み日時', stamp(file.registeredAt)]
+    ],
+    actions: { stopRecording: null },
+    media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: file.thumbnailUrl,
+      downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4' }
   };
 }
 
@@ -278,10 +313,6 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
     recordingPath: recordingPath?.copyValue,
     detailSource: recordedResourceAvailable ? 'recorded' : null
   });
-  const attributes = [
-    validText(program.category),
-    ...(Array.isArray(program.flags) ? program.flags.map(validText).filter(Boolean) : [])
-  ];
   const warnings = [];
   if (detail.historyAmbiguous) warnings.push('同じ番組IDの履歴が複数あるため、履歴情報は表示していません。');
   const reserves = Array.isArray(detail.reserves) ? detail.reserves : [];
@@ -317,8 +348,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
       subTitle: parsedProgramAvailable ? parsedProgramValue(program, 'subTitle') : undefined,
       episode: parsedProgramAvailable ? parsedProgramValue(program, 'episode') : undefined
     },
-    summary: validText(program.description),
-    detail: validText(program.detail) || validText(program.description),
+    ...programDescription(program),
     state,
     phase: state,
     matchStatus: validText(match.status),
@@ -330,7 +360,6 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
     },
     dateTime: formatDateTime(start, end),
     duration: formatDuration(seconds),
-    attributes,
     reservation: reservationInfo(reservationProgram, state, detail.rules),
     relatedRule,
     recordingInfo,

@@ -14,7 +14,11 @@ const CONTROL_ICONS = {
 	'skip-forward': `<path d="${SKIP_ARROW}" transform="translate(24 0) scale(-1 1)"/>${SKIP_NUMBER}`,
 	volume: '<path d="M3 9h4l5-4v14l-5-4H3zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
 	muted: '<path d="M3 9h4l5-4v14l-5-4H3zm13 1 5 5m0-5-5 5"/>',
-	close: '<path d="m6 6 12 12M6 18 18 6"/>'
+	close: '<path d="m6 6 12 12M6 18 18 6"/>',
+	'chapter-previous': '<path d="M6 5v14"/><path d="M19 5 9 12l10 7z"/>',
+	'chapter-next': '<path d="M18 5v14"/><path d="m5 5 10 7-10 7z"/>',
+	// The skip-forward arrow with "90" for a 90 second jump over an opening.
+	'skip-90': `<path d="${SKIP_ARROW}" transform="translate(24 0) scale(-1 1)"/><text x="12" y="15.4" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none">90</text>`
 };
 export function setControlLabel(button, label, icon) {
 	button.title = label;

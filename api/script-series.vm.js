@@ -21,7 +21,7 @@
 		if (views[route]) {
 			if (request.method !== (views[route] === 'events' ? 'POST' : 'GET')) return response.error(405);
 			command = 'view';
-			input = Object.assign({}, input, { mode: views[route] });
+			input = Object.assign({}, input, { mode: views[route], includeLibrary: true });
 		} else if (route === '/api/series/status.json') command = 'status';
 		else if (route === '/api/series/dictionary.json') command = input.browse === '1' ? 'browseDictionary' : 'dictionary';
 		else if (route === '/api/series/search.json') {
@@ -29,7 +29,10 @@
 			command = 'searchTitles';
 		} else if (route === '/api/series/local.json') command = request.method === 'GET' ? 'listLocalSeries' : request.method === 'DELETE' ? 'removeLocalSeries' : 'createLocalSeries';
 		else if (route === '/api/series/preview.json') command = 'previewManualSelection';
-		else if (route === '/api/series/override.json') command = request.method === 'DELETE' ? 'removeManualOverride' : 'setManualOverride';
+		else if (route === '/api/series/mp4-override.json') {
+			if (request.method !== 'POST') return response.error(405);
+			command = 'setMp4Override';
+		} else if (route === '/api/series/override.json') command = request.method === 'DELETE' ? 'removeManualOverride' : 'setManualOverride';
 		else if (route === '/api/series/override-bulk.json') command = 'setManualOverrides';
 		else if (route === '/api/series/work-rule.json') command = 'removeWorkRule';
 		else if (route === '/api/series/hidden.json') command = 'setSeriesHidden';

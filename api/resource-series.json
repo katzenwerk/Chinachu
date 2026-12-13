@@ -19,6 +19,11 @@
     "methods": ["post"],
     "types": ["json"]
   },
+  "/mp4-override": {
+    "script": "series",
+    "methods": ["post"],
+    "types": ["json"]
+  },
   "/override": {
     "script": "series",
     "methods": ["post", "delete"],

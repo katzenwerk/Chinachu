@@ -88,7 +88,7 @@ test('Home recorded-card menus use the same series context and actions as record
 async function checkContextMenus() {
 	// Minimal DOM for the existing menus: no browser, server, timers or real actions.
 	class Element {
-		constructor(tag, document) { this.tag = tag; this.document = document; this.children = []; this.style = {}; this.dataset = {}; this.listeners = new Map(); this.hidden = false; this.disabled = false; this.attributes = {}; const classes = new Set(); this.classList = { toggle: (name, force) => force ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) }; }
+		constructor(tag, document) { this.tag = tag; this.document = document; this.children = []; this.style = {}; this.dataset = {}; this.listeners = new Map(); this.hidden = false; this.disabled = false; this.attributes = {}; const classes = new Set(); this.classList = { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, force) => force ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) }; }
 		setAttribute(key, value) { this.attributes[key] = value; }
 		set innerHTML(html) {
 			this.children = [];
@@ -100,7 +100,8 @@ async function checkContextMenus() {
 				this.append(child);
 			}
 		}
-		append(...items) { for (const item of items) { item.parent = this; this.children.push(item); } }
+		append(...items) { for (const item of items) { if (typeof item === 'string') continue; item.parent = this; this.children.push(item); } }
+		replaceChildren(...items) { this.children = []; this.append(...items); }
 		contains(item) { return this === item || this.children.some(child => child.contains(item)); }
 		querySelector(selector) { return selector.includes('separator') ? this.children.find(child => child.tag === 'separator') : this.children.find(child => child.dataset.action === /data-action="([^"]+)"/.exec(selector)?.[1]); }
 		querySelectorAll() { return this.children.filter(child => child.tag === 'button'); }
@@ -114,101 +115,74 @@ async function checkContextMenus() {
 		emit(type, values = {}) { const event = { target: this, preventDefault() {}, stopPropagation() {}, ...values }; for (const listener of this.listeners.get(type) || []) listener(event); }
 	}
 	const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-	const modules = ['home-program-context-menu', 'recorded-context-menu', 'series-context-menu', 'rules-context-menu'];
-	for (const name of modules) {
-		const document = new Element('document'); document.document = document;
-		document.createElement = tag => new Element(tag, document);
-		document.body = document.createElement('body'); document.activeElement = document.body;
-		const window = new Element('window', document); window.innerWidth = 800; window.innerHeight = 800;
-		const requests = [], actions = [], details = [];
-		const deletionListeners = new Set(), deleting = new Set(), deletions = [];
-		const sandbox = { document, window, AbortController, viewportCssPixels: value => `${value}px`,
-			loadProgramActionContext: id => { const request = { id, ...deferred() }; requests.push(request); return request.promise; },
-			reservationActionLabel: action => action || '', seriesCorrectionActions: () => [],
-			isRecordedResultPlayable: () => true, openProgramDetailDialog: item => details.push(item),
-			isRecordedDeletionPending: id => deleting.has(id),
-			subscribeRecordedDeletions(listener) { deletionListeners.add(listener); listener(); return () => deletionListeners.delete(listener); },
-			deleteRecordedFromContext(item, { signal }) {
-				const request = { item, signal, ...deferred() };
-				deletions.push(request); return request.promise;
-			} };
-		const source = fs.readFileSync(path.join(__dirname, `../next-web/components/${name}.js`), 'utf8')
-			.replace(/^import .*;\n/gm, '').replace(/export function /g, 'function ');
-		vm.runInNewContext(source, sandbox);
-		const factory = Object.values(sandbox).find(value => typeof value === 'function' && value.name.startsWith('create'));
-		const menu = factory({ enableFilter: true, onAction: (action, item) => actions.push({ action, item }),
-			prepareItem: name === modules[1] ? item => { const request = { id: item.id, ...deferred() }; requests.push(request); return request.promise; } : undefined,
-			resolveRule: (item, context) => { assert.ok(context.detail.rules); return context.model.actions.rule; } });
-		const root = document.body.children[0], submenu = document.body.children[1];
-		const state = () => JSON.stringify(root.children.map(child => [child.dataset.action, child.hidden, child.disabled, child.textContent]));
-		const item = id => ({ id, title: id, uid: id, enabled: true, program: {}, event: { key: id }, seriesId: 'syobocal:1' });
-		const context = { detail: { rules: [] }, model: { actions: { reservation: 'skip', stopRecording: null, rule: { mode: 'create' } },
-			media: { liveModel: null }, phase: { key: 'reserved' } }, seriesContext: null };
-		const readyItem = id => name === modules[0] ? context : item(id);
-		if (name === modules[0] || name === modules[1]) {
-			const first = menu.open(item('first'), { x: 790, y: 790 });
-			assert.strictEqual(root.hidden, true);
-			const second = menu.open(item('second'), { x: 790, y: 790 });
-			await Promise.resolve();
-			requests[1].resolve(readyItem('second')); await second;
-			assert.strictEqual(root.hidden, false);
-			const shown = state(), position = JSON.stringify(root.style);
-			requests[0].resolve(readyItem('first')); await first;
-			assert.strictEqual(state(), shown); assert.strictEqual(JSON.stringify(root.style), position);
-			root.emit('click', { target: root.querySelector('[data-action="detail"]') });
-			assert.strictEqual(name === modules[0] ? details[0].id : actions[0].item.id, 'second');
-			for (const cancel of [() => document.emit('keydown', { key: 'Escape' }),
-				() => document.emit('pointerdown', { target: document.body }),
-				() => window.emit('scroll', { target: document.body }), () => window.emit('resize')]) {
-				const ready = menu.open(item('cancelled'), { x: 30, y: 30 }); cancel();
-				await Promise.resolve();
-				requests.at(-1).resolve(readyItem('cancelled')); await ready; assert.strictEqual(root.hidden, true);
-			}
-		}
-		const opening = menu.open(item('final'), { x: 790, y: 790 });
+	{
+	// Every context menu is drawn by the shared action menu from an action list.
+	const document = new Element('document'); document.document = document;
+	document.createElement = tag => new Element(tag, document);
+	document.body = document.createElement('body'); document.activeElement = document.body;
+	const window = new Element('window', document); window.innerWidth = 800; window.innerHeight = 800;
+	const requests = [], actions = [];
+	const sandbox = { document, window, viewportCssPixels: value => `${value}px`,
+		PROGRAM_ACTION_GROUPS: ['primary', 'manage', 'series', 'search', 'other', 'danger'] };
+	const source = fs.readFileSync(path.join(__dirname, '../next-web/components/action-context-menu.js'), 'utf8')
+		.replace(/^import .*;\n/gm, '').replace(/export function /g, 'function ');
+	vm.runInNewContext(source, sandbox);
+	const menu = sandbox.createActionContextMenu({
+		prepareItem: item => { const request = { id: item.id, ...deferred() }; requests.push(request); return request.promise; },
+		itemsFor: item => [
+			{ action: 'delete', label: '削除…', group: 'danger', danger: true },
+			{ action: 'play', label: '再生', group: 'primary', disabled: item.id === 'cancelled' },
+			{ action: 'detail', label: '詳細', group: 'manage' },
+			{ action: 'filter', label: '絞り込み', group: 'manage', children: [
+				{ action: 'filter-title', label: 'このタイトルで検索' }, { separator: true }, { action: 'filter-clear', label: '解除' }] }
+		],
+		onAction: (action, item) => actions.push({ action, item }) });
+	const root = document.body.children[0], submenu = document.body.children[1];
+	const state = () => JSON.stringify(root.children.map(child => [child.tag, child.dataset.action, child.disabled]));
+	// A slow answer for an earlier opening never replaces a later one.
+	const first = menu.open({ id: 'first' }, { x: 790, y: 790 });
+	const second = menu.open({ id: 'second' }, { x: 790, y: 790 });
+	await Promise.resolve();
+	requests[1].resolve({ id: 'second' }); await second;
+	assert.strictEqual(root.hidden, false);
+	// Grouped in order with separators, whatever order the list came in.
+	assert.deepStrictEqual(root.children.map(child => child.dataset.action ?? (child.className === 'recorded-context-separator' ? 'separator' : child.tag)),
+		['play', 'separator', 'detail', 'filter', 'separator', 'delete']);
+	const shown = state();
+	requests[0].resolve({ id: 'first' }); await first;
+	assert.strictEqual(state(), shown);
+	// Focus stays on the page after a right click; Enter there does not reach the row.
+	assert.strictEqual(document.activeElement, document.body);
+	let reached = false;
+	document.emit('keydown', { key: 'Enter', stopPropagation() { reached = true; } });
+	assert.strictEqual(reached, true);
+	root.emit('click', { target: root.querySelector('[data-action="detail"]') });
+	assert.deepStrictEqual(actions.map(entry => [entry.action, entry.item.id]), [['detail', 'second']]);
+	assert.strictEqual(root.hidden, true);
+	for (const cancel of [() => document.emit('keydown', { key: 'Escape' }),
+		() => document.emit('pointerdown', { target: document.body }),
+		() => window.emit('scroll', { target: document.body }), () => window.emit('resize')]) {
+		const ready = menu.open({ id: 'cancelled' }, { x: 30, y: 30 }); cancel();
 		await Promise.resolve();
-		if (requests.length) requests.at(-1).resolve(readyItem('final'));
-		await opening;
-		assert.strictEqual(root.hidden, false);
-		document.emit('keydown', { key: 'ArrowDown' });
-		assert.strictEqual(document.activeElement, root.children.find(child => child.tag === 'button' && !child.disabled && !child.hidden));
-		window.emit('scroll', { target: root }); assert.strictEqual(root.hidden, false);
-		if (submenu) {
-			const filter = root.querySelector('[data-action="filter"]'); filter.focus();
-			document.emit('keydown', { key: 'ArrowRight' }); assert.strictEqual(submenu.hidden, false);
-			window.emit('scroll', { target: submenu }); assert.strictEqual(root.hidden, false);
-			document.emit('keydown', { key: 'ArrowLeft' }); assert.strictEqual(submenu.hidden, true);
-			assert.strictEqual(document.activeElement, filter);
-		}
-		document.emit('keydown', { key: 'Escape' }); assert.strictEqual(root.hidden, true);
-		menu.destroy(); assert.strictEqual(document.body.children.length, 0);
-		if (name === modules[1]) {
-			const direct = factory({ onAction() {} });
-			const first = { ...item('known'), recordedId: 'recorded-a' };
-			const second = { ...item('other'), recordedId: 'recorded-b' };
-			direct.open(first, { x: 30, y: 30 });
-			const directMenu = document.body.children[0];
-			assert.strictEqual(directMenu.hidden, false);
-			const button = directMenu.querySelector('[data-action="delete"]');
-			directMenu.emit('click', { target: button });
-			assert.strictEqual(deletions[0].item, first);
-			deleting.add(first.recordedId);
-			deletionListeners.forEach(listener => listener());
-			assert.ok(button.disabled && button.classList.contains('is-running'));
-			directMenu.emit('click', { target: button });
-			assert.strictEqual(deletions.length, 1);
-			direct.open(second, { x: 30, y: 30 });
-			assert.strictEqual(button.disabled, false);
-			assert.strictEqual(deletions[0].signal.aborted, true);
-			direct.open(first, { x: 30, y: 30 });
-			assert.ok(button.disabled && button.classList.contains('is-running'));
-			deletions[0].resolve(null);
-			await Promise.resolve();
-			assert.strictEqual(directMenu.hidden, false);
-			direct.destroy();
-			assert.strictEqual(deletionListeners.size, 0);
-		}
-		for (const listeners of [...document.listeners.values(), ...window.listeners.values()]) assert.strictEqual(listeners.size, 0);
+		requests.at(-1).resolve({ id: 'cancelled' }); await ready; assert.strictEqual(root.hidden, true);
+	}
+	const opening = menu.open({ id: 'final' }, { x: 790, y: 790 });
+	await Promise.resolve();
+	requests.at(-1).resolve({ id: 'final' }); await opening;
+	document.emit('keydown', { key: 'ArrowDown' });
+	assert.strictEqual(document.activeElement, root.querySelector('[data-action="play"]'));
+	window.emit('scroll', { target: root }); assert.strictEqual(root.hidden, false);
+	const filter = root.querySelector('[data-action="filter"]'); filter.focus();
+	document.emit('keydown', { key: 'ArrowRight' }); assert.strictEqual(submenu.hidden, false);
+	assert.strictEqual(document.activeElement, submenu.children[0]);
+	window.emit('scroll', { target: submenu }); assert.strictEqual(root.hidden, false);
+	document.emit('keydown', { key: 'ArrowLeft' }); assert.strictEqual(submenu.hidden, true);
+	assert.strictEqual(document.activeElement, filter);
+	document.emit('keydown', { key: 'ArrowRight' });
+	submenu.emit('click', { target: submenu.children[0] });
+	assert.deepStrictEqual(actions.at(-1).action, 'filter-title');
+	menu.destroy(); assert.strictEqual(document.body.children.length, 0);
+	for (const listeners of [...document.listeners.values(), ...window.listeners.values()]) assert.strictEqual(listeners.size, 0);
 	}
 	// Repeated opening requests share a pending detail read and reuse known series data.
 	let reads = 0, pending = deferred();

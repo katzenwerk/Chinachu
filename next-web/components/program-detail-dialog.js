@@ -3,10 +3,11 @@ import { createChannelLogo } from './channel-logo.js';
 import { openRuleEditorDialog, programRuleSeed } from './rule-editor-dialog.js';
 import { deleteRecordingFromDetail, isRecordedDeletionPending, subscribeRecordedDeletions } from '../services/recorded-delete-action.js';
 import { loadProgramDetail, ProgramDetailError, stopRecordingProgram } from '../services/program-detail-client.js';
-import { buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from '../services/program-detail-model.js';
+import { playLibraryFile } from '../services/library-playback.js';
+import { buildMp4DetailModel, buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from '../services/program-detail-model.js';
 import { reserveProgram, setReserveSkip, unreserveProgram } from '../services/timetable-client.js';
 import { openRecordedPlaybackOverlay, openRecordingLiveOverlay, openChasePlaybackOverlay } from '../services/live-player-adapter.js';
-import { copyProgramTitle, programSearchUrl } from '../services/program-actions.js';
+import { copyProgramTitle, programActionItems, programSearchUrl } from '../services/program-actions.js';
 import { invalidateResources } from '../services/api-client.js';
 import { subscribeSeriesNotifications, subscribeMatchNotifications, subscribeRecordedNotifications, subscribeRecordingNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
@@ -62,6 +63,7 @@ function createDescription(model) {
   const values = [];
   if (model.summary) values.push(['概要', model.summary]);
   if (model.detail && model.detail !== model.summary) values.push(['詳細', model.detail]);
+  if (!values.length && model.seriesTitle) values.push(['シリーズ', [model.seriesTitle, model.episodeLabel].filter(Boolean).join('\n')]);
   if (values.length === 0) values.push(['番組情報', '番組情報はありません。']);
   values.forEach(([label, value]) => {
     const block = document.createElement('section');
@@ -177,6 +179,11 @@ function createManagement(model, seriesContext, seriesError, onPlay) {
   const heading = document.createElement('h3');
   heading.textContent = '管理情報';
   const facts = document.createElement('dl');
+  if (model.fileFacts) {
+    for (const [label, value] of model.fileFacts) addFact(facts, label, value);
+    aside.append(heading, facts);
+    return aside;
+  }
   if (model.recordingInfo) {
     addFact(facts, '予定時間', model.recordingInfo.plannedDuration);
     addFact(facts, '録画時間', model.recordingInfo.actualDuration);
@@ -277,6 +284,7 @@ function updateDetailSection(current, next) {
 function createThumbnail(model, onPlay, { onError = null, cacheKey = null, liveUrl = null } = {}) {
   const live = Boolean(model.media.livePreviewUrl);
   const url = live ? liveUrl : model.media.kind === 'recording' ? model.media.previewUrl
+    : model.media.kind === 'mp4' ? model.media.thumbnailUrl
     : model.media.thumbnailUrl && recordedThumbnailImageUrl(model.media.recordedId, cacheKey);
   if (!url && !live) return null;
   const interactive = live || model.media.kind === 'recording' || model.media.playable;
@@ -314,7 +322,7 @@ function thumbnailSourceKey(media) {
   ]);
 }
 
-export function openProgramDetailDialog({ key = null, id = null, onChanged, initialAction = null } = {}) {
+export function openProgramDetailDialog({ key = null, id = null, libraryFile = null, mp4Context = null, onMp4SeriesAction, onChanged, initialAction = null } = {}) {
   activeDialog?.close();
   const dialog = document.createElement('dialog');
   dialog.className = 'program-detail-dialog';
@@ -329,6 +337,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
   let stopRequested = false;
   let lastFooterSignature = null;
   let latestDetail = null;
+  let mp4Item = null;
   let latestSeriesContext = null;
   let latestSeriesTitle = null;
   let latestSeriesError = null;
@@ -357,7 +366,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
   let pendingInitialAction = ['reserve', 'reserve-now', 'unreserve', 'skip', 'unskip', 'rule', 'delete', 'stop', 'series-change', 'series-episode', 'series-remove'].includes(initialAction)
     ? initialAction : null;
   const reloadFromNotification = resources => {
-    if (disposed || !dialog.open) return;
+    if (libraryFile || disposed || !dialog.open) return;
     if (resources) invalidateResources(resources);
     window.clearTimeout(notificationTimer);
     notificationTimer = window.setTimeout(load, 200);
@@ -627,6 +636,15 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     dispose();
   };
   const play = async (model, startSeconds = 0) => {
+    if (libraryFile) {
+      try {
+        await playLibraryFile(libraryFile, model.title);
+        close();
+      } catch (error) {
+        showFeedback(errorText(error), true);
+      }
+      return;
+    }
     close();
     if (model.media.playable) {
       await openRecordedPlaybackOverlay({ playable: true, recordedId: model.media.recordedId, title: model.title, startSeconds,
@@ -797,30 +815,50 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
       const download = document.createElement('a');
       download.className = 'button';
       download.href = model.media.downloadUrl;
-      download.download = '';
+      download.download = libraryFile?.name || '';
       download.textContent = 'ダウンロード';
       primary.append(download);
     }
-    const rule = document.createElement('button');
-    rule.className = 'button';
-    rule.type = 'button';
-    rule.textContent = normalProgram && model.actions.rule.mode === 'create' ? 'ルール作成' : 'ルール';
-    rule.title = model.actions.rule.label || '';
-    rule.disabled = model.actions.rule.mode === 'unavailable';
-    rule.addEventListener('click', () => openRuleEditor(model));
-    primary.append(rule);
-    if (seriesContext?.seriesId) {
-      const viewSeries = document.createElement('button');
-      viewSeries.className = 'button';
-      viewSeries.type = 'button';
-      viewSeries.textContent = 'シリーズを見る';
-      viewSeries.addEventListener('click', () => {
+    if (mp4Item && onMp4SeriesAction) {
+      // The same series items as the library's context menu, from the shared action list.
+      for (const { action, label, danger } of programActionItems({ model, mp4: mp4Item }).filter(item => item.group === 'series')) {
+        const button = document.createElement('button');
+        button.className = danger ? 'button is-danger' : 'button';
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click', () => {
+          close();
+          onMp4SeriesAction(action, mp4Item);
+        });
+        primary.append(button);
+      }
+    }
+    if (model.actions.rule) {
+      const rule = document.createElement('button');
+      rule.className = 'button';
+      rule.type = 'button';
+      rule.textContent = normalProgram && model.actions.rule.mode === 'create' ? 'ルール作成' : 'ルール';
+      rule.title = model.actions.rule.label || '';
+      rule.disabled = model.actions.rule.mode === 'unavailable';
+      rule.addEventListener('click', () => openRuleEditor(model));
+      primary.append(rule);
+    }
+    // Series items for a programme or recording, from the shared action list: the same
+    // ones as its context menu. Removing a manual choice is done in the correction dialog.
+    const seriesItems = mp4Item ? [] : programActionItems({ model, seriesContext }).filter(item => item.group === 'series');
+    const viewSeries = seriesItems.find(item => item.action === 'series-view');
+    if (viewSeries) {
+      const button = document.createElement('button');
+      button.className = 'button';
+      button.type = 'button';
+      button.textContent = viewSeries.label;
+      button.addEventListener('click', () => {
         const href = seriesEventHref(seriesContext, model.phase.key === 'reserved' ? 'reservations' : 'recordings');
         if (!href) return;
         close();
         window.location.hash = href;
       });
-      primary.append(viewSeries);
+      primary.append(button);
     }
     let maintenanceAdded = false;
     const appendMaintenance = () => {
@@ -836,17 +874,16 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
       });
       primary.append(check);
     };
-    const seriesChange = seriesCorrectionActions(seriesContext).find(action => action.action === 'series-change');
-    if (seriesChange) {
-      const changeSeries = document.createElement('button');
-      changeSeries.className = 'button';
-      changeSeries.type = 'button';
-      changeSeries.textContent = seriesChange.label;
-      changeSeries.addEventListener('click', () => openSeriesCorrection(seriesContext, false));
-      primary.append(changeSeries);
+    for (const { action, label, danger } of seriesItems.filter(item => item.action !== 'series-view')) {
+      const button = document.createElement('button');
+      button.className = danger ? 'button is-danger' : 'button';
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => openSeriesCorrection(seriesContext, action === 'series-episode'));
+      primary.append(button);
     }
     appendMaintenance();
-    if (normalProgram) {
+    if (programActionItems({ model }).some(item => item.action === 'copy-title')) {
       const copy = document.createElement('button');
       copy.className = 'button';
       copy.type = 'button';
@@ -855,7 +892,7 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
       search.append(copy);
     }
     search.append(
-      searchLink('Google検索', normalProgram ? programSearchUrl('google', model.title) : `https://www.google.com/search?q=${encodeURIComponent(model.title)}`),
+      searchLink('Google検索', programSearchUrl('google', model.title)),
       searchLink('Wikipedia検索', programSearchUrl('wikipedia', model.title))
     );
     if (model.actions.stopRecording !== null) {
@@ -942,6 +979,13 @@ export function openProgramDetailDialog({ key = null, id = null, onChanged, init
     const requestController = new AbortController();
     controller = requestController;
     try {
+      if (libraryFile) {
+        mp4Item = await mp4Context;
+        if (disposed || requestController.signal.aborted) return false;
+        await render(buildMp4DetailModel(libraryFile, mp4Item));
+        if (!disposed && !dialog.open) dialog.showModal();
+        return !disposed;
+      }
       const detail = await loadProgramDetail({ key, id, signal: requestController.signal });
       if (!disposed && !requestController.signal.aborted) {
         latestDetail = detail;

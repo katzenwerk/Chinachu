@@ -206,3 +206,7 @@ export async function loadSeriesDictionary({ q = '', page = 1, tid, id, browse, 
   }
   return data;
 }
+
+export function saveMp4SeriesOverride(input) {
+  return requestJson('/api/series/mp4-override.json', { method: 'POST', body: JSON.stringify(input) });
+}

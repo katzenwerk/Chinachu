@@ -24,7 +24,9 @@ test('the series worker publishes current reservations with confirmed episode su
 		CREATE TABLE episodes(tid INTEGER,episode INTEGER,subtitle TEXT,lookup_key TEXT);
 		CREATE TABLE dictionary_meta(key TEXT PRIMARY KEY,value TEXT);
 		INSERT INTO titles VALUES (1,'Series title','seriestitle',NULL,NULL,NULL);
+		INSERT INTO titles VALUES (2,'Library title','librarytitle',NULL,NULL,NULL);
 		INSERT INTO episodes VALUES (1,7,'Episode subtitle','episodesubtitle');
+		INSERT INTO episodes VALUES (2,1,'Library episode','libraryepisode');
 		INSERT INTO dictionary_meta VALUES ('published','{"generation":"test","source":"syobocal-official-titlelookup"}');
 	`);
 	dictionary.close();
@@ -46,9 +48,10 @@ test('the series worker publishes current reservations with confirmed episode su
 	writeAtomic(ledgerPaths.match, []);
 
 	const options = { recordedSeriesTitleEnabled: true, ledgerPaths, manualPath: file('manual.json'), progLookupPath: file('prog.json'),
-		schedulePath: file('schedule.json'),
+		schedulePath: file('schedule.json'), libraryPath: file('library-mp4.json'),
 		dictionaryPath: file('dictionary.sqlite'), channelMapPath: file('channel-map.json'), thumbnailDir: file('thumbnails') };
-	writeAtomic(options.schedulePath, []);
+	const channels = [{ type: 'CS', sid: 333, name: 'AT-X', id: 'atx', hasLogoData: true, programs: [] }];
+	writeAtomic(options.schedulePath, channels);
 	const worker = new Worker(path.resolve(__dirname, '../lib/series-worker.js'), { workerData: {
 		options, progLookupPath: options.progLookupPath
 	} });
@@ -85,7 +88,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
 	assert.equal((await update(2)).changed, false);
 	assert.ok(readSeries(cache, program));
-	writeAtomic(options.schedulePath, []);
+	writeAtomic(options.schedulePath, channels);
 	assert.equal(readSeries(cache, program), null);
 	const sameSchedule = await update(21);
 	assert.equal(sameSchedule.changed, false);
@@ -159,6 +162,39 @@ test('the series worker publishes current reservations with confirmed episode su
 	const card = await view(81, { mode: 'overview', view: 'card' });
 	assert.equal(card.representativeThumbnailUrl, existing.representativeThumbnailUrl);
 	assert.ok(readSeries(cache, program));
+	writeAtomic(options.libraryPath, [
+		{ id: 'mp4-paired', path: file('recorded.mp4') },
+		{ id: 'mp4-unknown-title', path: file('unclassified.mp4'), name: { title: 'no dictionary match' } },
+		{ id: 'mp4-only', path: file('Library title #1.mp4'), name: { title: 'Library title', episode: 1, channelCode: 'CS333' } }
+	]);
+	const libraryUpdate = await update(810);
+	assert.equal(libraryUpdate.changed, true);
+	assert.equal(libraryUpdate.metrics.resolvedEvents, 0);
+	const paired = await view(811, { ...input, includeLibrary: true });
+	assert.deepEqual(paired.episodes.find(item => item.number === 7).libraryFiles
+		.map(item => [item.kind, item.id || item.recordedId]), [['ts', 'c'], ['mp4', 'mp4-paired']]);
+	const mp4Only = await view(812, { mode: 'series', id: 'syobocal:2', includeLibrary: true });
+	const mp4Episode = mp4Only.episodes.find(item => item.number === 1);
+	const thumbnail = '/api/library/mp4-only/thumbnail.jpg';
+	assert.equal(mp4Episode.libraryFiles[0].id, 'mp4-only');
+	assert.equal(mp4Episode.libraryFiles[0].channelId, 'atx');
+	assert.equal(mp4Episode.libraryFiles[0].hasLogoData, true);
+	assert.equal(mp4Episode.thumbnailUrl, thumbnail);
+	assert.equal(mp4Only.representativeThumbnailUrl, thumbnail);
+	const overview = await view(813, { mode: 'overview', view: 'card', q: 'Library title', includeLibrary: true });
+	assert.equal(overview.id, 'syobocal:2');
+	assert.equal(overview.representativeThumbnailUrl, thumbnail);
+	const readMp4Link = async (source, fileId) => {
+		source.postMessage({ id: 814, command: 'library', input: { fileId } });
+		const [result] = await once(source, 'message');
+		assert.equal(result.error, undefined, result.error?.message);
+		return JSON.parse(Buffer.from(result.body));
+	};
+	const linked = await readMp4Link(worker, 'mp4-only');
+	assert.equal(linked.series.id, mp4Only.id);
+	assert.equal(linked.episode, 1);
+	assert.equal(linked.manualGeneration, createSeriesManualStore({ path: file('manual.json') }).getGeneration());
+	assert.equal((await readMp4Link(worker, 'mp4-unknown-title')).series, null);
 	const recordedKey = makeCanonicalKey(recorded);
 	const oldContext = eventToken(await view(82, input), recordedKey);
 	writeAtomic(ledgerPaths.match, [{ key: recordedKey, status: 'RECORDED', recording: { recordedId: recorded.id } }]);
@@ -167,6 +203,33 @@ test('the series worker publishes current reservations with confirmed episode su
 	assert.equal(removed.eventKey, recordedKey, removed.message);
 	assert.equal(createSeriesManualStore({ path: file('manual.json') }).get(recordedKey), null);
 	assert.equal(readSeries(cache, program), null);
+
+	const manual = () => createSeriesManualStore({ path: options.manualPath });
+	const selection = { id: 'mp4-paired', seriesId: 'syobocal:2', episode: 1, manualGeneration: manual().getGeneration() };
+	assert.equal((await correction(85, 'setMp4Override', { ...selection, id: 'mp4-unknown' })).statusCode, 404);
+	assert.equal((await correction(86, 'setMp4Override', { ...selection, episode: -1 })).statusCode, 400);
+	const saved = await correction(87, 'setMp4Override', selection);
+	assert.equal(saved.manualGeneration, selection.manualGeneration + 1, saved.message);
+	assert.equal((await correction(88, 'setMp4Override', selection)).statusCode, 409);
+	const restarted = new Worker(path.resolve(__dirname, '../lib/series-worker.js'), { workerData: {
+		options, progLookupPath: options.progLookupPath
+	} });
+	t.after(() => restarted.terminate());
+	do {
+		[message] = await once(restarted, 'message');
+		assert.equal(message.failure, undefined, message.failure?.message);
+	} while (!message.ready);
+	restarted.postMessage({ id: 89, command: 'view', input: { mode: 'series', id: 'syobocal:2', includeLibrary: true } });
+	const [moved] = await once(restarted, 'message');
+	assert.equal(moved.error, undefined, moved.error?.message);
+	const files = JSON.parse(Buffer.from(moved.body)).series[0].episodes.find(item => item.number === 1).libraryFiles;
+	const manualLink = await readMp4Link(restarted, selection.id);
+	assert.equal(manualLink.series.id, selection.seriesId);
+	assert.equal(manualLink.linkSource, 'manual');
+	assert.equal(files.find(file => file.id === selection.id).linkSource, 'manual');
+	assert.equal(files.find(file => file.id === 'mp4-only').linkSource, 'filename');
+	await correction(90, 'setMp4Override', { id: selection.id, manualGeneration: saved.manualGeneration, remove: true });
+	assert.deepEqual(manual().exportState().mp4Overrides, {});
 
 	const format = { recordedFormat: '<fulltitle2>.ts' };
 	assert.equal(usesSeriesFormat(format, program), false);

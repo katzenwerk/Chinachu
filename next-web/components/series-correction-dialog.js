@@ -638,3 +638,62 @@ export function openSeriesBulkCorrectionDialog({ group, onChanged = () => {} }) 
   picker.runInitial();
   return dialog;
 }
+
+export function openMp4SeriesCorrection({ file, series, episode, focusEpisode, onSave }) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'series-correction-dialog';
+  const form = document.createElement('form');
+  const heading = document.createElement('h2');
+  heading.textContent = !series ? 'シリーズに紐づけ' : focusEpisode ? '話数を修正' : 'シリーズを変更';
+  const target = document.createElement('p');
+  target.className = 'series-correction-target';
+  target.textContent = file.name;
+  const picker = createTitlePicker({ initialCandidates: series ? [series] : [], currentTid: series ? candidateId(series) : null,
+    initialQuery: series ? '' : file.title || '' });
+  const label = document.createElement('label');
+  label.textContent = '話数（空欄は未確定）';
+  const number = document.createElement('input');
+  number.type = 'number';
+  number.min = '1';
+  number.max = '100000';
+  number.value = episode ?? '';
+  label.append(number);
+  const status = document.createElement('p');
+  status.className = 'series-correction-status';
+  status.setAttribute('role', 'status');
+  status.textContent = 'このMP4だけに適用します。ファイル名や録画履歴は変更しません。';
+  const actions = document.createElement('div');
+  actions.className = 'series-correction-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'button';
+  cancel.textContent = 'キャンセル';
+  cancel.addEventListener('click', () => dialog.close());
+  const save = document.createElement('button');
+  save.className = 'button primary';
+  save.textContent = '保存';
+  actions.append(cancel, save);
+  form.append(heading, target, picker.searchLabel, picker.searchStatus, picker.tidLabel, label, status, actions);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const selected = picker.selectedCandidate();
+    if (!selected) return;
+    save.disabled = cancel.disabled = true;
+    try {
+      await onSave({ seriesId: selected.id || 'syobocal:' + selected.tid, episode: number.value ? number.valueAsNumber : null });
+      dialog.close();
+    } catch (error) {
+      status.textContent = error.message;
+      cancel.disabled = save.disabled = false;
+    }
+  });
+  dialog.append(form);
+  dialog.addEventListener('cancel', event => { if (save.disabled) event.preventDefault(); });
+  dialog.addEventListener('close', () => { picker.dispose(); dialog.remove(); }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  if (!series) void picker.runInitial();
+  if (focusEpisode) number.focus();
+  return dialog;
+}

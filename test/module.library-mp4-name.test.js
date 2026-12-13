@@ -23,4 +23,11 @@ test('MP4 names give the title, episode, channel and start they state', () => {
   // "_" between words with spaces present stays as written.
   assert.equal(parseMp4Name('/r/x/Re_ゼロ #5.mp4').title, 'Re_ゼロ');
   assert.equal(parseMp4Name('/r/x/番組 BS4[2026-13-40 2599].mp4').startMs, null);
+  assert.equal(parseMp4Name('/r/x/番組 CS333[2026-02-30 0930].mp4').startMs, null);
+  const withoutChannel = parseMp4Name('/r/x/番組 #5 [2026-12-03 09:30].mp4');
+  assert.equal(withoutChannel.title, '番組');
+  assert.equal(withoutChannel.episode, 5);
+  assert.equal(withoutChannel.startMs, Date.UTC(2026, 11, 3, 0, 30));
+  assert.equal(withoutChannel.channelCode, null);
+  assert.equal(parseMp4Name('/r/x/番組_2026-12-03_0930.mp4').startMs, withoutChannel.startMs);
 });

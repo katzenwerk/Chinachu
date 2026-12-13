@@ -93,7 +93,8 @@ export function updateReservationListRow(row, model) {
     if (!currentStatus) program.insertBefore(status, title);
     program.classList.add('has-primary-status');
   }
-  setText(title, model.displayTitle);
+  setText(state.detailButton || title, model.displayTitle);
+  if (state.detailButton) state.detailButton.setAttribute('aria-label', `${model.displayTitle}の詳細`);
   setText(row.querySelector('.reservation-list-category'), model.category);
   applyStorageWarning(row.querySelector('.reservation-list-storage-warning'), model.storageNotice);
 
@@ -107,7 +108,7 @@ export function updateReservationListRow(row, model) {
     date.textContent = `${model.dateText} ${model.timeText}`;
     header.append(date);
     const category = document.createElement('span');
-    category.textContent = [model.channelName, model.category].filter(Boolean).join(' · ');
+    category.textContent = [model.compactChannelName ?? model.channelName, model.category].filter(Boolean).join(' · ');
     meta.append(category);
     if (model.storageNotice) {
       const warning = row.querySelector('.reservation-list-storage-warning').cloneNode(true);
@@ -138,7 +139,7 @@ export function updateReservationListRow(row, model) {
   return true;
 }
 
-export function createReservationListRow(model, { compactMobile = false } = {}) {
+export function createReservationListRow(model, { compactMobile = false, onOpenDetail } = {}) {
   const row = document.createElement('div');
   row.className = 'reservation-list-row';
   row.innerHTML = `
@@ -158,7 +159,21 @@ export function createReservationListRow(model, { compactMobile = false } = {}) 
 
   const channelLogo = createChannelLogo({}, { variant: 'list' });
   row.querySelector('.reservation-list-logo-slot').replaceWith(channelLogo.element);
-  if (model.detailUrl !== null) {
+  let detailButton = null;
+  if (typeof onOpenDetail === 'function') {
+    const layout = document.createElement('div');
+    layout.className = 'reservation-list-link';
+    layout.append(...row.childNodes);
+    row.append(layout);
+    detailButton = document.createElement('button');
+    detailButton.type = 'button';
+    detailButton.className = 'reservation-list-detail-button';
+    row.querySelector('h2').append(detailButton);
+    row.addEventListener('click', event => {
+      if (event.target.closest('button, a') && event.target !== detailButton) return;
+      onOpenDetail(rowStates.get(row).model);
+    });
+  } else if (model.detailUrl !== null) {
     const link = document.createElement('a');
     link.className = 'reservation-list-link';
     link.append(...row.childNodes);
@@ -176,7 +191,7 @@ export function createReservationListRow(model, { compactMobile = false } = {}) 
       row.append(element);
     }
   }
-  const state = { model, signature: null, channelLogo, tagsSignature: null, compactMobile };
+  const state = { model, signature: null, channelLogo, tagsSignature: null, compactMobile, detailButton };
   rowStates.set(row, state);
   setProgramHover(row.querySelector('h2'), () => state.model.hover);
   updateReservationListRow(row, model);

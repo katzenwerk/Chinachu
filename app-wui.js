@@ -98,6 +98,8 @@ const storageRefreshIpc = require('./lib/storage-refresh-ipc');
 const recordedThumbnail = require('./lib/recorded-thumbnail');
 const recordedMaintenanceFiles = require('./lib/recorded-maintenance-files');
 const libraryMedia = require('./lib/library-media');
+const { createLibraryCatalog } = require('./lib/library-catalog');
+const libraryMp4File = require('./lib/library-mp4-import').libraryFile(__dirname);
 const savedTsAnalysis = require('./lib/saved-ts-analysis');
 const recordingHistoryCsv = require('./lib/recording-history-csv');
 const matchDetailResolver = require('./lib/match-detail-resolver');
@@ -278,6 +280,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 	channelMapPath: SERIES_CHANNEL_MAP_FILE,
 	progLookupPath: SERIES_PROGLOOKUP_CACHE_FILE,
 	schedulePath: SCHEDULE_DATA_FILE,
+	libraryPath: libraryMp4File,
 	periodicDelay: now => seriesTimingReady === 3 ?
 		seriesServiceModule.periodicDelay(now, reserves || [], recording || [], seriesBackgroundDelay()) : Infinity,
 	onPublished: (generation, identities, reservedSeriesNames, changed = true) => {
@@ -585,6 +588,9 @@ function createMatchCache(file) {
 }
 
 const matchCache = createMatchCache(MATCH_DATA_FILE);
+const libraryCatalog = createLibraryCatalog(__dirname, config);
+const libraryThumbnails = libraryMedia.createMp4Thumbnails(__dirname, config, { log: util.log, getRunDelay: seriesBackgroundDelay });
+fs.watchFile(libraryMp4File, { interval: 1500, persistent: false }, () => seriesService.invalidate());
 // MATCH CACHE END
 
 // Init HTTP Server
@@ -602,6 +608,7 @@ function shutdownWui(signal) {
 	seriesBackgroundStop.abort();
 	util.log('SHUTDOWN: ' + signal);
 	mediaDelivery.close();
+	libraryThumbnails.stop();
 	progLookupUpdater.stop();
 	dictionaryManager.stop();
 	const dramaDictionaryStopped = dramaDictionary.stop();
@@ -1265,7 +1272,9 @@ function httpServerMain(req, res, query) {
 				},
 				recordedThumbnail: recordedThumbnail,
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
-				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4, chapters: libraryMedia.readChapters },
+				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
+					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get },
+				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
 					matchDetailResolver: matchDetailResolver,
 					seriesService: seriesService,
 					matchDeletionHistory: matchDeletionHistory,

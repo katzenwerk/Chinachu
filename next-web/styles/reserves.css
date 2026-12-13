@@ -313,3 +313,4 @@ html:has(.reserves-page) { min-width: 0; }
 .recorded-context-menu button:disabled,.recorded-context-submenu button:disabled { opacity: .4; cursor: default; }
 .recorded-context-menu button.is-danger { color: var(--danger); }
 .recorded-context-separator { height: 1px; margin: 4px 0; border-top: 1px solid var(--border); }
+.action-context-loading { padding: 7px 10px; color: var(--muted); }

@@ -10,16 +10,7 @@ import { epgProgramTitle } from '../services/program-title.js';
 import { showSeriesTitles } from '../services/wui-config-client.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from './program-hover.js';
 import { recordedThumbnailImageUrl, subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
-
-const dateFormatter = new Intl.DateTimeFormat('ja-JP', {
-  month: '2-digit',
-  day: '2-digit'
-});
-const timeFormatter = new Intl.DateTimeFormat('ja-JP', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23'
-});
+import { formatRecordedCardDateTime, formatRecordedCardDuration, recordedChannelLogoUrl } from '../services/recorded-display.js';
 
 function finitePositive(value) {
   const number = Number(value);
@@ -28,27 +19,6 @@ function finitePositive(value) {
 
 function text(value, fallback = '') {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : fallback;
-}
-
-function formatDateTime(start, end) {
-  if (finitePositive(start) === null || finitePositive(end) === null) return '放送日時未取得';
-  return `${dateFormatter.format(new Date(start))} ${timeFormatter.format(new Date(start))}–${timeFormatter.format(new Date(end))}`;
-}
-
-function formatDuration(seconds) {
-  if (finitePositive(seconds) === null) return null;
-  const wholeSeconds = Math.floor(Number(seconds));
-  const hours = Math.floor(wholeSeconds / 3600);
-  const minutes = Math.floor((wholeSeconds % 3600) / 60);
-  const rest = wholeSeconds % 60;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
-    : `${minutes}:${String(rest).padStart(2, '0')}`;
-}
-
-function channelLogoUrl(channel) {
-  const id = text(channel?.id);
-  return id && channel?.hasLogoData === true ? `/api/channel/${encodeURIComponent(id)}/logo.png` : null;
 }
 
 function thumbnailUrl(recordedId) {
@@ -97,6 +67,7 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
   const recordedDuration = finitePositive(item?.recordedDurationSeconds);
   const operatorDuration = finitePositive(item?.operatorActualSeconds);
   const channelName = text(item?.channel?.name, '放送局未取得');
+  const logo = recordedChannelLogoUrl(item?.channel);
   const seriesTitle = seriesTitleIndex?.get(item?.key) || null;
   return {
     key: text(item?.key, recordedId || `recorded-card-${index}`),
@@ -108,15 +79,15 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
     fileState: state.key,
     stateLabel: state.label,
     playable: isRecordedResultPlayable(item),
-    channelLogoUrl: channelLogoUrl(item?.channel),
+    channelLogoUrl: logo,
     channelTooltip: channelDetailText(item?.channel),
     title: showSeriesTitles('recorded') && seriesTitle || epgProgramTitle(item),
     detail: text(item?.detail, text(item?.description)),
-    hover: programHoverInfo(item, { channelLogoUrl: channelLogoUrl(item?.channel), statuses: [state.label, ...recordedResultWarnings(item)], seriesTitle }),
+    hover: programHoverInfo(item, { channelLogoUrl: logo, statuses: [state.label, ...recordedResultWarnings(item)], seriesTitle }),
     channelName,
     channelLabel: [channelName, text(item?.channel?.type)].filter(Boolean).join(' / '),
-    broadcastText: formatDateTime(item?.start, item?.end),
-    durationText: formatDuration(recordedDuration || operatorDuration),
+    broadcastText: formatRecordedCardDateTime(item?.start, item?.end),
+    durationText: formatRecordedCardDuration(recordedDuration || operatorDuration),
     series: seriesIdentificationIndex?.get(item?.key) || null,
     recordingWarnings: recordedResultWarnings(item),
     savedTsSummary: recordedFileState(item) === 'deleted' ? null : savedTsCardSummary(item)
@@ -142,7 +113,7 @@ export function buildRecentRecordedModels(items, limit = 10, options = {}) {
     .map((item, index) => toRecordedCardModel(item, index, options));
 }
 
-export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {}) {
+export function createRecordedCard(initialModel, { onWatch, onOpenDetail, detailButton = false } = {}) {
   const article = document.createElement('article');
   article.className = 'recorded-card';
   article.innerHTML = `
@@ -165,7 +136,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
           <svg class="icon card-action-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-alert"/><path d="m6 6 12 12M18 6 6 18"/></svg>
           <span class="storage-warning-tip" role="tooltip"></span>
         </span>
-        <a class="recorded-card-detail" href="">詳細</a>
+        ${detailButton ? '<button type="button" class="recorded-card-detail">詳細</button>' : '<a class="recorded-card-detail" href="">詳細</a>'}
       </span></span></span>
     </div>`;
 
@@ -215,7 +186,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     article.dataset.recordedKey = model.key;
     article.dataset.fileState = model.fileState;
     article.className = `recorded-card is-${model.fileState}`;
-    const canOpenDetail = !model.playable && model.detailUrl && typeof onOpenDetail === 'function';
+    const canOpenDetail = !model.playable && (detailButton || model.detailUrl) && typeof onOpenDetail === 'function';
     thumbnail.disabled = !model.playable && !canOpenDetail;
     thumbnail.setAttribute('aria-label', model.playable ? `${model.title}を再生` : `${model.title}の詳細`);
     thumbnail.title = model.playable ? '録画を再生' : (canOpenDetail ? '番組詳細を表示' : '再生できません');
@@ -227,7 +198,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     description.hidden = !model.detail;
     mobileMenu.title = model.title;
     mobileMenu.setAttribute('aria-label', `${model.title}の操作メニュー`);
-    detailLink.href = model.detailUrl;
+    if (!detailButton) detailLink.href = model.detailUrl;
     detailLink.setAttribute('aria-label', `${model.title}の詳細`);
     seriesIcon.update(model.series);
     const observations = (model.recordingWarnings || []).filter(item => item.key === 'drop');
@@ -263,7 +234,8 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     article.querySelector('.recorded-card-broadcast').textContent = model.broadcastText;
     const badgeText = model.stateLabel || model.durationText;
     duration.textContent = badgeText || '';
-    duration.setAttribute('aria-label', model.stateLabel || (model.durationText === null ? '' : `実録画時間 ${model.durationText}`));
+    duration.setAttribute('aria-label', model.stateLabel || (model.durationText === null ? '' :
+      `${model.durationLabel || '実録画時間'} ${model.durationText}`));
     duration.hidden = badgeText === null || badgeText === undefined;
 
     if (currentThumbnailUrl !== model.thumbnailUrl) {
@@ -277,7 +249,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
     channelLogo.update({
       url: model.channelLogoUrl,
       name: model.channelName,
-      fallbackText: model.channelName,
+      fallbackText: model.channelFallbackText ?? model.channelName,
       tooltip: model.channelTooltip
     });
     return true;
@@ -285,7 +257,7 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail } = {})
 
   thumbnail.addEventListener('click', async () => {
     if (!currentModel.playable) {
-      if (currentModel.detailUrl && typeof onOpenDetail === 'function') onOpenDetail(currentModel);
+      if ((detailButton || currentModel.detailUrl) && typeof onOpenDetail === 'function') onOpenDetail(currentModel);
       return;
     }
     if (typeof onWatch !== 'function') return;

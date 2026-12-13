@@ -1,6 +1,7 @@
 // Library MP4 playback: the shared player frame with the browser's own decoder.
 // MP4 needs no LoTSumi, mpeg2toh264 or server transcode, so there is one engine.
 import { createPlayerOverlay, createPlayerShell } from './player-shell.js';
+import { setControlLabel } from './player-control-icons.js';
 import { VideoEngine } from './engines/video-engine.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
 
@@ -55,57 +56,75 @@ export function chapterJump(chapters, time, direction) {
 	return time - chapters[current].start > 3 ? chapters[current].start : chapters[Math.max(0, current - 1)].start;
 }
 
+export const FALLBACK_SKIP_SECONDS = 90;
+
 // Chapter marks on the timeline, chapter buttons in the bar and a skip button
-// over the picture while an opening or ending plays. Built around the shared
+// over the picture while an opening or ending plays. Without an identified
+// opening or ending, a 90 second skip stands in for it. Built around the shared
 // frame without changing it.
 function attachChapters(shell, engine, chapters) {
-	const progress = shell.liveProgress.root;
-	const timeline = progress.querySelector('.player-timeline');
-	const marks = document.createElement('div');
-	marks.className = 'player-chapter-marks';
-	marks.setAttribute('aria-hidden', 'true');
-	const duration = Math.max(...chapters.map(chapter => chapter.end));
-	for (const chapter of chapters.slice(1)) {
-		const mark = document.createElement('span');
-		mark.className = 'player-chapter-mark';
-		mark.style.left = (chapter.start / duration * 100) + '%';
-		marks.append(mark);
-	}
-	for (const chapter of chapters.filter(item => item.kind)) {
-		const span = document.createElement('span');
-		span.className = 'player-chapter-span is-' + chapter.kind;
-		span.style.left = (chapter.start / duration * 100) + '%';
-		span.style.width = ((chapter.end - chapter.start) / duration * 100) + '%';
-		marks.append(span);
-	}
-	// The marks sit on the timeline itself, so it moves into a wrapper with them.
-	const track = document.createElement('div');
-	track.className = 'player-chapter-track';
-	timeline.before(track);
-	track.append(timeline, marks);
-	progress.classList.add('has-chapters');
-
-	const button = (label, text) => {
+	const disposers = [];
+	const named = chapters.some(chapter => chapter.kind);
+	const barButton = (label, icon) => {
 		const element = document.createElement('button');
 		element.type = 'button';
-		element.className = 'player-text-button player-chapter-button';
-		element.textContent = text;
-		element.setAttribute('aria-label', label);
-		element.title = label;
+		element.className = 'player-chapter-button';
+		setControlLabel(element, label, icon);
+		shell.retryButton.before(element);
+		disposers.push(() => element.remove());
 		return element;
 	};
-	const previous = button('前のチャプター', '◀︎ チャプター');
-	const next = button('次のチャプター', 'チャプター ▶︎');
-	shell.retryButton.before(previous, next);
+	const seek = target => { if (target !== null) engine.seek(target); };
+
+	if (chapters.length > 1) {
+		const progress = shell.liveProgress.root;
+		const timeline = progress.querySelector('.player-timeline');
+		const marks = document.createElement('div');
+		marks.className = 'player-chapter-marks';
+		marks.setAttribute('aria-hidden', 'true');
+		const duration = Math.max(...chapters.map(chapter => chapter.end));
+		for (const chapter of chapters.slice(1)) {
+			const mark = document.createElement('span');
+			mark.className = 'player-chapter-mark';
+			mark.style.left = (chapter.start / duration * 100) + '%';
+			marks.append(mark);
+		}
+		for (const chapter of chapters.filter(item => item.kind)) {
+			const span = document.createElement('span');
+			span.className = 'player-chapter-span is-' + chapter.kind;
+			span.style.left = (chapter.start / duration * 100) + '%';
+			span.style.width = ((chapter.end - chapter.start) / duration * 100) + '%';
+			marks.append(span);
+		}
+		// The marks sit on the timeline itself, so it moves into a wrapper with them.
+		const track = document.createElement('div');
+		track.className = 'player-chapter-track';
+		timeline.before(track);
+		track.append(timeline, marks);
+		progress.classList.add('has-chapters');
+		disposers.push(() => {
+			track.before(timeline);
+			track.remove();
+			progress.classList.remove('has-chapters');
+		});
+		const previous = barButton('前のチャプター', 'chapter-previous');
+		const next = barButton('次のチャプター', 'chapter-next');
+		previous.addEventListener('click', () => seek(chapterJump(chapters, engine.currentTime, -1)));
+		next.addEventListener('click', () => seek(chapterJump(chapters, engine.currentTime, 1)));
+	}
+
+	if (!named) {
+		const forward = barButton(FALLBACK_SKIP_SECONDS + '秒進む（OP・EDを飛ばす目安）', 'skip-90');
+		forward.addEventListener('click', () => seek(engine.currentTime + FALLBACK_SKIP_SECONDS));
+		return () => { for (const dispose of disposers) dispose(); };
+	}
+
 	const skip = document.createElement('button');
 	skip.type = 'button';
 	skip.className = 'player-chapter-skip';
 	skip.hidden = true;
 	shell.picture.append(skip);
-
-	const seek = target => { if (target !== null) engine.seek(target); };
-	previous.addEventListener('click', () => seek(chapterJump(chapters, engine.currentTime, -1)));
-	next.addEventListener('click', () => seek(chapterJump(chapters, engine.currentTime, 1)));
+	disposers.push(() => skip.remove());
 	let skipTarget = null;
 	skip.addEventListener('click', event => {
 		event.stopPropagation();
@@ -121,16 +140,11 @@ function attachChapters(shell, engine, chapters) {
 	};
 	engine.addEventListener('timeupdate', update);
 	engine.addEventListener('seeked', update);
-	return () => {
+	disposers.push(() => {
 		engine.removeEventListener('timeupdate', update);
 		engine.removeEventListener('seeked', update);
-		track.before(timeline);
-		track.remove();
-		previous.remove();
-		next.remove();
-		skip.remove();
-		progress.classList.remove('has-chapters');
-	};
+	});
+	return () => { for (const dispose of disposers) dispose(); };
 }
 
 async function loadChapters(id, signal) {
@@ -232,7 +246,7 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 		// Chapters arrive alongside playback; without them the player works the same.
 		const current = engine;
 		void loadChapters(id, chapterRequest.signal).then(chapters => {
-			if (!destroyed && engine === current && chapters.length > 1) detachChapters = attachChapters(shell, current, chapters);
+			if (!destroyed && engine === current) detachChapters = attachChapters(shell, current, chapters);
 		});
 		await engine.load(url, { startSeconds: savedPosition() });
 		try {

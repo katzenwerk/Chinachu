@@ -1,15 +1,21 @@
+import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
 import { getPageScroll, scrollPageBy } from '../components/page-scroll.js';
 import { openOriginalSeriesDialog, createSeriesRegistryView, additionalSeason } from '../components/series-registry-dialog.js';
+import { recordedChannelLogoUrl } from '../services/recorded-display.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { headerCompactMedia, MOBILE_QUERY } from '../components/mobile-layout.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { openSeriesBulkCorrectionDialog, openSeriesCorrectionDialog } from '../components/series-correction-dialog.js';
 import { openSeriesRenameDialog } from '../components/series-rename-dialog.js';
-import { createSeriesContextMenu } from '../components/series-context-menu.js';
+import { createActionContextMenu } from '../components/action-context-menu.js';
+import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { createHomeProgramContextMenu } from '../components/home-program-context-menu.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
+import { playLibraryFile, downloadLibraryFile } from '../services/library-playback.js';
+import { programActionItems } from '../services/program-actions.js';
+import { buildMp4DetailModel } from '../services/program-detail-model.js';
 import { recordingPostProcessingStates, seriesRecordingIndicator, seriesRecordingStatuses } from '../services/recorded-result-warnings.js';
 import { loadSeriesProjection, loadSeriesRecordingJobs, loadSeriesStatus, removeSeriesOverride, setSeriesHidden } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
@@ -352,6 +358,7 @@ function appendSeriesMenuButton(host, state) {
 function attachSeriesOperations(target, state) {
   const open = ({ x, y }) => {
     const item = state.item;
+    if (item.libraryOnly) return;
     state.context.openSeriesMenu({ kind: 'series', tid: item.tid, hidden: item.hidden === true, series: item }, { x, y });
   };
   target.addEventListener('contextmenu', event => {
@@ -372,7 +379,8 @@ function seriesListMeta(item, tab) {
   if (tab === 'attention') return `${item.label} · ${item.eventCount ?? item.events.length}件${item.progLookupLabel ? ` · ${item.progLookupLabel}` : ''}${item.candidateTids?.length ? ` · TID候補 ${item.candidateTids.join(', ')}` : ''}`;
   const recordings = item.counts.currentRecordings;
   const missing = item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : '';
-  return `${seriesEpisodeSummary(item)} · 録画 ${recordings}件${missing} · 予約 ${item.counts.reservations}件`;
+  const mp4 = item.counts.mp4 ? ` · MP4 ${item.counts.mp4}ファイル` : '';
+  return `${seriesEpisodeSummary(item)} · 録画 ${recordings}件${missing} · 予約 ${item.counts.reservations}件${mp4}`;
 }
 
 function syncAttentionSelection(state) {
@@ -503,9 +511,11 @@ function updateSeriesListEntry(entry, item, data, tab, context) {
   const year = tab === 'attention' ? '' : seriesYearMeta(item);
   if (state.media) {
     setContent(state.episodeSummary, [year, seriesEpisodeSummary(item)].filter(Boolean).join(' · '));
-    setContent(state.countSummary, `録画 ${item.counts.currentRecordings}件${item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : ''} · 予約 ${item.counts.reservations}件`);
+    const mp4 = item.counts.mp4 ? ` · MP4 ${item.counts.mp4}ファイル` : '';
+    setContent(state.countSummary, `録画 ${item.counts.currentRecordings}件${item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : ''} · 予約 ${item.counts.reservations}件${mp4}`);
   } else setContent(state.summary, [year, seriesListMeta(item, tab)].filter(Boolean).join(' · '));
   if (state.menuButton) {
+    state.menuButton.hidden = item.libraryOnly === true;
     const label = `${title}の操作`;
     state.menuButton.title = label;
     state.menuButton.setAttribute('aria-label', label);
@@ -522,10 +532,8 @@ function updateSeriesListEntry(entry, item, data, tab, context) {
     return;
   }
   state.media.classList.remove('is-empty');
-  const image = state.media.querySelector('img') || document.createElement('img');
+  const image = state.media.querySelector('img') || seriesThumbnail();
   image.loading = 'lazy';
-  image.decoding = 'async';
-  image.alt = '';
   if (image.getAttribute('src') !== thumbnail) image.src = thumbnail;
   if (image.parentNode !== state.media) state.media.replaceChildren(image);
 }
@@ -671,6 +679,26 @@ function eventTooltip(event, seriesContext, statuses) {
   ].join('\n');
 }
 
+function bindLogoActions(button, openDetail, openMenu) {
+  button.addEventListener('click', () => {
+    if (!window.matchMedia(MOBILE_QUERY).matches) return openDetail();
+    const rect = button.getBoundingClientRect();
+    openMenu({ x: rect.left, y: rect.bottom });
+  });
+  button.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu({ x: event.clientX, y: event.clientY });
+  });
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = button.getBoundingClientRect();
+    openMenu({ x: rect.left + 16, y: rect.top + 16 });
+  });
+}
+
 function appendEventLogo(host, event, context, options = {}) {
   const seriesContext = seriesEventContext(event, context);
   const wrapper = document.createElement('span');
@@ -713,27 +741,10 @@ function appendEventLogo(host, event, context, options = {}) {
       event.recordings?.length && event.recordings.every(recording => recording.deleted)) {
     button.classList.add('is-deleted');
   }
-  button.addEventListener('click', () => {
-    if (window.matchMedia(MOBILE_QUERY).matches) {
-      const rect = button.getBoundingClientRect();
-      context.openEventMenu(menuContext(), { x: rect.left, y: rect.bottom }, options.kind);
-    } else context.openDetail(context.eventIndex?.get(event.key) || seriesEventContext(event, context));
-  });
   const menuContext = () => ({ ...(context.eventIndex?.get(event.key) || seriesEventContext(event, context)),
     selectedEpisode: options.selectedEpisode ?? null });
-  button.addEventListener('contextmenu', eventObject => {
-    eventObject.preventDefault();
-    eventObject.stopPropagation();
-    context.openEventMenu(menuContext(), { x: eventObject.clientX, y: eventObject.clientY }, options.kind);
-  });
-  button.addEventListener('keydown', eventObject => {
-    if (eventObject.key === 'ContextMenu' || eventObject.key === 'F10' && eventObject.shiftKey) {
-      eventObject.preventDefault();
-      eventObject.stopPropagation();
-      const rect = button.getBoundingClientRect();
-      context.openEventMenu(menuContext(), { x: rect.left + 16, y: rect.top + 16 }, options.kind);
-    }
-  });
+  bindLogoActions(button, () => context.openDetail(context.eventIndex?.get(event.key) || seriesEventContext(event, context)),
+    point => context.openEventMenu(menuContext(), point, options.kind));
   wrapper.append(button);
   if (context.selectedEventKey === event.key) wrapper.classList.add('is-selected');
   host.append(wrapper);
@@ -790,6 +801,19 @@ function recordingEventOrder(left, right) {
   return Number(right.start || 0) - Number(left.start || 0);
 }
 
+function seriesThumbnail() {
+  const image = document.createElement('img');
+  image.alt = '';
+  image.decoding = 'async';
+  image.addEventListener('error', () => {
+    const host = image.parentElement;
+    if (!host) return;
+    host.classList.add('is-empty');
+    host.textContent = '画像なし';
+  });
+  return image;
+}
+
 function createEpisodeCard(episode, size, context) {
   const card = document.createElement('article');
   card.className = 'series-episode-card';
@@ -799,11 +823,9 @@ function createEpisodeCard(episode, size, context) {
   const media = document.createElement('div');
   media.className = 'series-episode-media';
   if (episode.thumbnailUrl) {
-    const image = document.createElement('img');
-    image.src = episode.thumbnailUrl;
+    const image = seriesThumbnail();
     image.loading = 'lazy';
-    image.decoding = 'async';
-    image.alt = '';
+    image.src = episode.thumbnailUrl;
     media.append(image);
   } else {
     media.textContent = '画像なし';
@@ -823,7 +845,8 @@ function createEpisodeCard(episode, size, context) {
     const absence = document.createElement('span');
     absence.className = 'series-episode-absence';
     absence.textContent = '録画・予約の記録なし';
-    subtitle.append(subtitleText, absence);
+    subtitle.append(subtitleText);
+    if (!episode.libraryFiles?.length) subtitle.append(absence);
   } else {
     subtitle.textContent = displaySubtitle || (episode.confirmed ? '副題未取得' : episode.status || '判定保留');
   }
@@ -839,7 +862,47 @@ function createEpisodeCard(episode, size, context) {
     appendEventRow(eventRows, '予約', episode.reservations.length, reservationEvents, context, 'reservation');
     if (eventRows.childElementCount) body.append(eventRows);
   }
-  if (episode.virtual) card.classList.add('is-virtual');
+  // TS actions already live on the recording history logos.
+  const mp4Files = episode.libraryFiles?.filter(file => file.kind === 'mp4') || [];
+  if (mp4Files.length) {
+    const row = document.createElement('div');
+    row.className = 'series-event-row';
+    const label = document.createElement('span');
+    label.className = 'series-event-row-label';
+    label.textContent = `MP4 ${mp4Files.length}件`;
+    const logos = document.createElement('div');
+    logos.className = 'series-recording-logos';
+    const title = [context.seriesTitle, episode.label].filter(Boolean).join(' ');
+    for (const file of mp4Files) {
+      const entry = document.createElement('span');
+      entry.className = 'series-event-logo-entry';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'series-recording-logo';
+      const mobile = window.matchMedia(MOBILE_QUERY).matches;
+      if (mobile) button.setAttribute('aria-haspopup', 'menu');
+      button.title = file.name;
+      button.setAttribute('aria-label', `${title} MP4 ${file.name}。${mobile ? '操作メニュー' : '詳細を表示'}`);
+      const logo = createChannelLogo({
+        name: file.channel || 'mp4', fallbackText: 'mp4',
+        url: recordedChannelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData })
+      }, { variant: 'thumbnail' });
+      logo.element.removeAttribute('title');
+      button.append(logo.element);
+      const item = () => ({ file, title, series: context.candidates[0], episode: episode.number,
+        subtitle: episode.displaySubtitle, manualGeneration: context.manualGeneration, card });
+      bindLogoActions(button, () => context.openMp4Detail(item()), point => context.openMp4Menu(item(), point));
+      if (file.id === context.selectedMp4) {
+        card.classList.add('is-targeted');
+        entry.classList.add('is-selected');
+      }
+      entry.append(button);
+      logos.append(entry);
+    }
+    row.append(label, logos);
+    body.append(row);
+  }
+  if (episode.virtual && !episode.libraryFiles?.length) card.classList.add('is-virtual');
   card.append(media, body);
   return card;
 }
@@ -859,7 +922,7 @@ function renderSeriesDetail(host, series, tab, context) {
   let columns = readPreference(COLUMNS_KEY, ['auto', '3', '4', '5', '6'], 'auto');
   let mobileColumns = readPreference(MOBILE_COLUMNS_KEY, ['1', '2'], '2');
   let currentSeries = series;
-  const eventContext = { ...context, seriesId: series.id, candidates: [{ id: series.id, tid: series.tid, title: series.title }] };
+  const eventContext = { ...context, seriesId: series.id, seriesTitle: series.title, candidates: [{ id: series.id, tid: series.tid, title: series.title }] };
   const episodeCards = new Map();
   host.replaceChildren();
   const back = link(`#series?tab=${tab}`, '← 一覧へ戻る', 'series-back-link');
@@ -926,6 +989,7 @@ function renderSeriesDetail(host, series, tab, context) {
       `録画 ${currentSeries.counts.currentRecordings}件`,
       `予約 ${currentSeries.counts.reservations}件`
     ];
+    if (currentSeries.counts.mp4) labels.push(`MP4 ${currentSeries.counts.mp4}ファイル`);
     if (counts.dataset.values !== JSON.stringify(labels)) {
       counts.dataset.values = JSON.stringify(labels);
       counts.replaceChildren(...labels.map(label => {
@@ -943,14 +1007,14 @@ function renderSeriesDetail(host, series, tab, context) {
     if (image.dataset.thumbnail !== (thumbnail || '')) {
       image.dataset.thumbnail = thumbnail || '';
       if (thumbnail) {
-        const preview = document.createElement('img');
+        const preview = seriesThumbnail();
         preview.src = thumbnail;
-        preview.alt = '';
+        image.classList.remove('is-empty');
         image.replaceChildren(preview);
       } else image.textContent = '画像なし';
     }
     hiddenButton.textContent = currentSeries.hidden ? 'シリーズを再表示' : 'シリーズを非表示';
-    hiddenButton.hidden = !Number.isInteger(Number(currentSeries.tid)) || Number(currentSeries.tid) <= 0;
+    hiddenButton.hidden = currentSeries.libraryOnly || !Number.isInteger(Number(currentSeries.tid)) || Number(currentSeries.tid) <= 0;
     renameButton.hidden = currentSeries.counts.currentRecordings === 0;
   }
 
@@ -1019,7 +1083,7 @@ function renderSeriesDetail(host, series, tab, context) {
       const anchor = seriesScrollAnchor(grid);
       currentSeries = nextSeries;
       Object.assign(eventContext, nextContext, {
-        seriesId: nextSeries.id, candidates: [{ id: nextSeries.id, tid: nextSeries.tid, title: nextSeries.title }]
+        seriesId: nextSeries.id, seriesTitle: nextSeries.title, candidates: [{ id: nextSeries.id, tid: nextSeries.tid, title: nextSeries.title }]
       });
       updateHeader();
       renderGrid(false, anchor);
@@ -1154,6 +1218,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   }
 
   function openDetail(context) {
+    detailRequest++;
     openProgramDetailDialog({ key: context.eventKey, onChanged: () => scheduleRefresh(0) });
   }
 
@@ -1197,7 +1262,20 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         updateHidden(context.tid, !context.hidden);
       }
   }
-  const contextMenu = createSeriesContextMenu({ onAction: handleSeriesAction });
+  // Events without a single recording, and whole series: the series items of the shared list.
+  const contextMenu = createActionContextMenu({
+    label: 'シリーズの操作',
+    itemsFor(context) {
+      if (context?.kind === 'series') {
+        const tid = Number(context.tid);
+        return Number.isInteger(tid) && tid > 0
+          ? [{ action: 'series-hidden', label: context.hidden ? 'シリーズを再表示' : 'シリーズを非表示', group: 'series' }] : [];
+      }
+      return [{ action: 'detail', label: '詳細', group: 'manage', disabled: !context?.event?.key },
+        ...programActionItems({ seriesContext: context })];
+    },
+    onAction: handleSeriesAction
+  });
   const showMenuError = error => window.alert(String(error?.message || error));
   function copyEventTitle(title) {
     if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(title).catch(showMenuError);
@@ -1209,12 +1287,49 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       : `https://ja.wikipedia.org/wiki/${encodeURIComponent(title)}`;
     window.open(url, '_blank', 'noopener');
   }
+  let detailRequest = 0;
+  async function openMp4Detail(item) {
+    const { file } = item;
+    const request = ++detailRequest;
+    const signal = controller.signal;
+    try {
+      const params = new URLSearchParams({ kind: 'mp4', id: file.id });
+      const response = await fetch('/api/library/files.json?' + params, { cache: 'no-store', signal });
+      if (!response.ok) throw new Error('MP4の詳細を取得できませんでした。');
+      const data = await response.json();
+      if (request !== detailRequest || signal.aborted) return;
+      const libraryFile = data.files.find(item => item.kind === 'mp4' && item.id === file.id);
+      if (!libraryFile) throw new Error('ライブラリにこのMP4が見つかりません。');
+      openProgramDetailDialog({ libraryFile, mp4Context: item, onMp4SeriesAction: mp4Actions.handle });
+    } catch (error) {
+      if (!signal.aborted && request === detailRequest) showMenuError(error);
+    }
+  }
+  const mp4Actions = createMp4SeriesActions({
+    onChanged(selection, file) {
+      if (selection.remove) window.location.hash = '#series?tab=all';
+      else mp4Actions.show(selection.seriesId, file.id);
+    },
+    refresh: () => scheduleRefresh(0), onError: showMenuError
+  });
+  // MP4 files: the same items as the library and the MP4 detail dialog.
+  const mp4Menu = createActionContextMenu({
+    label: 'ファイルの操作',
+    prepareItem: item => ({ file: item.file, mp4: item, model: buildMp4DetailModel(item.file, item) }),
+    itemsFor: item => programMenuItems(item),
+    onAction(action, item) {
+      const { file, mp4 } = item;
+      if (action === 'detail') return void openMp4Detail(mp4);
+      if (action === 'play') return void playLibraryFile(file, mp4.title).catch(showMenuError);
+      if (action === 'download') return downloadLibraryFile(file);
+      runProgramAction(action, item, { onMp4SeriesAction: mp4Actions.handle, onError: showMenuError });
+    }
+  });
+  // A recorded event: what its detail dialog offers. Series corrections use this page's own flow.
   const recordedContextMenu = createRecordedContextMenu({
     onAction(action, item) {
-      if (action.startsWith('series-')) return handleSeriesAction(action, item.seriesContext);
-      if (action === 'detail' || action === 'rule') {
-        openProgramDetailDialog({ key: item.key, id: item.recordedId,
-          initialAction: action === 'detail' ? null : action, onChanged: () => scheduleRefresh(0) });
+      if (action === 'detail') {
+        openProgramDetailDialog({ key: item.key, id: item.recordedId, onChanged: () => scheduleRefresh(0) });
       } else if (action === 'play') {
         void openRecordedPlaybackOverlay({ playable: true, recordedId: item.recordedId,
           title: item.fullTitle || item.title || 'タイトル未取得',
@@ -1227,9 +1342,10 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         document.body.append(anchor);
         anchor.click();
         anchor.remove();
-      } else if (action === 'copy-title') copyEventTitle(item.fullTitle || item.title || '');
-      else if (action === 'search-google' || action === 'search-wikipedia')
-        searchEventTitle(action, item.title || item.fullTitle || '');
+      } else {
+        runProgramAction(action, item, { onChanged: () => scheduleRefresh(0), onError: showMenuError,
+          onSeriesAction: (seriesAction, context) => handleSeriesAction(seriesAction, context) });
+      }
     }
   });
   const programContextMenu = createHomeProgramContextMenu({
@@ -1243,6 +1359,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   });
   function openEventMenu(context, point, kind) {
     contextMenu.close();
+    mp4Menu.close();
     recordedContextMenu.close();
     programContextMenu.close();
     const event = context?.event;
@@ -1585,11 +1702,11 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         closeHover: programHover.close,
         eventIndex,
         getRecordingJobs: () => recordingJobs,
-        selectedEventKey: eventKey,
+        selectedEventKey: eventKey, selectedMp4: query.get('mp4'), manualGeneration: data.manualGeneration,
         focusEpisode,
         openDetail,
         openMenu: contextMenu.open,
-        openEventMenu,
+        openEventMenu, openMp4Detail, openMp4Menu: mp4Menu.open,
         openBulk,
         setHidden: updateHidden
       };
@@ -1721,6 +1838,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     scroller.removeEventListener('scroll', maybeAutoLoad);
     unsubscribers.forEach(unsubscribe => unsubscribe());
     contextMenu.destroy();
+    mp4Actions.dispose();
+    mp4Menu.destroy();
     recordedContextMenu.destroy();
     programContextMenu.destroy();
     dataDialog?.remove();

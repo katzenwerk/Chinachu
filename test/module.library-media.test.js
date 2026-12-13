@@ -5,10 +5,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
+const { execFileSync } = require('node:child_process');
 const { text } = require('node:stream/consumers');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
-const { findMp4, serveMp4 } = require('../lib/library-media');
+const { findMp4, serveMp4, createMp4Thumbnails } = require('../lib/library-media');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-library-media-'));
@@ -67,6 +68,30 @@ test('library MP4 is served only for a registered file inside a recording destin
   await reject(f.id, 409, 'file-replaced');
   fs.rmSync(f.file);
   await reject(f.id, 404, 'file-missing');
+});
+
+test('library MP4 thumbnails share generation and reuse the saved image', async t => {
+  const f = fixture(t);
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=160x90:d=1',
+    '-threads', '1', '-c:v', 'mpeg4', '-y', f.file], { stdio: 'ignore' });
+  const ledger = path.join(f.root, 'data', 'library-mp4.json');
+  const rows = JSON.parse(fs.readFileSync(ledger, 'utf8'));
+  const stat = fs.statSync(f.file);
+  rows[0].fingerprint = { path: f.file, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };
+  rows[0].durationSeconds = 1;
+  fs.writeFileSync(ledger, JSON.stringify(rows));
+
+  const thumbnails = createMp4Thumbnails(f.root, f.config);
+  t.after(() => thumbnails.stop());
+  const [first, second] = await Promise.all([thumbnails.get(f.id), thumbnails.get(f.id)]);
+  assert.equal(first.readUInt16BE(0), 0xffd8, 'the generated preview is a JPEG');
+  assert.deepEqual(second, first);
+  assert.equal(fs.readdirSync(path.join(f.root, 'data', 'library-thumbnails')).length, 1);
+
+  fs.renameSync(f.file, f.file + '.moved');
+  assert.deepEqual(await thumbnails.get(f.id), first, 'the cached preview does not reopen the source');
+  fs.writeFileSync(ledger, '[]');
+  await assert.rejects(thumbnails.get(f.id), { statusCode: 404 });
 });
 
 test('the library player plays MP4 natively and resumes inside the file', async () => {
@@ -131,4 +156,46 @@ test('the library sits between recorded results and series in the menu', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'next-web/app.js'), 'utf8');
   assert.match(app, /name === 'library'[\s\S]*?renderLibraryPage\(page, query/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'next-web/index.html'), 'utf8'), /styles\/library\.css/);
+});
+
+test('MP4 registration preserves display metadata after removing the TS without retaining recording state', async t => {
+  const { extractMp4, registerMp4Batch, readLibrary } = require('../lib/library-mp4-import');
+  const { buildCatalog } = require('../lib/library-catalog');
+  const { root, config } = fixture(t);
+  const file = path.join(config.recordedDir, '作品 CS333[2026-12-03 0930].mp4');
+  fs.writeFileSync(file, 'video');
+  const start = Date.UTC(2026, 11, 3, 0, 30);
+  const channel = { id: 'atx', name: 'AT-X', sid: 333, type: 'CS', hasLogoData: true };
+  const metadata = { start, end: start + 1800000, fullTitle: '作品 #1', category: 'anime',
+    description: '概要', detail: '詳細', flags: ['新'] };
+  const ts = { ...metadata, channel, id: 'ts-id', recorded: '/private/ts.ts', ruleUid: 'rule',
+    savedTsAnalysis: { errors: 5 }, mirakurunDrop: { count: 8 }, recordedDurationSeconds: 1800 };
+  fs.writeFileSync(path.join(root, 'data', 'recorded.json'), JSON.stringify([ts]));
+  const receipt = await extractMp4(root, file, null, { now: Date.now() + 720000, probe: async () => 1380 });
+  const { results } = await registerMp4Batch(root, [receipt]);
+  assert.ok(results[0].libraryId, results[0].reason);
+  const row = readLibrary(root).find(item => item.id === results[0].libraryId);
+  assert.deepEqual(row.program, { ...metadata, channel: { id: 'atx', name: 'AT-X' } });
+  const [item] = buildCatalog(root, [], [], [row], []).files;
+  assert.equal(item.program.detail, '詳細');
+  assert.equal(item.channel, 'AT-X');
+  assert.equal(item.duration, 1380);
+  assert.equal(buildCatalog(root, [], [], [row], [], [channel]).files[0].hasLogoData, true);
+});
+
+test('the player keeps skip and pause keys on the timeline and offers 90 seconds without a named opening', async () => {
+  const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-shell.js'), 'utf8');
+  // The range input's own one-step arrows and ignored space must not take over the player's keys.
+  assert.match(shell, /const formControl = event\.target !== timeline && event\.target\.closest/);
+  assert.match(shell, /if \(timelineDragged\) focusWithoutScroll\(picture\);/);
+  const { FALLBACK_SKIP_SECONDS } = await import(pathToFileURL(path.join(__dirname, '..', 'next-web/lib/library-player.js')));
+  assert.equal(FALLBACK_SKIP_SECONDS, 90);
+  const icons = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-control-icons.js'), 'utf8');
+  for (const name of ['chapter-previous', 'chapter-next', 'skip-90']) assert.ok(icons.includes(`'${name}'`), name);
+});
+
+test('one click on the centre button toggles playback once', () => {
+  const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-shell.js'), 'utf8');
+  assert.match(shell, /if \(event === toggledBy\) return;/);
+  assert.match(shell, /event\.composedPath\(\)\.some\(node => node instanceof HTMLButtonElement\)/);
 });

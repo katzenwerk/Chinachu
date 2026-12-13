@@ -8,6 +8,15 @@
       "json"
     ]
   },
+  "/files": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "json"
+    ]
+  },
   "/detail": {
     "script": "library",
     "methods": [
@@ -17,6 +26,11 @@
       "json"
     ]
   },
+  "/:id/series": {
+    "script": "library",
+    "methods": ["get"],
+    "types": ["json"]
+  },
   "/:id/file": {
     "script": "library",
     "methods": [
@@ -24,6 +38,15 @@
     ],
     "types": [
       "mp4"
+    ]
+  },
+  "/:id/thumbnail": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "jpg"
     ]
   },
   "/:id/chapters": {

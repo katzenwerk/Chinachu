@@ -703,7 +703,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   const historyMenu = createRecordedContextMenu({
     async prepareItem(program) {
       const { detail, model, seriesContext } = await loadProgramActionContext(program.id);
-      return { ...program, key: model.eventKey, recordedId: String(program.id),
+      return { ...program, model, key: model.eventKey, recordedId: String(program.id),
         status: model.media.playable ? 'RECORDED' : null,
         recordingPathMissing: !model.media.playable || model.media.recordedId !== String(program.id),
         ruleUid: detail.program.ruleUid || detail.match?.reservationMeta?.ruleUid,

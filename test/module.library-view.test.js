@@ -79,6 +79,7 @@ test('library API accepts only its own query fields', async () => {
     let status;
     vm.runInNewContext(script, {
       request: { method, url, query },
+      libraryFiles: async input => { requests.push(['files', input]); return { files: [], folders: [] }; },
       seriesService: { request: async (command, input) => { requests.push([command, input]); return Buffer.from('{"ok":true}'); } },
       util: { log() {} },
       response: { head: code => { status = code; }, end: body => resolve({ status, body: String(body), requests }), error: code => resolve({ status: code, requests }) }
@@ -92,6 +93,30 @@ test('library API accepts only its own query fields', async () => {
   assert.equal((await call('/api/library.json', { id: 'tid:1' })).status, 400);
   assert.equal((await call('/api/library.json', { q: ['a', 'b'] })).status, 400);
   assert.equal((await call('/api/library.json', {}, 'POST')).status, 405);
+  const files = await call('/api/library/files.json', { view: 'folders', storage: 'default', kind: 'ts' });
+  assert.equal(files.status, 200);
+  assert.deepEqual(files.requests, [['files', { view: 'folders', storage: 'default', kind: 'ts' }]]);
+  const detail = await call('/api/library/files.json', { kind: 'mp4', id: 'mp4-a' });
+  assert.deepEqual(detail.requests, [['files', { kind: 'mp4', id: 'mp4-a' }]]);
+  assert.equal((await call('/api/library/files.json', { path: '/recorded' })).status, 400);
+});
+
+test('the thumbnail API returns the generated JPEG', async () => {
+  const script = fs.readFileSync(path.join(__dirname, '..', 'api/script-library.vm.js'), 'utf8');
+  const thumbnail = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const result = await new Promise(resolve => {
+    let headers;
+    vm.runInNewContext(script, {
+      request: { method: 'GET', type: 'jpg', param: { id: 'mp4-a' }, url: '/api/library/mp4-a/thumbnail.jpg' },
+      libraryMedia: { thumbnail: async id => { assert.equal(id, 'mp4-a'); return thumbnail; } },
+      util: { log() {} },
+      response: { writeHead: (status, value) => { headers = { status, ...value }; },
+        end: body => resolve({ headers, body }), error: status => resolve({ status }) }
+    });
+  });
+  assert.equal(result.headers.status, 200);
+  assert.equal(result.headers['Content-Type'], 'image/jpeg');
+  assert.deepEqual(result.body, thumbnail);
 });
 
 test('a file whose title is also in the drama dictionary is asked again as an animation title', () => {

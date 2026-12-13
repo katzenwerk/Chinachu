@@ -14,13 +14,14 @@ import { buildRecordedCardModels, createRecordedCard } from '../components/recor
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
+import { runProgramAction } from '../components/program-action-runner.js';
 import { subscribeMatchNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openRecordedFolderDialog } from '../components/recorded-folder-dialog.js';
 import { bindTsImportStart } from '../services/ts-folder-import-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
-import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } from '../services/series-event-model.js';
+import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext } from '../services/series-event-model.js';
 import { loadResource } from '../services/api-client.js';
 import { resolveRecordedStorage, resolveStorageFilter } from '../services/storage-model.js';
 
@@ -656,57 +657,12 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     });
   }
 
-  async function copyRecordedContextTitle(title) {
-    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(title);
-    const field = document.createElement('textarea');
-    field.value = title;
-    field.setAttribute('readonly', '');
-    field.style.position = 'fixed';
-    field.style.opacity = '0';
-    document.body.append(field);
-    field.select();
-    const copied = document.execCommand('copy');
-    field.remove();
-    if (!copied) throw new Error('クリップボードへのコピーに失敗しました');
-  }
-
+  // The shared recorded menu: what the detail dialog offers, plus filters.
   const contextMenu = createRecordedContextMenu({
     onAction(action, item) {
       if (!isActive()) return;
       if (action.startsWith('filter-')) return applyContextFilter(action, item);
-      if (action === 'series-view') {
-        const href = seriesEventHref(item.seriesContext, 'recordings');
-        if (href) window.location.hash = href;
-        return;
-      }
-      if (['series-change', 'series-episode', 'series-remove'].includes(action)) {
-        openProgramDetailDialog({
-          key: item.key,
-          id: item.recordedId,
-          initialAction: action,
-          onChanged: requestDynamicRefresh
-        });
-        return;
-      }
-      if (action === 'copy-title') {
-        const title = (typeof item?.fullTitle === 'string' && item.fullTitle.trim()) ||
-          (typeof item?.title === 'string' && item.title.trim()) || '';
-        if (!title) return;
-        void copyRecordedContextTitle(title).catch(showContextError);
-        return;
-      }
-      if (action === 'search-google' || action === 'search-wikipedia') {
-        const title = (typeof item?.title === 'string' && item.title.trim()) ||
-          (typeof item?.fullTitle === 'string' && item.fullTitle.trim()) || '';
-        if (!title) return;
-        const url = action === 'search-google'
-          ? `https://www.google.com/search?q=${encodeURIComponent(title)}`
-          : `https://ja.wikipedia.org/wiki/${encodeURIComponent(title)}`;
-        window.open(url, '_blank', 'noopener');
-        return;
-      }
       if (action === 'detail') return openContextDetail(item);
-      if (action === 'rule') return openContextDetail(item, action);
       if (action === 'play') {
         openRecordedPlaybackOverlay({
           channel: item.channel, detail: item.detail || item.description,
@@ -714,7 +670,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
           recordedId: item.recordedId, category: item.category,
           title: item.fullTitle || item.title || 'タイトル未取得'
         }).catch(showContextError);
-      } else if (action === 'download') {
+        return;
+      }
+      if (action === 'download') {
         // 通常の詳細画面と同じ録画ファイルAPI。HDDアクセスは利用者の操作時だけ。
         const link = document.createElement('a');
         link.href = `/api/recorded/${encodeURIComponent(item.recordedId)}/file.m2ts`;
@@ -723,7 +681,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         document.body.append(link);
         link.click();
         link.remove();
+        return;
       }
+      runProgramAction(action, item, { onChanged: requestDynamicRefresh, onError: showContextError });
     }
   });
 

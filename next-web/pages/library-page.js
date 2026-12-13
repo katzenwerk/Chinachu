@@ -1,15 +1,15 @@
-// Library: what can be watched now, TS recordings and MP4 files, by work and
-// episode. Display only: files are registered by the file import.
-import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
-
-const FILTERS = new Set(['owned', 'all']);
-const UNCLASSIFIED = 'library:unclassified';
-const LINK_LABELS = { 'folder-consensus': '同じフォルダから推定', folder: 'フォルダ名から判定',
-  'filename-anime': 'アニメとして判定', 'folder-anime': 'フォルダ名からアニメとして判定' };
-
-const dateTimeFormatter = new Intl.DateTimeFormat('ja-JP', {
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-});
+import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
+import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
+import { createActionContextMenu } from '../components/action-context-menu.js';
+import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
+import { createRecordedCard } from '../components/recorded-card.js';
+import { createReservationListRow } from '../components/reservation-list-row.js';
+import { playLibraryFile, downloadLibraryFile } from '../services/library-playback.js';
+import { loadProgramActionContext, programActionLabel } from '../services/program-actions.js';
+import { buildMp4DetailModel } from '../services/program-detail-model.js';
+import { formatRecordedCardDateTime, formatRecordedCardDuration, formatRecordedListDateTime, formatRecordedListDuration,
+  recordedChannelLogoUrl } from '../services/recorded-display.js';
+import { subscribeMatchNotifications, subscribeRecordedNotifications, subscribeScheduleNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -18,228 +18,354 @@ function element(tag, className, text) {
   return node;
 }
 
-function dateTime(value) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? dateTimeFormatter.format(new Date(number)) : '';
-}
-
-export function formatDuration(seconds) {
-  const total = Math.round(Number(seconds));
-  if (!Number.isFinite(total) || total <= 0) return '';
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor(total % 3600 / 60);
-  return hours ? `${hours}時間${minutes}分` : `${Math.max(1, minutes)}分`;
-}
-
-export function libraryHref({ id = null, filter = 'owned' } = {}) {
-  const query = new URLSearchParams();
-  if (id) query.set('id', id);
-  if (filter !== 'owned') query.set('filter', filter);
-  return '#library' + (query.size ? '?' + query : '');
-}
-
-async function getJson(url, signal) {
-  const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error?.message || `ライブラリを読み込めませんでした（HTTP ${response.status}）。`);
-  return body;
-}
-
-export function workMeta(work) {
-  const parts = [];
-  const year = Number(work.firstYear);
-  if (Number.isInteger(year) && year > 0) parts.push(`${year}年`);
-  parts.push(`${work.counts.episodes}話`);
-  const files = [work.counts.ts ? `TS ${work.counts.ts}` : '', work.counts.mp4 ? `MP4 ${work.counts.mp4}` : ''].filter(Boolean);
-  if (files.length) parts.push(files.join(' / '));
-  return parts.join(' · ');
-}
-
-function workCard(work, filter) {
-  const card = element('a', 'library-work');
-  card.href = libraryHref({ id: work.id, filter });
-  const picture = element('div', 'library-work-picture');
-  if (work.thumbnailUrl) {
-    const image = element('img');
-    image.src = work.thumbnailUrl;
-    image.alt = '';
-    image.loading = 'lazy';
-    image.addEventListener('error', () => image.remove());
-    picture.append(image);
-  } else {
-    picture.append(element('span', 'library-work-initial', work.id === UNCLASSIFIED ? '？' : String(work.title || '').slice(0, 1)));
+function libraryHref({ view, storage, folder, kind, q }) {
+  const params = new URLSearchParams();
+  if (view === 'folders') {
+    params.set('view', view);
+    if (storage) params.set('storage', storage);
+    if (folder) params.set('folder', folder);
   }
-  const body = element('div', 'library-work-body');
-  body.append(element('strong', 'library-work-title', work.title), element('span', 'library-work-meta', workMeta(work)));
-  if (work.counts.mp4 && !work.counts.ts) body.append(element('span', 'library-badge', 'MP4のみ'));
-  card.append(picture, body);
-  return card;
+  if (kind && kind !== 'all') params.set('kind', kind);
+  if (q) params.set('q', q);
+  return '#library' + (params.size ? '?' + params : '');
 }
 
-function fileButton(file, episode, work) {
-  const button = element('button', 'library-file is-' + file.kind);
-  button.type = 'button';
-  const kind = element('span', 'library-file-kind', file.kind === 'ts' ? 'TS' : 'MP4');
-  const detail = element('span', 'library-file-detail');
-  const parts = file.kind === 'ts'
-    ? [file.channelName, dateTime(file.start), formatDuration(file.durationSeconds)]
-    : [file.name, formatDuration(file.durationSeconds)];
-  detail.textContent = parts.filter(Boolean).join('　');
-  button.append(kind, detail);
-  const note = LINK_LABELS[file.linkSource];
-  if (note) {
-    button.append(element('span', 'library-file-note', note));
-    button.title = note + '（ファイル名・フォルダ名からの推定です）';
+function link(label, href, className) {
+  const node = element('a', className, label);
+  node.href = href;
+  return node;
+}
+
+function icon(name) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  node.setAttribute('class', 'icon');
+  node.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(node.namespaceURI, 'use');
+  use.setAttribute('href', '#icon-' + name);
+  node.append(use);
+  return node;
+}
+
+async function playFile(file, feedback) {
+  feedback.textContent = '';
+  try {
+    await playLibraryFile(file);
+    return true;
+  } catch (error) {
+    feedback.textContent = error.message;
+    return false;
   }
-  const title = [work.id === UNCLASSIFIED ? '' : work.title, episode.label, episode.subtitle ? `「${episode.subtitle}」` : '']
-    .filter(Boolean).join(' ');
-  button.setAttribute('aria-label', `${title} を${file.kind === 'ts' ? 'TS' : 'MP4'}で再生`);
-  button.addEventListener('click', async () => {
-    try {
-      if (file.kind === 'ts') {
-        await openRecordedPlaybackOverlay({ playable: true, recordedId: file.recordedId, title, channelName: file.channelName || '' });
-      } else {
-        const { openLibraryPlayer } = await import('../lib/library-player.js');
-        openLibraryPlayer({ id: file.id, title: title || file.name, detail: file.name });
-      }
-    } catch (error) {
-      window.alert(error.message);
-    }
-  });
-  return button;
 }
 
-function episodeRow(episode, work) {
-  const row = element('li', 'library-episode' + (episode.files.length ? '' : ' is-empty'));
-  const heading = element('div', 'library-episode-heading');
-  heading.append(element('strong', 'library-episode-label', episode.label));
-  if (episode.subtitle) heading.append(element('span', 'library-episode-subtitle', episode.subtitle));
-  row.append(heading);
-  if (episode.files.length) {
-    const files = element('div', 'library-files');
-    for (const file of episode.files) files.append(fileButton(file, episode, work));
-    row.append(files);
-  } else {
-    row.append(element('span', 'library-episode-missing', '未所持'));
-  }
-  return row;
+function fileLocation(file) {
+  return [file.storageName, file.folder].filter(Boolean).join(' / ');
 }
 
-function filterSelect(filter, onChange) {
-  const select = element('select', 'library-filter');
-  select.setAttribute('aria-label', '表示する話');
-  select.add(new Option('所持のみ', 'owned'));
-  select.add(new Option('未所持の話も表示', 'all'));
-  select.value = filter;
-  select.addEventListener('change', () => onChange(select.value));
-  return select;
+function fileModel(file) {
+  const ts = file.kind === 'ts';
+  const stamp = ts ? file.start : file.recordedAt ?? file.start ?? file.createdAt ?? file.modifiedAt;
+  const timing = { withEnd: ts };
+  const fallback = ts ? file.channel || '放送局未取得' : 'mp4';
+  const channelLogoUrl = recordedChannelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData }) || file.channelLogoUrl || null;
+  const channelName = channelLogoUrl ? file.channel || fallback : fallback;
+  return {
+    key: `${file.kind}:${file.id}`, recordedId: ts ? file.id : null,
+    title: file.title, displayTitle: file.title, file,
+    fileState: 'normal', playable: true, detailUrl: null,
+    channelName, compactChannelName: ts || channelLogoUrl ? channelName : '', channelFallbackText: fallback,
+    channelTooltip: channelName, channelLogoUrl,
+    thumbnailUrl: file.thumbnailUrl || null,
+    ...formatRecordedListDateTime(stamp, file.end, timing),
+    broadcastText: formatRecordedCardDateTime(stamp, file.end, timing),
+    durationText: formatRecordedCardDuration(file.duration), durationLabel: ts ? '実録画時間' : '再生時間',
+    category: [file.category, formatRecordedListDuration(file.duration, ts ? '実録画' : '再生'),
+      fileLocation(file)].filter(Boolean).join(' · '),
+    tags: [], storageTag: null, storageNotice: null
+  };
 }
 
-export function renderLibraryPage(container, query = new URLSearchParams(), options = {}) {
-  const setHeaderActions = typeof options.setHeaderActions === 'function' ? options.setHeaderActions : () => {};
-  const controller = new AbortController();
-  const filter = FILTERS.has(query.get('filter')) ? query.get('filter') : 'owned';
-  const id = query.get('id');
-  let searchValue = query.get('search') || '';
-  let page = 1;
-  let searchTimer = null;
-  let sequence = 0;
-  container.className = 'library-page';
+function folderItem(folder, state, layout) {
+  const href = libraryHref({ ...state, ...folder });
+  const item = link('', href, layout === 'card' ? 'recorded-card library-folder-card' : 'library-row library-folder-row');
+  const picture = element('span', 'library-folder-icon');
+  picture.append(icon(folder.folder ? 'folder' : 'storage'));
+  item.append(picture, element('strong', 'library-folder-name', folder.name),
+    element('span', 'library-row-secondary', folder.count + 'ファイル'));
+  return item;
+}
 
-  const go = next => { window.location.hash = libraryHref({ id, filter, ...next }); };
-  const toolbar = element('div', 'series-header-toolbar library-header-toolbar');
-  const secondary = element('div', 'series-header-secondary');
-  secondary.append(filterSelect(filter, value => go({ filter: value })));
-  if (!id) {
-    const label = element('label', 'series-header-search');
-    const search = element('input');
-    search.type = 'search';
-    search.value = searchValue;
-    search.placeholder = '作品名を検索';
-    search.setAttribute('aria-label', '作品名を検索');
-    search.autocomplete = 'off';
-    search.addEventListener('input', () => {
-      window.clearTimeout(searchTimer);
-      searchTimer = window.setTimeout(() => {
-        searchValue = search.value;
-        page = 1;
-        void loadList(false);
-      }, 250);
+function readLayout(view) {
+  const fallback = view === 'folders' ? 'card' : 'list';
+  try {
+    const saved = localStorage.getItem('chinachu.next.library.' + view);
+    return ['list', 'card'].includes(saved) ? saved : fallback;
+  } catch { return fallback; }
+}
+
+function layoutControls(current, onChange) {
+  const controls = element('div', 'recorded-view-switch');
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', '表示形式');
+  for (const [value, label, symbol] of [['list', 'リスト表示', 'view-list'], ['card', 'カード表示', 'view-card']]) {
+    const button = element('button');
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(current === value));
+    button.append(icon(symbol));
+    button.addEventListener('click', () => {
+      for (const child of controls.children) child.setAttribute('aria-pressed', String(child === button));
+      onChange(value);
     });
-    label.append(search);
-    secondary.append(label);
+    controls.append(button);
   }
-  toolbar.append(secondary);
+  return controls;
+}
+
+export function renderLibraryPage(container, query = new URLSearchParams(), { setHeaderActions = () => {} } = {}) {
+  const oldWork = query.get('id');
+  if (oldWork && oldWork !== 'library:unclassified') {
+    window.location.replace('#series?id=' + encodeURIComponent(oldWork.replace(/^tid:/u, 'syobocal:')));
+    return () => {};
+  }
+  const view = query.get('view') === 'folders' ? 'folders' : 'files';
+  const state = { view, storage: query.get('storage') || '', folder: query.get('folder') || '',
+    kind: ['ts', 'mp4'].includes(query.get('kind')) ? query.get('kind') : 'all', q: query.get('q') || '' };
+  let layout = readLayout(view);
+  let request;
+  let searchTimer;
+  let refreshTimer;
+  let page = 1;
+  let data = null;
+  let loadedFiles = [];
+  let cards = [];
+
+  container.className = 'library-page';
+  const toolbar = element('div', 'series-header-toolbar library-header-toolbar');
+  const modes = element('nav', 'series-tabs');
+  modes.setAttribute('aria-label', 'ライブラリの表示対象');
+  const secondary = element('div', 'series-header-secondary');
+  const searchLabel = element('label', 'series-header-search');
+  const search = element('input');
+  search.type = 'search';
+  search.placeholder = '番組名・ファイル名・フォルダ名を検索';
+  search.setAttribute('aria-label', search.placeholder);
+  search.value = state.q;
+  search.autocomplete = 'off';
+  searchLabel.append(search);
+  const filter = element('select', 'library-filter');
+  filter.setAttribute('aria-label', 'ファイル形式');
+  for (const [id, label] of [['all', 'すべての形式'], ['ts', 'TS'], ['mp4', 'MP4']]) filter.add(new Option(label, id));
+  filter.value = state.kind;
+  secondary.append(filter, searchLabel);
+  toolbar.append(modes, secondary);
+
+  const heading = document.querySelector('.header-heading');
+  const controls = layoutControls(layout, value => {
+    layout = value;
+    try { localStorage.setItem('chinachu.next.library.' + view, value); } catch {}
+    render();
+  });
+  if (heading) heading.append(controls);
+  else secondary.prepend(controls);
   setHeaderActions(toolbar);
 
-  const status = element('p', 'library-status', '読み込み中…');
-  status.setAttribute('role', 'status');
-  container.replaceChildren(status);
-
-  async function loadList(append) {
-    const request = ++sequence;
-    const params = new URLSearchParams({ filter, page: String(page) });
-    if (searchValue) params.set('q', searchValue);
+  const crumbs = element('nav', 'library-crumbs');
+  crumbs.setAttribute('aria-label', '保存先の階層');
+  crumbs.hidden = true;
+  const summary = element('p', 'library-summary');
+  summary.setAttribute('role', 'status');
+  const feedback = element('p', 'recorded-results-feedback library-feedback');
+  feedback.setAttribute('role', 'alert');
+  const entries = element('section');
+  entries.setAttribute('aria-label', 'ファイルとフォルダ');
+  const filesByEntry = new WeakMap();
+  let detailDialog;
+  const openDetail = (file, item) => {
+    detailDialog?.close();
+    detailDialog = file.kind === 'ts'
+      ? openProgramDetailDialog({ id: file.id, onChanged: refresh })
+      : openProgramDetailDialog({ libraryFile: file, mp4Context: item || mp4Actions.prepare(file),
+        onMp4SeriesAction: mp4Actions.handle });
+  };
+  const mp4Actions = createMp4SeriesActions({
+    onChanged: refresh, refresh, onError: error => { feedback.textContent = error.message; }
+  });
+  // The menu lists what the detail dialog offers for the same file, from the shared action list.
+  const showError = error => { feedback.textContent = String(error?.message || error); };
+  async function prepareMenuItem(file) {
+    if (file.kind === 'mp4') {
+      const mp4 = await mp4Actions.prepare(file);
+      return { file, mp4, model: buildMp4DetailModel(mp4.file, mp4) };
+    }
     try {
-      const data = await getJson('/api/library.json?' + params, controller.signal);
-      if (request !== sequence) return;
-      let grid = container.querySelector('.library-works');
-      if (!append || !grid) {
-        grid = element('div', 'library-works');
-        const total = element('p', 'library-summary', data.pagination.total
-          ? `${data.pagination.total}作品` : searchValue ? '一致する作品はありません。' : 'ライブラリは空です。ファイル取り込みでTS・MP4を登録できます。');
-        container.replaceChildren(total, grid);
-      }
-      container.querySelector('.library-more')?.remove();
-      for (const work of data.works) grid.append(workCard(work, filter));
-      if (data.pagination.hasMore) {
-        const more = element('button', 'button library-more', 'さらに表示');
-        more.type = 'button';
-        more.addEventListener('click', () => {
-          page++;
-          void loadList(true);
-        });
-        container.append(more);
-      }
+      const { model, seriesContext } = await loadProgramActionContext(file.id);
+      return { file, model, seriesContext, recordedId: file.id };
     } catch (error) {
-      if (error.name === 'AbortError' || request !== sequence) return;
-      status.textContent = error.message;
-      container.replaceChildren(status);
+      // Without the recording's details only the file itself can be used.
+      showError(error);
+      return { file, model: null, recordedId: file.id };
+    }
+  }
+  function menuItems(item) {
+    if (item.model) return programMenuItems(item);
+    return [...['play', 'download'].map(action => ({ action, label: programActionLabel(action), group: 'primary' })),
+      { action: 'detail', label: '詳細', group: 'manage' }];
+  }
+  const contextMenu = createActionContextMenu({
+    label: 'ファイルの操作',
+    prepareItem: prepareMenuItem,
+    itemsFor: menuItems,
+    onAction(action, item) {
+      const { file } = item;
+      if (action === 'detail') return openDetail(file, item.mp4);
+      if (action === 'play') return void playFile(file, feedback);
+      if (action === 'download') return downloadLibraryFile(file);
+      runProgramAction(action, item, { onChanged: refresh, onMp4SeriesAction: mp4Actions.handle, onError: showError });
+    }
+  });
+  const contextFile = event => filesByEntry.get(event.target.closest?.('.reservation-list-row, .recorded-card'));
+  entries.addEventListener('contextmenu', event => {
+    const file = contextFile(event);
+    if (!file) return;
+    event.preventDefault();
+    contextMenu.open(file, { x: event.clientX, y: event.clientY });
+  });
+  entries.addEventListener('keydown', event => {
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+    const file = contextFile(event);
+    if (!file) return;
+    event.preventDefault();
+    const rect = event.target.getBoundingClientRect();
+    contextMenu.open(file, { x: rect.left + 16, y: rect.top + 16 });
+  });
+  const more = element('button', 'button library-more', 'もっと見る');
+  more.type = 'button';
+  more.hidden = true;
+  container.replaceChildren(crumbs, summary, feedback, entries, more);
+
+  function updateNavigation() {
+    modes.replaceChildren(...[['files', 'ファイル'], ['folders', 'フォルダ']].map(([value, label]) => {
+      const item = link(label, libraryHref(value === view ? state : { ...state, view: value, storage: '', folder: '' }));
+      if (value === view) item.setAttribute('aria-current', 'page');
+      return item;
+    }));
+    crumbs.hidden = view !== 'folders' || !data?.storage;
+    crumbs.replaceChildren();
+    if (crumbs.hidden) return;
+    const parts = state.folder.split('/').filter(Boolean);
+    const trail = [
+      ['保存先', { storage: '', folder: '' }],
+      [data.storage.name, { folder: '' }],
+      ...parts.map((name, index) => [name, { folder: parts.slice(0, index + 1).join('/') }])
+    ];
+    trail.forEach(([name, location], index) => {
+      if (index) crumbs.append(element('span', 'library-crumb-divider', '›'));
+      if (index === trail.length - 1) {
+        const current = element('span', '', name);
+        current.setAttribute('aria-current', 'location');
+        crumbs.append(current);
+      } else crumbs.append(link(name, libraryHref({ ...state, ...location })));
+    });
+  }
+
+  function render() {
+    updateNavigation();
+    if (!data) return;
+    summary.textContent = data.storage ? data.folders.length + 'フォルダ · ' + data.total + 'ファイル' : data.total + 'ファイル';
+    cards.forEach(card => card.dispose());
+    cards = [];
+    entries.className = layout === 'card' ? 'recorded-results-card-grid library-grid' : 'reservation-list library-list';
+    const children = data.folders.map(folder => folderItem(folder, state, layout));
+    for (const file of loadedFiles) {
+      const model = fileModel(file);
+      let entry;
+      if (layout === 'card') {
+        const card = createRecordedCard(model, { detailButton: true, onWatch: () => playFile(file, feedback),
+          onOpenDetail: () => openDetail(file) });
+        cards.push(card);
+        entry = card.element;
+      } else {
+        entry = createReservationListRow(model, { compactMobile: true, onOpenDetail: () => openDetail(file) });
+      }
+      filesByEntry.set(entry, file);
+      children.push(entry);
+    }
+    if (children.length === 0) children.push(element('p', 'reserves-message library-empty',
+      state.q || state.kind !== 'all' ? '条件に一致するファイルはありません。' : '登録されたファイルはありません。'));
+    entries.replaceChildren(...children);
+    more.hidden = !data.hasMore;
+  }
+
+  async function load(nextPage = 1) {
+    request?.abort();
+    const current = new AbortController();
+    request = current;
+    more.disabled = true;
+    feedback.textContent = '';
+    if (!data) summary.textContent = 'ファイルを読み込んでいます…';
+    const params = new URLSearchParams({ ...state, page: String(nextPage) });
+    try {
+      const response = await fetch('/api/library/files.json?' + params, { cache: 'no-store', signal: current.signal });
+      const body = await response.json().catch(() => null);
+      if (current.signal.aborted) return;
+      if (!response.ok || !Array.isArray(body?.files) || !Array.isArray(body?.folders)) {
+        throw new Error(body?.error?.message || 'ファイル一覧を取得できませんでした。');
+      }
+      page = nextPage;
+      data = body;
+      if (page === 1) loadedFiles = [];
+      const seen = new Set(loadedFiles.map(file => file.kind + ':' + file.id));
+      loadedFiles.push(...body.files.filter(file => !seen.has(file.kind + ':' + file.id)));
+      render();
+    } catch (error) {
+      if (current.signal.aborted) return;
+      if (!data) summary.textContent = '';
+      feedback.textContent = error.message;
+      const retry = element('button', 'button', '再試行');
+      retry.type = 'button';
+      retry.addEventListener('click', () => void load(nextPage));
+      feedback.append(' ', retry);
+    } finally {
+      if (!current.signal.aborted) more.disabled = false;
     }
   }
 
-  async function loadDetail() {
-    try {
-      const data = await getJson('/api/library/detail.json?' + new URLSearchParams({ id, filter }), controller.signal);
-      const back = element('a', 'library-back', '← ライブラリ');
-      back.href = libraryHref({ filter });
-      if (!data.work) {
-        container.replaceChildren(back, element('p', 'library-status', 'この作品はライブラリにありません。'));
-        return;
-      }
-      const work = data.work;
-      const header = element('header', 'library-detail-header');
-      header.append(element('h2', 'library-detail-title', work.title), element('span', 'library-work-meta', workMeta(work)));
-      if (work.tid != null) {
-        const series = element('a', 'library-series-link', 'シリーズで見る');
-        series.href = '#series?id=' + encodeURIComponent(work.id);
-        if (!work.libraryOnly) header.append(series);
-      }
-      const list = element('ol', 'library-episodes');
-      for (const episode of work.episodes) list.append(episodeRow(episode, work));
-      container.replaceChildren(back, header, work.episodes.length ? list : element('p', 'library-status', '所持している話はありません。'));
-    } catch (error) {
-      if (error.name === 'AbortError') return;
-      status.textContent = error.message;
-      container.replaceChildren(status);
-    }
+  function updateQuery() {
+    state.q = search.value.trim();
+    state.kind = filter.value;
+    history.replaceState(history.state, '', libraryHref(state));
+    void load();
   }
 
-  if (id) void loadDetail();
-  else void loadList(false);
+  search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(updateQuery, 280);
+  });
+  filter.addEventListener('change', () => {
+    clearTimeout(searchTimer);
+    updateQuery();
+  });
+  more.addEventListener('click', () => void load(page + 1));
+
+  function refresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => void load(), 280);
+  }
+  const unsubscribe = [subscribeRecordedNotifications(refresh), subscribeMatchNotifications(refresh),
+    subscribeScheduleNotifications(refresh), subscribeSeriesNotifications(refresh)];
+  updateNavigation();
+  void load();
 
   return () => {
-    controller.abort();
-    window.clearTimeout(searchTimer);
+    request?.abort();
+    detailDialog?.close();
+    mp4Actions.dispose();
+    contextMenu.destroy();
+    cards.forEach(card => card.dispose());
+    clearTimeout(searchTimer);
+    clearTimeout(refreshTimer);
+    unsubscribe.forEach(dispose => dispose());
+    controls.remove();
   };
 }
