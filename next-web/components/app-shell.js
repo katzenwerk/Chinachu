@@ -12,6 +12,7 @@ const sprite = `
     <symbol id="icon-guide" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v16m8-16v16"/></symbol>
     <symbol id="icon-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
     <symbol id="icon-film" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18m10-18v18M3 8h4m-4 8h4m10-8h4m-4 8h4"/></symbol>
+    <symbol id="icon-library" viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM15.5 5.2l3.8-1 3.2 15.6-3.8 1z"/></symbol>
     <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
     <symbol id="icon-rule" viewBox="0 0 24 24"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></symbol>
     <symbol id="icon-tasks" viewBox="0 0 24 24"><path d="M3.5 5.5l1.5 1.5 2.5-2.5M3.5 11.5l1.5 1.5 2.5-2.5M3.5 17.5l1.5 1.5 2.5-2.5M11 6h9M11 12h9M11 18h9"/></symbol>
@@ -38,6 +39,7 @@ const primaryItems = [
   ['reserves', 'calendar', '予約一覧'],
   ['conflicts', 'status', 'タイムライン'],
   ['recorded', 'film', '録画結果'],
+  ['library', 'library', 'ライブラリ'],
   ['series', 'film', 'シリーズ']
 ];
 const adminItems = [
@@ -1084,7 +1086,7 @@ export function createAppShell(root) {
       const taskLabel = open.length ? `後処理タスク ${count}件${held ? '（全体停止中）' : running ? '（実行中）' : '（待機中）'}` : '後処理タスクなし';
       taskIcon.title = taskLabel;
       taskIcon.setAttribute('aria-label', taskLabel);
-      const names = { match: 'match更新', ffprobe: '録画時間', thumbnail: 'サムネイル', ts: 'TS解析', 'folder-import': 'TS取り込み', rename: '名前整理' };
+      const names = { match: 'match更新', ffprobe: '録画時間', thumbnail: 'サムネイル', ts: 'TS解析', 'folder-import': 'ファイル取り込み', rename: '名前整理' };
       taskTotals.textContent = open.length
         ? open.map(row => `${names[row.type] || row.type} ${Number.isFinite(row.remaining) ? row.remaining + '件' : ''}${row.state === 'running' ? '（実行中）' : row.state === 'held' ? '（停止中）' : ''}`).join(' / ')
         : '待っているタスクはありません。';

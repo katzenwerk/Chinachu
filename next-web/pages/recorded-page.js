@@ -139,7 +139,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
             </div>
 	            <button class="button recorded-results-organize" type="button">振り分け</button>
 	            <button class="button recorded-results-cleaner" type="button">台帳整理</button>
-            <button class="button recorded-results-ts-import" data-ts-folder-import type="button">TS取り込み</button>
+            <button class="button recorded-results-ts-import" data-ts-folder-import type="button">ファイル取り込み</button>
             <span class="reserves-count" aria-label="録画結果件数">--</span>
           </div>
           <p class="reserves-jump-feedback recorded-results-action-feedback" role="status" hidden></p>

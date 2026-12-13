@@ -19,6 +19,8 @@
 .cleaner-dialog-body { flex: 1 1 auto; min-height: 0; padding: 20px; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: auto; scrollbar-color: var(--muted) var(--panel-subtle); }
 .cleaner-dialog-body::-webkit-scrollbar { width: 12px; }
 .cleaner-dialog-body::-webkit-scrollbar-track { background: var(--panel-subtle); }
+.ts-import-kinds { display: grid; gap: 6px; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ts-import-kinds label { display: flex; gap: 8px; align-items: center; }
 .cleaner-dialog-body::-webkit-scrollbar-thumb { border: 3px solid var(--panel-subtle); border-radius: 999px; background: var(--muted); }
 .cleaner-dialog-body > :first-child { margin-top: 0; }
 .cleaner-dialog-body > :last-child { margin-bottom: 0; }

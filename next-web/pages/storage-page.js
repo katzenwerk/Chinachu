@@ -74,7 +74,7 @@ export function renderStoragePage(container) {
         <div class="storage-grid" id="storage-grid"></div>
         <p class="storage-page-note">空き容量は録画中に自動更新されます。録画中以外は、休止中のHDDを起動させないため、概算値を表示しています。<BR>最新の空き容量を確認する場合は、各カード右上の更新ボタンを押してください。※手動更新により、休止中のHDDが起動する場合があります。</p>
         <div class="storage-management-row"><p>録画台帳と登録録画フォルダの所在を明示操作で照合します。</p><button class="button" data-open-cleaner type="button">台帳整理</button></div>
-        <div class="storage-management-row"><button class="button" data-ts-folder-import type="button">TS取り込み</button></div>
+        <div class="storage-management-row"><button class="button" data-ts-folder-import type="button">ファイル取り込み</button></div>
         <p class="storage-refresh-feedback" data-ts-import-feedback role="status" hidden></p>
         <p class="storage-page-note" data-unassigned hidden></p>
         <p class="storage-refresh-feedback" data-storage-refresh-feedback role="status" ${feedback ? '' : 'hidden'}></p>`;

@@ -97,6 +97,7 @@ const storageRuntimeState = require('./lib/storage-runtime-state');
 const storageRefreshIpc = require('./lib/storage-refresh-ipc');
 const recordedThumbnail = require('./lib/recorded-thumbnail');
 const recordedMaintenanceFiles = require('./lib/recorded-maintenance-files');
+const libraryMedia = require('./lib/library-media');
 const savedTsAnalysis = require('./lib/saved-ts-analysis');
 const recordingHistoryCsv = require('./lib/recording-history-csv');
 const matchDetailResolver = require('./lib/match-detail-resolver');
@@ -1264,6 +1265,7 @@ function httpServerMain(req, res, query) {
 				},
 				recordedThumbnail: recordedThumbnail,
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
+				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4, chapters: libraryMedia.readChapters },
 					matchDetailResolver: matchDetailResolver,
 					seriesService: seriesService,
 					matchDeletionHistory: matchDeletionHistory,

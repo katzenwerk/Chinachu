@@ -8,7 +8,7 @@ const TYPES = [
   ['ffprobe', 'ffprobe'],
   ['thumbnail', 'サムネイル'],
   ['ts', 'TS解析'],
-  ['folder-import', 'TS取り込み'],
+  ['folder-import', 'ファイル取り込み'],
   ['rename', 'ファイル一括リネーム']
 ];
 
@@ -100,7 +100,7 @@ function importControls(task, details) {
     } else {
       // Only journals from the retired per-folder import stop at approval; bulk imports register without review.
       if (!task.all && task.phase === 'approval') {
-        details.append(node('p', 'postprocess-muted', '旧方式で開始したタスクです。停止してタスクを終了し、TS取り込みをやり直してください。'));
+        details.append(node('p', 'postprocess-muted', '旧方式で開始したタスクです。停止してタスクを終了し、ファイル取り込みをやり直してください。'));
       }
       actions.append(actionButton('pause', '停止', task.id));
     }

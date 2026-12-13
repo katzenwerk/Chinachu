@@ -158,6 +158,7 @@ function importStartButton(fetch) {
     createElement() {
       const controls = new Map(['[data-start]', '[data-cancel]', '[data-feedback]'].map(selector => [selector, element()]));
       dialog = { ...element(), setAttribute() {}, querySelector: selector => controls.get(selector), showModal() {},
+        querySelectorAll: () => (fetch.kinds ?? ['ts']).map(value => ({ value })),
         remove() {}, close() { this.handlers.close(); } };
       return dialog;
     }
@@ -1323,7 +1324,7 @@ test('both WUI entries share one confirmation and the task table preserves contr
   for (const page of ['storage', 'recorded']) {
     const code = source('next-web/pages/' + page + '-page.js');
     assert.match(code, /bindTsImportStart\(.*querySelector\('\[data-ts-folder-import\]'\)/);
-    assert.match(code, /data-ts-folder-import type="button">TS取り込み<\/button>/);
+    assert.match(code, /data-ts-folder-import type="button">ファイル取り込み<\/button>/);
   }
   const monitor = source('next-web/pages/postprocess-page.js');
   const extract = (first, next) => monitor.slice(monitor.indexOf(first), monitor.indexOf(next, monitor.indexOf(first)));
@@ -1336,7 +1337,7 @@ test('both WUI entries share one confirmation and the task table preserves contr
   const submissions = [];
   const context = vm.createContext({
     node: (tag, _cls, value) => new Element(tag, value),
-    typeName: type => ({ 'folder-import': 'TS取り込み', rename: 'ファイル一括リネーム' })[type] || type,
+    typeName: type => ({ 'folder-import': 'ファイル取り込み', rename: 'ファイル一括リネーム' })[type] || type,
     number: value => Number(value) || 0,
     status: (_type, label) => label,
     empty: label => label,
@@ -1368,7 +1369,7 @@ test('both WUI entries share one confirmation and the task table preserves contr
 
   const scan = { id: 'all', all: true, phase: 'scan', scanFailures: 2 };
   const scanning = context.renderTasks({ queues: [{ ...importRow, remaining: null, note: '録画優先・候補収集' }], folderImport: scan }).rows[0];
-  assert.equal(scanning[0], 'TS取り込み');
+  assert.equal(scanning[0], 'ファイル取り込み');
   assert.equal(scanning[1], '待機中');
   assert.equal(scanning[2], '—');
   assert.ok(descendants(scanning[3]).some(element => element.value === '到達不能 2箇所'));
@@ -1570,4 +1571,74 @@ test('ending a paused folder import refreshes MATCH only for saved rows still mi
       assert.deepEqual(actions, actionsBeforeEnd, 'no more files are registered or analyzed by the ended task');
     });
   }
+});
+
+test('the file import registers TS as recordings and MP4 only in the library', { timeout: 30000 }, async t => {
+  const f = fixture(t);
+  const dir = path.dirname(f.input);
+  const series = path.join(dir, '魔法騎士レイアース');
+  fs.mkdirSync(series);
+  const settled = path.join(series, '魔法騎士レイアース #01 BS4[2026-10-07 2330].mp4');
+  const writing = path.join(series, '魔法騎士レイアース #02.mp4');
+  childProcess.execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=64x36:d=1', '-c:v', 'mpeg4', '-y', settled]);
+  fs.copyFileSync(settled, writing);
+  const hourAgo = new Date(Date.now() - 3600000);
+  fs.utimesSync(settled, hourAgo, hourAgo);
+
+  const operation = operatorFixture(t, f);
+  const actions = [];
+  operation.context.onWorkerAction = input => actions.push(input);
+  const status = () => operation.maintenance.folderImportStatus();
+  async function until(predicate) {
+    const deadline = Date.now() + 15000;
+    while (!predicate() && Date.now() < deadline) {
+      await operation.turn();
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.ok(predicate(), `unexpected phase ${status().phase}`);
+  }
+
+  const submissions = [];
+  const fetch = async (_url, { body }) => {
+    const input = JSON.parse(body);
+    submissions.push(input);
+    const response = await postImport(input, ipc => operation.maintenance.request({ action: ipc.maintenanceAction, kinds: ipc.kinds }));
+    assert.equal(response.status, 202);
+    return { ok: true, json: async () => response.body };
+  };
+  fetch.kinds = ['ts', 'mp4'];
+  const entry = importStartButton(fetch);
+  entry.click();
+  await entry.confirm();
+  assert.deepEqual(submissions, [{ action: 'start-all', kinds: ['ts', 'mp4'] }]);
+  await until(() => status().phase === 'complete');
+
+  const recorded = f.read('recorded');
+  assert.deepEqual(recorded.map(row => row.recorded), [f.input], 'MP4 never enters recorded.json');
+  const library = store.readArray(path.join(f.root, 'data', 'library-mp4.json'));
+  assert.equal(library.length, 1);
+  assert.equal(library[0].path, settled);
+  assert.ok(library[0].durationSeconds > 0);
+  assert.equal(library[0].name.title, '魔法騎士レイアース');
+  assert.equal(library[0].name.episode, 1);
+  assert.equal(library[0].name.channelCode, 'BS4');
+  assert.equal(status().libraryRegistered, 1);
+  assert.equal(status().held, 1, 'a file written in the last ten minutes waits');
+  assert.ok(status().reasons.some(({ reason }) => reason.includes('書き込み中')));
+  assert.ok(actions.some(input => input.action === 'import-candidates' && input.kinds?.includes('mp4')));
+  assert.ok(actions.filter(input => input.action === 'import-extract').every(input => !input.filename.endsWith('.mp4')));
+  assert.ok(operation.completedTasks.some(([type, , , , , note]) => type === 'folder-import' && note.includes('ライブラリ 1件')));
+
+  // A later import skips what the library already holds.
+  fs.utimesSync(writing, hourAgo, hourAgo);
+  await operation.maintenance.request({ action: 'folder-import-start-all', kinds: ['mp4'] });
+  await until(() => status().phase === 'complete');
+  const after = store.readArray(path.join(f.root, 'data', 'library-mp4.json'));
+  assert.deepEqual(after.map(row => row.path).sort(), [settled, writing].sort());
+  assert.equal(f.read('recorded').length, 1);
+
+  for (const kinds of [[], ['mkv'], 'mp4', ['ts', 'mp4', 'ts']]) {
+    assert.equal((await postImport({ action: 'start-all', kinds }, () => assert.fail('rejected input reaches Operator'))).status, 400);
+  }
+  assert.equal((await postImport({ action: 'pause', jobId: 'x', kinds: ['ts'] }, () => assert.fail('kinds is only for start'))).status, 400);
 });

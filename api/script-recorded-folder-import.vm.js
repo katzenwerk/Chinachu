@@ -2,11 +2,14 @@
   var input = request.query || {};
   var action = input.action;
   if (request.method !== 'POST' || ['start-all', 'pause', 'resume', 'approve', 'end', 'retry-ffprobe', 'retry-match'].indexOf(action) === -1 ||
-      Object.keys(input).some(function (key) { return key !== 'action' && key !== 'jobId'; })) return response.error(400);
+      Object.keys(input).some(function (key) { return key !== 'action' && key !== 'jobId' && !(key === 'kinds' && action === 'start-all'); }) ||
+      input.kinds !== undefined && !(Array.isArray(input.kinds) && input.kinds.length && input.kinds.length <= 2 &&
+        input.kinds.every(function (kind) { return kind === 'ts' || kind === 'mp4'; }))) return response.error(400);
   storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, {
     maintenance: true,
     maintenanceAction: 'folder-import-' + action,
-    jobId: input.jobId
+    jobId: input.jobId,
+    kinds: input.kinds
   }).then(function (result) {
     response.head(action === 'start-all' ? 202 : 200);
     response.end(JSON.stringify(result));

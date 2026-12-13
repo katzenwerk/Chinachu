@@ -1,0 +1,38 @@
+{
+  "/": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "json"
+    ]
+  },
+  "/detail": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "json"
+    ]
+  },
+  "/:id/file": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "mp4"
+    ]
+  },
+  "/:id/chapters": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "json"
+    ]
+  }
+}

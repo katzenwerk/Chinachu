@@ -17,6 +17,7 @@ import { renderSettingsPage } from './pages/settings-page.js';
 import { renderHelpPage } from './pages/help-page.js';
 import { renderRulesPage } from './pages/rules-page.js';
 import { renderSeriesPage } from './pages/series-page.js';
+import { renderLibraryPage } from './pages/library-page.js';
 import { invalidateResources, loadResource } from './services/api-client.js';
 import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications } from './services/realtime-client.js';
 import { receiveRecordedDeletionProgress, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from './services/recorded-delete-action.js';
@@ -191,6 +192,7 @@ const routeTitles = {
   reserves: '予約一覧',
   conflicts: 'タイムライン',
   rules: 'ルール',
+  library: 'ライブラリ',
   series: 'シリーズ',
   status: 'ステータス',
   storage: 'ストレージ',
@@ -351,6 +353,10 @@ async function route() {
       setHeaderActions: shell.setPageActions,
       showToast: shell.showToast
     });
+    return;
+  }
+  if (name === 'library') {
+    disposeCurrentPage = renderLibraryPage(page, query, { setHeaderActions: shell.setPageActions });
     return;
   }
   if (name === 'series') {

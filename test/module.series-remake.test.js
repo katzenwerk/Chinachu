@@ -76,14 +76,19 @@ test('series resolver separates a remake from the original work of the same titl
 		assert.equal(before.selectedTid, 1040);
 	});
 
-	await t.test('a stated production year moves a continuously numbered episode to its season', () => {
+	await t.test('a continuously numbered episode moves to the season that has the number', () => {
 		const stated = resolver.resolve(program({ title: '転生したらスライムだった件 #83', fullTitle: '転生したらスライムだった件 #83', episode: 83,
 			detail: '第83話\n制作:2026年', channel: animax, start: at(2026, 7, 18, 20, 0) }));
 		assert.equal(stated.selectedTid, 7787);
 		assert.equal(stated.classification, 'confirmed');
 		const unstated = resolver.resolve(program({ title: '転生したらスライムだった件 #83', fullTitle: '転生したらスライムだった件 #83', episode: 83,
 			channel: atx, start: at(2026, 7, 18, 20, 0) }));
-		assert.equal(unstated.selectedTid, 5048);
+		// Only the fourth season has #83, so the number alone names it.
+		assert.equal(unstated.selectedTid, 7787);
+		assert.equal(unstated.classification, 'confirmed');
+		const early = resolver.resolve(program({ title: '転生したらスライムだった件 #05', fullTitle: '転生したらスライムだった件 #05', episode: 5,
+			channel: atx, start: at(2026, 7, 18, 20, 0) }));
+		assert.equal(early.selectedTid, 5048);
 	});
 
 	await t.test('a quoted subtitle of the broadcast episode names the season', () => {

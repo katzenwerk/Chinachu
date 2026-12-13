@@ -19,9 +19,13 @@ export function bindTsImportStart(button, feedback) {
     const dialog = document.createElement('dialog');
     dialog.className = 'cleaner-dialog';
     dialog.setAttribute('aria-labelledby', 'ts-import-title');
-    dialog.innerHTML = `<header class="cleaner-dialog-header"><h2 id="ts-import-title">TS取り込み</h2></header>
+    dialog.innerHTML = `<header class="cleaner-dialog-header"><h2 id="ts-import-title">ファイル取り込み</h2></header>
       <div class="cleaner-dialog-body">
-        <p>設定済みのすべての録画先とサブフォルダを対象に、未登録TSの番組情報を特定し、録画結果へ自動登録します。</p>
+        <p>設定済みのすべての録画先とサブフォルダを対象に、未登録のファイルを自動登録します。</p>
+        <fieldset class="ts-import-kinds"><legend>取り込む種類</legend>
+          <label><input type="checkbox" name="kind" value="ts" checked> TS（番組情報を特定し、録画結果へ登録）</label>
+          <label><input type="checkbox" name="kind" value="mp4"> MP4（ライブラリへ登録。録画結果には入りません）</label>
+        </fieldset>
         <p>録画を優先して待機・再開します。進捗は「サービスとログ」のTask画面で確認できます。</p>
         <p data-feedback role="status" hidden></p>
       </div>
@@ -30,6 +34,8 @@ export function bindTsImportStart(button, feedback) {
     const start = dialog.querySelector('[data-start]');
     const cancel = dialog.querySelector('[data-cancel]');
     const message = dialog.querySelector('[data-feedback]');
+    const kinds = () => [...dialog.querySelectorAll('input[name="kind"]:checked')].map(input => input.value);
+    dialog.addEventListener('change', () => { start.disabled = kinds().length === 0; });
     cancel.addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => { if (start.disabled) event.preventDefault(); });
     dialog.addEventListener('close', () => {
@@ -42,7 +48,8 @@ export function bindTsImportStart(button, feedback) {
       start.disabled = cancel.disabled = true;
       message.hidden = true;
       try {
-        await requestTsFolderImport({ action: 'start-all' });
+        const selected = kinds();
+        await requestTsFolderImport(selected.length === 1 && selected[0] === 'ts' ? { action: 'start-all' } : { action: 'start-all', kinds: selected });
         dialog.close();
         if (button.isConnected) window.location.hash = '#log?tab=task';
       } catch (error) {
