@@ -57,5 +57,25 @@
     "types": [
       "json"
     ]
+  },
+  "/:id/watch": {
+    "script": "library-watch",
+    "methods": ["get", "head"],
+    "types": ["mp4"]
+  },
+  "/:id/watch-hls": {
+    "script": "library-watch",
+    "methods": ["get"],
+    "types": ["json"]
+  },
+  "/:id/watch-hls/:session": {
+    "script": "library-watch",
+    "methods": ["delete"],
+    "types": ["json"]
+  },
+  "/:id/watch-hls/:session/:asset": {
+    "script": "library-watch",
+    "methods": ["get", "head"],
+    "types": ["m3u8", "mp4", "m4s", "ts"]
   }
 }

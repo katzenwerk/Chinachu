@@ -1,11 +1,14 @@
 // Library MP4 playback: the shared player frame with the browser's own decoder.
-// MP4 needs no LoTSumi, mpeg2toh264 or server transcode, so there is one engine.
+// MP4 needs no LoTSumi or mpeg2toh264. When the browser cannot play the file's
+// format, the server transcode (the same as for recordings) takes over.
 import { createPlayerOverlay, createPlayerShell } from './player-shell.js';
 import { setControlLabel } from './player-control-icons.js';
 import { VideoEngine } from './engines/video-engine.js';
+import { TranscodeEngine } from './engines/transcode-engine.js';
+import { ENGINE_DIRECT, ENGINE_TRANSCODE } from './player-device.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
 
-export const ENGINE_DIRECT = 'direct';
+export { ENGINE_DIRECT };
 
 export class DirectMp4Engine extends VideoEngine {
 	constructor(video) {
@@ -162,19 +165,26 @@ export function libraryMp4Url(id) {
 	return '/api/library/' + encodeURIComponent(id) + '/file.mp4';
 }
 
+/** Server transcode sources of a library MP4. */
+export function libraryTranscodeSource(id) {
+	const base = '/api/library/' + encodeURIComponent(id);
+	return { hlsUrl: base + '/watch-hls.json?profile=compat', mp4Url: base + '/watch.mp4?profile=compat' };
+}
+
 // The browser reports only a media error code; the server says why a file is unavailable.
+// A file the server cannot serve is not worth transcoding; a format the browser cannot decode is.
 async function explainFailure(url, video) {
 	try {
 		const response = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
 		if (!response.ok) {
 			const body = await response.json().catch(() => null);
-			return body?.error?.message || 'MP4を読み込めませんでした（HTTP ' + response.status + '）。';
+			return { message: body?.error?.message || 'MP4を読み込めませんでした（HTTP ' + response.status + '）。', transcode: false };
 		}
 		response.body?.cancel();
 	} catch (_) { /* Report the media error below. */ }
 	return video.error?.code === 4
-		? 'このブラウザでは、このMP4の映像・音声形式を再生できません（HEVCなど）。'
-		: 'MP4を再生できませんでした。';
+		? { message: 'このブラウザでは、このMP4の映像・音声形式を再生できません（HEVCなど）。', transcode: true }
+		: { message: 'MP4を再生できませんでした。', transcode: true };
 }
 
 /** Open a player dialog for one library MP4. info: { title, detail, badge } */
@@ -218,43 +228,88 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 		window.removeEventListener('pagehide', destroy);
 		savePosition(true);
 		chapterRequest.abort();
-		detachChapters?.();
-		shell.attachEngine(null);
-		engine?.destroy();
-		engine = null;
+		releaseEngine();
 		shell.destroy();
 	}
 	window.addEventListener('pagehide', destroy);
+
+	let chapters = null;
+	let generation = 0;
+
+	function releaseEngine() {
+		detachChapters?.();
+		detachChapters = null;
+		shell.attachEngine(null);
+		engine?.destroy();
+		engine = null;
+	}
+
+	async function startEngine(type, { startSeconds = 0, reason = '' } = {}) {
+		const run = ++generation;
+		releaseEngine();
+		const current = type === ENGINE_TRANSCODE ? new TranscodeEngine({ video: shell.video, captionNote: '' }) : new DirectMp4Engine(shell.video);
+		engine = current;
+		shell.attachEngine(current);
+		shell.setEngineChoices([ENGINE_DIRECT, ENGINE_TRANSCODE], type);
+		current.addEventListener('status', event => {
+			if (!destroyed && engine === current) shell.setStatus(reason && event.detail ? reason + event.detail : event.detail);
+		});
+		// The element resets its time when it fails, so the last time it reported is where to resume.
+		let reached = startSeconds;
+		current.addEventListener('timeupdate', () => {
+			if (current.currentTime > 0) reached = current.currentTime;
+			savePosition();
+		});
+		current.addEventListener('pause', () => savePosition(true));
+		current.addEventListener('seeked', () => savePosition(true));
+		current.addEventListener('ended', () => {
+			try { localStorage.removeItem(positionKey); } catch (_) {}
+		});
+		current.addEventListener('error', async () => {
+			if (type === ENGINE_TRANSCODE) {
+				if (!destroyed && engine === current) shell.setStatus('トランスコードで再生できませんでした。');
+				return;
+			}
+			const failure = await explainFailure(url, shell.video);
+			if (destroyed || engine !== current) return;
+			// The browser cannot decode this format: let the server convert it.
+			if (failure.transcode) {
+				void startEngine(ENGINE_TRANSCODE, { startSeconds: reached, reason: failure.message + 'トランスコードに切り替えます。' });
+			} else {
+				shell.setStatus(failure.message);
+			}
+		});
+		// Chapters arrive alongside playback; without them the player works the same.
+		chapters ??= loadChapters(id, chapterRequest.signal);
+		void chapters.then(list => {
+			if (!destroyed && engine === current) detachChapters = attachChapters(shell, current, list);
+		});
+		try {
+			if (type === ENGINE_TRANSCODE) await current.load(libraryTranscodeSource(id), { startSeconds });
+			else await current.load(url, { startSeconds });
+		} catch (error) {
+			if (!destroyed && engine === current) shell.setStatus(error.message);
+			return;
+		}
+		if (destroyed || run !== generation) return;
+		try {
+			await current.play();
+			if (!destroyed && engine === current) shell.focusPicture();
+		} catch (_) {
+			if (!destroyed && engine === current && !shell.video.error) shell.setStatus('動画の再生ボタンを押してください');
+		}
+	}
+
+	shell.onEngineChange(type => {
+		if (destroyed || type === engine?.type) return;
+		void startEngine(type, { startSeconds: engine?.currentTime || 0 });
+	});
 
 	async function load() {
 		const preferences = await loadPlaybackPreferences().catch(() => null);
 		if (destroyed) return;
 		resumeEnabled = preferences?.resume === true;
-		engine = new DirectMp4Engine(shell.video);
-		shell.attachEngine(engine);
-		engine.addEventListener('status', event => { if (!destroyed) shell.setStatus(event.detail); });
-		engine.addEventListener('timeupdate', () => savePosition());
-		engine.addEventListener('pause', () => savePosition(true));
-		engine.addEventListener('seeked', () => savePosition(true));
-		engine.addEventListener('ended', () => {
-			try { localStorage.removeItem(positionKey); } catch (_) {}
-		});
-		engine.addEventListener('error', async () => {
-			const message = await explainFailure(url, shell.video);
-			if (!destroyed) shell.setStatus(message);
-		});
-		// Chapters arrive alongside playback; without them the player works the same.
-		const current = engine;
-		void loadChapters(id, chapterRequest.signal).then(chapters => {
-			if (!destroyed && engine === current) detachChapters = attachChapters(shell, current, chapters);
-		});
-		await engine.load(url, { startSeconds: savedPosition() });
-		try {
-			await engine.play();
-			if (!destroyed) shell.focusPicture();
-		} catch (_) {
-			if (!destroyed && !shell.video.error) shell.setStatus('動画の再生ボタンを押してください');
-		}
+		await startEngine(ENGINE_DIRECT, { startSeconds: savedPosition() });
 	}
 
 	return { load, destroy, get engine() { return engine; } };

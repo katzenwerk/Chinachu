@@ -134,11 +134,12 @@
 }
 /* Library MP4 chapters */
 .player-chapter-track { position: relative; display: flex; flex: 1 1 auto; align-items: center; width: 0; min-width: 48px; }
-.player-chapter-track .player-timeline { width: 100%; }
+/* OP and ED are painted under the track: they show through its unplayed part, and the played part covers them. */
+.player-chapter-track .player-timeline { position: relative; z-index: 1; width: 100%; }
 .player-chapter-marks { position: absolute; inset: 0; pointer-events: none; }
-.player-chapter-mark { position: absolute; top: 50%; width: 2px; height: 10px; margin-left: -1px; transform: translateY(-50%); background: rgba(255,255,255,.85); border-radius: 1px; }
-.player-chapter-span { position: absolute; top: calc(50% + 6px); height: 3px; border-radius: 2px; background: rgba(255,214,102,.9); }
-.player-chapter-span.is-ending { background: rgba(140,200,255,.9); }
+.player-chapter-mark { position: absolute; z-index: 2; top: 50%; width: 2px; height: 10px; margin-left: -1px; transform: translateY(-50%); background: rgba(255,255,255,.85); border-radius: 1px; }
+.player-chapter-span { position: absolute; top: 50%; height: 3px; transform: translateY(-50%); border-radius: 2px; background: rgb(255,200,60); }
+.player-chapter-span.is-ending { background: rgb(110,185,255); }
 .player-stage .player-chapter-skip { display: inline-block; width: auto; height: auto; position: absolute; right: 16px; white-space: nowrap; bottom: 96px; z-index: 3; padding: 8px 16px; border: 1px solid rgba(255,255,255,.8); border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .player-stage .player-chapter-skip:hover, .player-stage .player-chapter-skip:focus-visible { background: rgba(0,0,0,.85); }
 .player-stage .player-chapter-skip[hidden] { display: none; }

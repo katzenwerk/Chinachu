@@ -52,7 +52,7 @@ P0からP1-Cまでの作業により、依存関係の再現可能な導入経�
 
 2026年8月時点では、Linux Mint 22.2上のNode.js 24.20.0およびnpm 11.19.0を使用し、Mirakurun client/server 4.1.3との接続、scheduler更新、WUI、API、Socket.IOの基本動作を実環境で確認している。これは今後の近代化作業における検証済みの出発点であり、upstreamによるサポート再開や、すべての録画・配信経路の動作保証を意味しない。
 
-具体的な検証結果と変更履歴は `UPDATE_NOTES.md`、現在の計画と未確認事項は `PLAN.md` を参照する。
+具体的な検証結果と変更履歴は `CHANGELOG.md`、現在の計画と未確認事項は `PLAN.md` を参照する。
 
 ## Mirakurunとの関係
 

@@ -8,11 +8,16 @@ const NO_CAPTIONS = '（ARIB字幕・文字スーパーなし）';
 export class TranscodeEngine extends VideoEngine {
 	#closeUrl = null;
 	#recordingStart = 0;
+	#captionNote = NO_CAPTIONS;
 
-	/** recordingStart (ms since epoch): chase playback, whose playlist runs to the programme's end. */
-	constructor({ video, live = false, recordingStart = 0 }) {
+	/**
+	 * recordingStart (ms since epoch): chase playback, whose playlist runs to the programme's end.
+	 * captionNote: appended to the status; a source without broadcast captions (library MP4) passes ''.
+	 */
+	constructor({ video, live = false, recordingStart = 0, captionNote = NO_CAPTIONS }) {
 		super(ENGINE_TRANSCODE, video, { seek: !live, rate: !live, live });
 		this.#recordingStart = recordingStart > 0 ? recordingStart : 0;
+		this.#captionNote = captionNote;
 		this.listen(video, 'ended', () => this.#closeSession());
 		// The status line keeps the controls on screen while it has text, so clear it once playing.
 		// (The captions control is hidden for this engine, which tells the viewer captions are unavailable.)
@@ -23,7 +28,7 @@ export class TranscodeEngine extends VideoEngine {
 	async load({ hlsUrl, mp4Url } = {}, { startSeconds = 0 } = {}) {
 		const video = this.video;
 		const hls = Boolean(hlsUrl) && supportsNativeHls(video) && typeof window.fetch === 'function';
-		this.emit('status', (hls ? 'FFmpeg互換HLSを準備中…' : 'FFmpeg互換映像を読み込み中…') + NO_CAPTIONS);
+		this.emit('status', (hls ? 'FFmpeg互換HLSを準備中…' : 'FFmpeg互換映像を読み込み中…') + this.#captionNote);
 		if (hls) {
 			let session;
 			try {
@@ -39,10 +44,10 @@ export class TranscodeEngine extends VideoEngine {
 			}
 			this.#closeUrl = session.closeUrl;
 			video.src = session.playlistUrl;
-			this.emit('status', 'FFmpeg互換HLS再生中' + NO_CAPTIONS);
+			this.emit('status', 'FFmpeg互換HLS再生中' + this.#captionNote);
 		} else if (mp4Url) {
 			// Recorded MP4 is served from a cache that the server fills with the whole recording first.
-			if (!this.capabilities.live) this.emit('status', 'サーバーで録画全体を変換しています。完了後に再生を始めます…' + NO_CAPTIONS);
+			if (!this.capabilities.live) this.emit('status', 'サーバーで録画全体を変換しています。完了後に再生を始めます…' + this.#captionNote);
 			video.src = new URL(mp4Url, document.baseURI).href;
 		} else {
 			throw new Error('このブラウザではFFmpeg互換再生を利用できません');

@@ -1,3 +1,32 @@
+# Chinachu 0.10.7-thorn.49
+
+thorn.48 was tagged but not released. If you are updating from thorn.47, read the thorn.48 notes below as well.
+
+## Library
+
+- Add a Library page. Imported MP4 files are listed with TS recordings and can be played in the browser. The page is still being developed, and its layout and operations will change.
+- Library MP4 files can also be played through the server transcode (experimental). Choose it from the playback method control in the player. If the browser cannot play the file's format (such as HEVC), playback switches to the transcode automatically.
+
+## File Import
+
+- Rename TS Recording Import to File Import, and add MP4 as a file type. MP4 files are registered in a separate ledger for the Library and are never added to Recorded Results. TS files are imported as before.
+
+## Series
+
+- Keep remakes and later seasons apart from an earlier work with the same title, using the production year (制作:YYYY年) and a quoted subtitle in the programme description.
+- Place an episode numbered on from an earlier season in the later season that has that episode number.
+
+## Playback
+
+- Update LoTSumi to 0.4.0 and turn on its automatic inverse telecine (experimental) for all programmes. Film material converted to 29.97i is shown at its original 24 frames per second when the 2:3 pattern is detected; otherwise it is deinterlaced as before.
+- For anime and cinema programmes, tell LoTSumi that the programme is likely film, so that inverse telecine starts on less evidence. Other genres keep the standard rules, since applying this to video material causes false detections. Live playback follows the genre of the programme on air.
+- After dragging the seek bar, the arrow keys and the space key work again without clicking the picture.
+
+## Miscellaneous
+
+- Right-click menus offer the same items as the detail dialog on every screen.
+- Update LoTSumi to 0.4.0. `./chinachu upgrade` installs it; see [README.md](README.md#updating).
+
 # Chinachu 0.10.7-thorn.48
 
 ## Playback
