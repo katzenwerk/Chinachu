@@ -8,30 +8,30 @@ const { test } = require('node:test');
 const { buildLibrary, libraryPage, UNCLASSIFIED } = require('../lib/library-view');
 
 const recording = (recordedId, fields = {}) => ({ recordedId, current: true, deleted: false, fileMissing: null, start: 1000,
-  channel: { name: 'AT-X' }, recordedDurationSeconds: 1440, ...fields });
+  channel: { name: '局A' }, recordedDurationSeconds: 1440, ...fields });
 const series = [{
-  id: 'tid:8019', tid: 8019, title: '魔法騎士レイアース(2026)', firstYear: '2026', episodes: [
-    { key: 'confirmed:1', number: 1, label: '第1話', displaySubtitle: '異世界より', confirmed: true, recordings: [recording('r1')] },
+  id: 'tid:8019', tid: 8019, title: '架空の魔法作品(2026)', firstYear: '2026', episodes: [
+    { key: 'confirmed:1', number: 1, label: '第1話', displaySubtitle: '新作の第一話', confirmed: true, recordings: [recording('r1')] },
     { key: 'confirmed:2', number: 2, label: '第2話', confirmed: true, recordings: [recording('r2', { deleted: true })] },
     { key: 'virtual:dict:3', number: 3, label: '第3話', confirmed: true, recordings: [] }
   ]
-}, { id: 'tid:1040', tid: 1040, title: '魔法騎士レイアース', episodes: [
+}, { id: 'tid:1040', tid: 1040, title: '架空の魔法作品', episodes: [
   { key: 'confirmed:5', number: 5, label: '第5話', confirmed: true, recordings: [recording('r5', { fileMissing: { at: 1 } })] }
 ] }];
 const mp4 = (id, file, name) => ({ id, path: file, durationSeconds: 1420, name: { base: path.basename(file, '.mp4'), folder: path.basename(path.dirname(file)), ...name } });
 const resolutions = {
-  '魔法騎士レイアース': { classification: 'multiple', heldForSafety: true, reason: 'remake-held' },
+  '架空の魔法作品': { classification: 'multiple', heldForSafety: true, reason: 'remake-held' },
   '無職転生': { classification: 'confirmed', selectedTid: 5000 },
   'HUNTER×HUNTER': { classification: 'confirmed', selectedTid: 2400, heldForSafety: true }
 };
 const resolved = [];
 const works = buildLibrary({
   series,
-  recordedPaths: new Map([['r1', '/rec/レイアース/魔法騎士レイアース #01 GR27[2026-10-07 2330].ts']]),
+  recordedPaths: new Map([['r1', '/rec/架空の魔法作品/架空の魔法作品 #01 GR99[2026-10-07 2330].ts']]),
   mp4Rows: [
     // Same name as the TS recording: placed with it, even though the name alone is held.
-    mp4('mp4-a', '/lib/魔法騎士レイアース #01 GR27[2026-10-07 2330].mp4', { title: '魔法騎士レイアース', episode: 1 }),
-    mp4('mp4-b', '/lib/魔法騎士レイアース/魔法騎士レイアース #04.mp4', { title: '魔法騎士レイアース', episode: 4 }),
+    mp4('mp4-a', '/lib/架空の魔法作品 #01 GR99[2026-10-07 2330].mp4', { title: '架空の魔法作品', episode: 1 }),
+    mp4('mp4-b', '/lib/架空の魔法作品/架空の魔法作品 #04.mp4', { title: '架空の魔法作品', episode: 4 }),
     mp4('mp4-c', '/lib/無職転生/無職転生 #03.mp4', { title: '無職転生', episode: 3 }),
     mp4('mp4-d', '/lib/HxH/HUNTER×HUNTER #22「宿命×の×対決」.mp4', { title: 'HUNTER×HUNTER', episode: 22, subTitle: '宿命×の×対決' })
   ],

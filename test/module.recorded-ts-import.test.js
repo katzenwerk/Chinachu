@@ -1576,10 +1576,10 @@ test('ending a paused folder import refreshes MATCH only for saved rows still mi
 test('the file import registers TS as recordings and MP4 only in the library', { timeout: 30000 }, async t => {
   const f = fixture(t);
   const dir = path.dirname(f.input);
-  const series = path.join(dir, '魔法騎士レイアース');
+  const series = path.join(dir, '架空の魔法作品');
   fs.mkdirSync(series);
-  const settled = path.join(series, '魔法騎士レイアース #01 BS4[2026-10-07 2330].mp4');
-  const writing = path.join(series, '魔法騎士レイアース #02.mp4');
+  const settled = path.join(series, '架空の魔法作品 #01 BS99[2026-10-07 2330].mp4');
+  const writing = path.join(series, '架空の魔法作品 #02.mp4');
   childProcess.execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=64x36:d=1', '-c:v', 'mpeg4', '-y', settled]);
   fs.copyFileSync(settled, writing);
   const hourAgo = new Date(Date.now() - 3600000);
@@ -1619,9 +1619,9 @@ test('the file import registers TS as recordings and MP4 only in the library', {
   assert.equal(library.length, 1);
   assert.equal(library[0].path, settled);
   assert.ok(library[0].durationSeconds > 0);
-  assert.equal(library[0].name.title, '魔法騎士レイアース');
+  assert.equal(library[0].name.title, '架空の魔法作品');
   assert.equal(library[0].name.episode, 1);
-  assert.equal(library[0].name.channelCode, 'BS4');
+  assert.equal(library[0].name.channelCode, 'BS99');
   assert.equal(status().libraryRegistered, 1);
   assert.equal(status().held, 1, 'a file written in the last ten minutes waits');
   assert.ok(status().reasons.some(({ reason }) => reason.includes('書き込み中')));
