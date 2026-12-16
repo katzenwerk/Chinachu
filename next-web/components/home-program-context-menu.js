@@ -2,13 +2,37 @@
 import { createActionContextMenu } from './action-context-menu.js';
 import { openProgramDetailDialog } from './program-detail-dialog.js';
 import { programMenuItems, runProgramAction } from './program-action-runner.js';
-import { loadProgramActionContext } from '../services/program-actions.js';
-import { reservationActionLabel } from '../services/program-detail-model.js';
+import { invalidateResources, loadResource } from '../services/api-client.js';
+import { loadProgramActionContext, programActionTitle } from '../services/program-actions.js';
+import { reservationActionLabel, ruleAction } from '../services/program-detail-model.js';
+import { canonicalProgramKey } from '../services/program-title.js';
 import { openChasePlaybackOverlay, openRecordedPlaybackOverlay, openRecordingLiveOverlay } from '../services/live-player-adapter.js';
 import { reserveProgram, setReserveSkip, unreserveProgram } from '../services/timetable-client.js';
 
 const RESERVATION_ACTIONS = ['reserve', 'reserve-now', 'unreserve', 'skip', 'unskip'];
 const pendingReservations = new Set();
+// A reservation this close to its start may already be recording; read its full state then.
+const QUICK_MARGIN = 60 * 1000;
+
+// A reservation that has not started offers the same actions every time: decide them from the
+// reservation and rule lists the screens already hold, without reading the programme again.
+async function quickReservationContext(item) {
+  if (!item.id || item.kind === 'recording') return null;
+  const [reserves, rules] = await Promise.all([loadResource('reserves'), loadResource('rules').catch(() => [])]);
+  const row = (Array.isArray(reserves) ? reserves : []).find(value => value?.id != null && String(value.id) === String(item.id));
+  if (!row || !(Number(row.start) > Date.now() + QUICK_MARGIN)) return null;
+  const list = Array.isArray(rules) ? rules : [];
+  const skipped = row.isSkip === true;
+  const model = {
+    programId: String(row.id),
+    eventKey: canonicalProgramKey(row),
+    title: programActionTitle(row),
+    phase: { key: skipped ? 'skipped' : 'reserved' },
+    media: {},
+    actions: { reservation: skipped ? 'unskip' : row.isManualReserved === true ? 'unreserve' : 'skip', rule: ruleAction(row, list) }
+  };
+  return { detail: { program: row, rules: list }, model, seriesContext: item.seriesContext ?? null };
+}
 
 async function runReservationAction(item) {
   const action = item.actionContext?.model.actions.reservation;
@@ -19,13 +43,14 @@ async function runReservationAction(item) {
     if (action === 'reserve' || action === 'reserve-now') {
       if (!await reserveProgram(item.id, { confirmReservation: true })) return;
     } else {
-      const { model } = await loadProgramActionContext(item.id);
-      if (model.actions.reservation !== action) throw new Error('番組の状態が変わったため、この操作は実行できません。');
-      if (!window.confirm(`${model.title}\n\n「${reservationActionLabel(action)}」を実行しますか？`)) return;
+      // The server refuses the change if the reservation is no longer in this state.
+      const title = item.actionContext.model.title;
+      if (!window.confirm(`${title}\n\n「${reservationActionLabel(action)}」を実行しますか？`)) return;
       if (action === 'unreserve') await unreserveProgram(item.id);
       else if (action === 'skip' || action === 'unskip') await setReserveSkip(item.id, action === 'skip');
     }
     applied = true;
+    invalidateResources(['reserves']);
     await item.refresh?.(true);
   } catch (error) {
     window.alert(`${applied ? '操作は完了しましたが、表示の更新に失敗しました: ' : '操作できませんでした: '}${String(error?.message || error)}`);
@@ -57,7 +82,8 @@ export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilt
     item.actionContext = null;
     item.ruleAction = null;
     try {
-      const context = await loadProgramActionContext(item.id, item.seriesContext);
+      const context = await quickReservationContext(item).catch(() => null) ??
+        await loadProgramActionContext(item.id, item.seriesContext);
       let rule = context.model.actions.rule;
       if (typeof resolveRule === 'function' && rule?.mode !== 'unavailable') rule = await resolveRule(item, context);
       item.actionContext = context;
