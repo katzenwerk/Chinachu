@@ -529,24 +529,29 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     button.setAttribute('aria-selected', String(value === mode));
     button.textContent = label;
     button.addEventListener('click', () => {
-      if (mode === value) return;
-      programHover.close(); activeMenu?.remove(); activeMenu = null;
-      historyMenu.close();
-      mode = value;
-      tabs.querySelectorAll('button').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.mode === mode)));
-      content.hidden = overview.hidden = mode === 'history';
-      count.hidden = mode === 'history';
-      heading.textContent = mode === 'history' ? '録画実績タイムライン' : '予約タイムライン';
-      description.textContent = mode === 'history'
-        ? '録画履歴に保存されたチューナー情報を使用します。'
-        : reservationDescription;
-      historyHost.hidden = mode !== 'history';
-      if (mode === 'history') { renderHistory(); void refreshHistory(); }
-      else render();
+      modeNotice.textContent = '';
+      setMode(value);
     });
     tabs.append(button);
   }
   setHeaderActions(tabs);
+
+  function setMode(value) {
+    if (mode === value) return;
+    programHover.close(); activeMenu?.remove(); activeMenu = null;
+    historyMenu.close();
+    mode = value;
+    tabs.querySelectorAll('button').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.mode === mode)));
+    content.hidden = overview.hidden = mode === 'history';
+    count.hidden = mode === 'history';
+    heading.textContent = mode === 'history' ? '録画実績タイムライン' : '予約タイムライン';
+    description.textContent = mode === 'history'
+      ? '録画履歴に保存されたチューナー情報を使用します。'
+      : reservationDescription;
+    historyHost.hidden = mode !== 'history';
+    if (mode === 'history') { renderHistory(); void refreshHistory(); }
+    else render();
+  }
 
   const page = document.createElement('div');
   page.className = 'conflicts-page';
@@ -563,7 +568,11 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   introHeading.append(heading, count);
   const description = document.createElement('p');
   description.textContent = reservationDescription;
-  intro.append(introHeading, description);
+  // Says why the tab changed when moving the start switched it.
+  const modeNotice = document.createElement('p');
+  modeNotice.className = 'conflicts-mode-notice';
+  modeNotice.setAttribute('role', 'status');
+  intro.append(introHeading, description, modeNotice);
   const content = document.createElement('div');
   content.className = 'conflicts-content';
   const status = document.createElement('p');
@@ -581,6 +590,19 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   function changeOverviewStart(timestamp) {
     historyMenu.close();
     overviewStart = timestamp;
+    modeNotice.textContent = '';
+    // Reservations lie ahead and recordings behind: once the current time
+    // leaves the shown range, show the side that has something to see.
+    const now = Date.now();
+    const next = mode === 'reservation' && timestamp + timelineDuration() <= now ? 'history'
+      : mode === 'history' && timestamp > now ? 'reservation' : null;
+    if (next) {
+      modeNotice.textContent = next === 'history'
+        ? '表示範囲が現在より前になったため、録画実績に切り替えました。'
+        : '表示範囲が現在より後になったため、予約に切り替えました。';
+      setMode(next);
+      return;
+    }
     if (mode === 'history') renderHistory(); else render();
   }
 
@@ -602,9 +624,14 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     event.preventDefault();
     button.click();
     // The reservation views replace their contents when the hour changes.
-    if (!target.isConnected) {
-      const updated = programId === undefined ? overviewHost : conflictCards.get(programId)?.element;
-      updated?.querySelector(selector)?.focus({ preventScroll: true });
+    // Moving the start may also have switched the tab and hidden this view.
+    if (!target.isConnected || target.closest('[hidden]')) {
+      const host = mode === 'history' ? historyHost : overview;
+      const updated = programId === undefined ? host : conflictCards.get(programId)?.element;
+      const focusButton = () => updated?.querySelector(selector)?.focus({ preventScroll: true });
+      // The first switch to the history view waits for the recordings to load.
+      if (!updated?.querySelector(selector) && mode === 'history' && historyRequest) void historyRequest.then(focusButton);
+      else focusButton();
     }
   }
 
