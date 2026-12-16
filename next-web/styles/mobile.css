@@ -165,8 +165,12 @@
   .recording-card.has-mobile-menu .recording-card-meta > :is(.recording-elapsed,.recording-remaining) { display: none; }
   .recording-card.has-mobile-menu .recording-card-meta:not(:has(.recording-status:not([hidden]))) { display: none; }
   .recording-card.has-mobile-menu .recording-card-meta { justify-content: flex-start; gap: 4px 10px; margin-top: 0; padding-top: 0; font-size: 12px; line-height: 1.3; }
-  .recording-card.has-mobile-menu .recording-playback-actions { gap: 4px; margin-top: 2px; }
-  .recording-card.has-mobile-menu .recording-playback-actions .button { min-height: 36px !important; padding: 4px; gap: 4px; font-size: 12px; white-space: nowrap; }
+  .recording-playback-actions { gap: 8px; }
+  /* The small thumbnail has room only for the playback buttons; the channel is in the text beside it. */
+  .recording-thumbnail .channel-logo { display: none; }
+  .recording-playback-button { width: 30px; height: 30px; }
+  .recording-playback-button .icon { width: 17px; height: 17px; }
+  .recording-playback-tip { display: none; }
   .recording-card.is-home-overlay .recording-home-mobile-meta { flex-wrap: wrap; gap: 0 8px; font-size: 12px; line-height: 1.3; }
   .recording-card.is-home-overlay .mobile-recording-state { color: var(--muted); font-size: inherit; }
   .recording-card.is-home-overlay .recording-broadcast { display: none; }
@@ -174,7 +178,6 @@
   .recording-card.is-home-overlay .recording-card-actions:not(:has(.card-series-icon:not([hidden]))) { margin-left: 0; }
   .recording-card.is-home-overlay .recording-home-meta:not(:has(:is(.recording-storage-warning,.card-series-icon):not([hidden]))) { display: none; }
   .recording-card.is-home-overlay .recording-home-meta:has(.card-series-icon:not([hidden])) { order: 2; }
-  .recording-card.is-home-overlay .recording-playback-actions { order: 1; }
   .home-page .home-reservation-timeline { display: block; }
   .home-page .home-reservation-timeline-slot,.home-page.is-layout-c .home-reservation-timeline-slot { display: block; margin-bottom: 14px; }
   .home-page .home-reservation-timeline-date,.home-page .home-reservation-timeline-track,.home-page .home-reservation-timeline-separator { display: none; }
@@ -215,7 +218,10 @@
   .compact-mobile-row-header .reservation-list-tag:is(.is-deleted,.is-missed) { color: var(--danger); }
   .compact-mobile-row-header .reservation-list-tag.is-skipped { border-color: var(--warning-border); background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }
   :is(.reservation-list-row,.program-search-row).has-compact-mobile-layout > .mobile-context-button { display: block; grid-column: 2; grid-row: 2 / 4; align-self: stretch; width: 100%; min-width: 0; min-height: 44px; padding: 3px 0 20px; line-height: 21px; border: 0; border-radius: 4px; background: transparent; color: var(--text); font-size: 15px; font-weight: var(--font-title-weight); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .has-compact-mobile-layout .compact-mobile-row-meta { display: flex; grid-column: 2; grid-row: 3; min-width: 0; align-self: end; position: relative; pointer-events: none; line-height: 1.3; align-items: center; flex-wrap: wrap; gap: 4px 6px; color: var(--muted); font-size: 12px; }
+  .has-compact-mobile-layout .compact-mobile-row-meta { display: flex; grid-column: 2; grid-row: 3; min-width: 0; align-self: end; position: relative; pointer-events: none; line-height: 1.3; align-items: center; flex-wrap: nowrap; gap: 4px 6px; color: var(--muted); font-size: 12px; }
+  /* The meta line sits in the space under the title, so it must stay on one line. */
+  .compact-mobile-row-meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compact-mobile-row-meta > .reservation-list-storage-warning { flex-shrink: 0; }
   .compact-mobile-row-meta :is(.reservation-list-tag,.storage-warning) { pointer-events: auto; }
   .compact-mobile-row-meta .reservation-list-storage-warning { display: inline-flex; align-items: baseline; gap: 4px; color: var(--warning); }
   .compact-mobile-row-meta .reservation-list-storage-warning.is-strong { color: var(--danger); }
@@ -372,7 +378,7 @@
   .settings-save-dialog form { max-height: 100%; }
   .rules-context-menu,.recorded-context-menu,.recorded-context-submenu { inset: auto 8px calc(var(--mobile-nav-height) + 8px) !important; width: auto; min-width: 0; max-height: calc(var(--wui-viewport-dynamic-height) - var(--header-height) - var(--mobile-nav-height) - 24px); border-radius: 12px; }
   :is(.rules-context-menu,.recorded-context-menu,.recorded-context-submenu) button { min-height: 44px; font-size: 15px; }
-  :is(.main-content,dialog) :is(.button,button:not(.guide-program):not(.guide-channel):not(.recorded-card-thumbnail):not(.program-modal-thumbnail),summary) { min-height: 44px; }
+  :is(.main-content,dialog) :is(.button,button:not(.guide-program):not(.guide-channel):not(.recorded-card-thumbnail):not(.recording-playback-button):not(.program-modal-thumbnail),summary) { min-height: 44px; }
   :is(.guide-close,.rule-dialog-close,.cleaner-dialog-close) { width: 44px; height: 44px; }
   :is(.main-content,dialog) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,textarea) { max-width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
   :is(.main-content,dialog) :is(input[type="checkbox"],input[type="radio"]) { width: 20px; height: 20px; }

@@ -57,10 +57,6 @@ async function playFile(file, feedback) {
   }
 }
 
-function fileLocation(file) {
-  return [file.storageName, file.folder].filter(Boolean).join(' / ');
-}
-
 function fileModel(file) {
   const ts = file.kind === 'ts';
   const stamp = ts ? file.start : file.recordedAt ?? file.start ?? file.createdAt ?? file.modifiedAt;
@@ -78,8 +74,8 @@ function fileModel(file) {
     ...formatRecordedListDateTime(stamp, file.end, timing),
     broadcastText: formatRecordedCardDateTime(stamp, file.end, timing),
     durationText: formatRecordedCardDuration(file.duration), durationLabel: ts ? '実録画時間' : '再生時間',
-    category: [file.category, formatRecordedListDuration(file.duration, ts ? '実録画' : '再生'),
-      fileLocation(file)].filter(Boolean).join(' · '),
+    // Where the file sits is shown by the folder view and the detail dialog, not in the list.
+    category: [file.category, formatRecordedListDuration(file.duration, ts ? '実録画' : '再生')].filter(Boolean).join(' · '),
     tags: [], storageTag: null, storageNotice: null
   };
 }

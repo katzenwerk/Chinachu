@@ -20,27 +20,27 @@ function loadImage(url) {
 
 export function createRecordingCard(initialModel, { onWatch, variant = 'default', mobileContext = false } = {}) {
   const homeVariant = variant === 'home';
+  // Icon-only buttons over the thumbnail, like the play mark on recorded cards; hover shows the name.
   const playbackActions = `<div class="recording-playback-actions">
-    <button class="button recording-live-button" type="button"><svg class="icon icon-small" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47M19.1 1.9a9.96 9.96 0 0 1 0 14.1M9.5 18h5m-6.5 4 4-11 4 11"/></svg><span>LIVE視聴</span></button>
-    <button class="button recording-chase-button" type="button"><svg class="icon icon-small" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/><circle cx="12" cy="12" r="10"/></svg><span>追っかけ再生</span></button>
+    <button class="recording-playback-button recording-live-button" type="button" aria-label="LIVE視聴"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47M19.1 1.9a9.96 9.96 0 0 1 0 14.1M9.5 18h5m-6.5 4 4-11 4 11"/></svg><span class="recording-playback-tip" aria-hidden="true">LIVE視聴</span></button>
+    <button class="recording-playback-button recording-chase-button" type="button" aria-label="追っかけ再生"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z"/><circle cx="12" cy="12" r="10"/></svg><span class="recording-playback-tip" aria-hidden="true">追っかけ再生</span></button>
   </div>`;
   const article = document.createElement('article');
   article.className = `recording-card${homeVariant ? ' is-home-overlay' : ''}`;
   article.innerHTML = homeVariant ? `
     <div class="recording-thumbnail">
-      <div class="recording-placeholder" aria-hidden="true"><svg class="icon"><use href="#icon-record"></use></svg></div>
       <img class="recording-preview-image" hidden alt="">
       <span class="recording-card-header">
         <span class="recording-channel-logo-slot"></span>
         <span class="recording-title-overlay"></span>
       </span>
       <span class="recording-state-badge"></span>
+      ${playbackActions}
       <div class="recording-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     </div>
     <div class="recording-home-footer">
       <strong class="mobile-card-title"></strong>
       <span class="recording-home-mobile-meta mobile-only"><span class="recording-home-mobile-channel"></span><span class="mobile-recording-state"></span></span>
-      ${playbackActions}
       <div class="recording-home-meta">
         <span class="recording-broadcast"></span>
         <span class="recording-card-actions">
@@ -51,9 +51,9 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
     </div>
     <p class="recording-watch-error" role="status" hidden></p>` : `
     <div class="recording-thumbnail">
-      <div class="recording-placeholder" aria-hidden="true"><svg class="icon"><use href="#icon-record"></use></svg></div>
       <img class="recording-preview-image" hidden alt="">
       <span class="recording-channel-logo-slot"></span>
+      ${playbackActions}
       <div class="recording-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
     </div>
     <div class="recording-card-body">
@@ -61,7 +61,6 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
       <p class="recording-program-meta"><span class="recording-channel-meta"></span><span class="recording-mobile-remaining mobile-only"></span></p>
       <p class="recording-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></p>
       <div class="recording-card-meta"><span class="recording-status" hidden></span><span class="recording-elapsed"></span><span class="recording-remaining"></span></div>
-      ${playbackActions}
       <span class="recording-card-actions"><a class="recording-detail" href="">詳細</a></span>
       <p class="recording-watch-error" role="status" hidden></p>
     </div>`;
@@ -77,7 +76,6 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
   const image = article.querySelector('.recording-preview-image');
   const channelLogo = createChannelLogo({}, { variant: 'thumbnail', focusable: true });
   article.querySelector('.recording-channel-logo-slot').replaceWith(channelLogo.element);
-  const placeholder = article.querySelector('.recording-placeholder');
   const progress = article.querySelector('.recording-progress');
   const progressBar = progress.querySelector('i');
   const watchButton = article.querySelector('.recording-live-button');
@@ -154,10 +152,9 @@ export function createRecordingCard(initialModel, { onWatch, variant = 'default'
       image.src = activeObjectUrl;
       image.alt = `${model.title}の録画プレビュー`;
       image.hidden = false;
-      placeholder.hidden = true;
       if (previousObjectUrl) URL.revokeObjectURL(previousObjectUrl);
-    } catch (error) {
-      if (error.name !== 'AbortError' && image.hidden) placeholder.hidden = false;
+    } catch {
+      // Without a preview the thumbnail keeps its plain background behind the playback buttons.
     } finally {
       if (nextObjectUrl) URL.revokeObjectURL(nextObjectUrl);
       if (previewController === controller) previewController = null;
