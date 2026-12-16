@@ -18,14 +18,13 @@ function element(tag, className, text) {
   return node;
 }
 
-function libraryHref({ view, storage, folder, kind, q }) {
+function libraryHref({ view, storage, folder, q }) {
   const params = new URLSearchParams();
   if (view === 'folders') {
     params.set('view', view);
     if (storage) params.set('storage', storage);
     if (folder) params.set('folder', folder);
   }
-  if (kind && kind !== 'all') params.set('kind', kind);
   if (q) params.set('q', q);
   return '#library' + (params.size ? '?' + params : '');
 }
@@ -126,7 +125,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   }
   const view = query.get('view') === 'folders' ? 'folders' : 'files';
   const state = { view, storage: query.get('storage') || '', folder: query.get('folder') || '',
-    kind: ['ts', 'mp4'].includes(query.get('kind')) ? query.get('kind') : 'all', q: query.get('q') || '' };
+    q: query.get('q') || '' };
   let layout = readLayout(view);
   let request;
   let searchTimer;
@@ -149,11 +148,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   search.value = state.q;
   search.autocomplete = 'off';
   searchLabel.append(search);
-  const filter = element('select', 'library-filter');
-  filter.setAttribute('aria-label', 'ファイル形式');
-  for (const [id, label] of [['all', 'すべての形式'], ['ts', 'TS'], ['mp4', 'MP4']]) filter.add(new Option(label, id));
-  filter.value = state.kind;
-  secondary.append(filter, searchLabel);
+  secondary.append(searchLabel);
   toolbar.append(modes, secondary);
 
   const heading = document.querySelector('.header-heading');
@@ -288,7 +283,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
       children.push(entry);
     }
     if (children.length === 0) children.push(element('p', 'reserves-message library-empty',
-      state.q || state.kind !== 'all' ? '条件に一致するファイルはありません。' : '登録されたファイルはありません。'));
+      state.q ? '条件に一致するファイルはありません。' : '登録されたファイルはありません。'));
     entries.replaceChildren(...children);
     more.hidden = !data.hasMore;
   }
@@ -329,7 +324,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
 
   function updateQuery() {
     state.q = search.value.trim();
-    state.kind = filter.value;
     history.replaceState(history.state, '', libraryHref(state));
     void load();
   }
@@ -337,10 +331,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   search.addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(updateQuery, 280);
-  });
-  filter.addEventListener('change', () => {
-    clearTimeout(searchTimer);
-    updateQuery();
   });
   more.addEventListener('click', () => void load(page + 1));
 

@@ -9,6 +9,23 @@
 .library-crumb-divider { user-select: none; }
 .header-page-actions .library-header-toolbar .series-tabs a[aria-current] { background: #fff; color: var(--brand-strong); font-weight: var(--font-title-weight); }
 .mobile-page-toolbar .library-header-toolbar .series-tabs a[aria-current] { background: var(--panel); color: var(--text); font-weight: var(--font-title-weight); }
+/* The library borrows the series header parts but not its folding panel: keep them on one line
+   in the header and let the search box give way. */
+.app-header .library-header-toolbar .series-header-secondary { flex-wrap: nowrap; }
+.app-header .library-header-toolbar .series-header-search { flex: 0 1 var(--header-search-width); min-width: 80px; }
+.app-header:has(.library-header-toolbar) .header-heading { flex-shrink: .01; }
+.app-header:has(.library-header-toolbar) .header-page-title { flex-shrink: 0; }
+/* At middle widths the search box gives way before the page title. */
+@media (max-width:1040px) {
+  .app-header .library-header-toolbar .series-tabs a { padding-inline: 10px; }
+  .app-header .library-header-toolbar .series-header-search { min-width: 60px; }
+}
+/* Narrower still, the sidebar marks the page, so the title gives up its room. */
+@media (min-width:641px) and (max-width:760px) {
+  .app-header:has(.library-header-toolbar) .header-page-title { display: none; }
+  .app-header .library-header-toolbar .series-tabs a { padding-inline: 8px; }
+  .app-header .library-header-toolbar .series-header-search { min-width: 48px; }
+}
 .library-list .reservation-list-row { cursor: pointer; }
 .library-list .reservation-list-detail-button { width: fit-content; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .library-list .reservation-list-detail-button:hover { text-decoration: underline; }

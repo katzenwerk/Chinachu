@@ -4,7 +4,8 @@
 
 html:has(#app > .app-shell) { overflow: hidden; }
 #app:has(> .app-shell) { display: grid; grid-template-rows: auto minmax(0,1fr); height: var(--wui-viewport-dynamic-height); }
-.app-header { position: relative; z-index: 50; display: flex; align-items: center; gap: var(--space-3); width: 100%; height: var(--header-height); padding: 0 var(--space-6); color: var(--header-ink); background: var(--brand); box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+.app-header { position: relative; z-index: 50; display: flex; align-items: center; gap: var(--space-3); width: 100%; height: var(--header-height); min-width: 0; padding: 0 var(--space-6); color: var(--header-ink); background: var(--brand); box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+/* min-width: 0 keeps the header inside the window: its parts shrink instead of pushing the bell out. */
 .header-heading { display: flex; align-items: center; flex: 0 1 auto; gap: var(--space-3); min-width: 0; }
 .brand { position: relative; display: inline-flex; align-items: center; padding-right: 10px; color: inherit; font-size: 22px; font-weight: var(--font-logo-weight); letter-spacing: -.04em; line-height: 1; text-decoration: none; transform: translateY(-1px); }
 .brand:focus-visible { outline: 2px solid var(--header-focus); outline-offset: 4px; border-radius: 2px; }
