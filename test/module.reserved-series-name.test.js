@@ -85,6 +85,21 @@ test('the series worker publishes current reservations with confirmed episode su
 		writeAtomic(cache, result.update.reservedSeriesNames);
 		return result.update;
 	};
+	// A final-episode flag fetched later reaches the rename candidates without matching the events again.
+	writeAtomic(ledgerPaths.reserves, []);
+	await update(11);
+	const jst = time => new Date(time + 9 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+	writeAtomic(options.progLookupPath, { schemaVersion: 1, generation: 1, coverage: [], programs: { 1: { PID: 1, TID: 1, ChID: 999,
+		StTime: jst(recorded.start), EdTime: jst(recorded.end), Count: 7, Flag: 4 } } });
+	const flagged = await update(12);
+	assert.equal(flagged.changed, true);
+	assert.equal(flagged.metrics.resolvedEvents, 0);
+	assert.equal(flagged.metrics.affectedSeries, 0);
+	worker.postMessage({ id: 13, command: 'renameCandidates' });
+	const [finalResult] = await once(worker, 'message');
+	assert.deepEqual(JSON.parse(Buffer.from(finalResult.body)).entries.map(entry => entry.episodes.map(item => [item.number, item.last])), [[[7, true]]]);
+	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
+	await update(14);
 	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
 	assert.equal((await update(2)).changed, false);
 	assert.ok(readSeries(cache, program));

@@ -371,10 +371,14 @@ function filenameFlags(program, workOnly) {
 	var title = String(program.fullTitle || '').trim();
 	var originalTitle = String(program.title || '').trim();
 	var subtitle = String(program.subTitle || '').trim();
-	var protectedParts = [originalTitle, subtitle].filter(Boolean).map(part => {
+	// Enclosed marks (such as 🈡 or 🈥) at the ends of a parsed title or subtitle are marks, not its text.
+	var enclosed = Object.keys(DEFAULT_ENCLOSING_CHARACTER_MAP).join('|');
+	var withoutEdgeMarks = part => part.replace(new RegExp('^(?:(?:' + enclosed + ')\\s*)+|(?:\\s*(?:' + enclosed + '))+$', 'gu'), '');
+	var protectedParts = [originalTitle, subtitle].map(withoutEdgeMarks).filter(Boolean).map(part => {
 		var start = title.indexOf(part);
 		return [start, start + part.length];
 	}).filter(([start]) => start >= 0);
+	var isProtected = index => protectedParts.some(([start, end]) => index >= start && index < end);
 	var labelOf = token => enclosingLabel(token) || token.slice(1, -1).normalize('NFKC').trim();
 	var byEdge = new RegExp('^(?:(?:' + FLAG_TOKEN_SOURCE + ')\\s*)+|(?:\\s*(?:' + FLAG_TOKEN_SOURCE + '))+$', 'gu');
 	var flags = new Set();
@@ -384,13 +388,20 @@ function filenameFlags(program, workOnly) {
 			var label = labelOf(token[0]);
 			if (!(WORK_ATTRIBUTES.has(label) || !workOnly && CONTENT_ATTRIBUTES.has(label))) continue;
 			var index = cluster.index + token.index;
-			if (protectedParts.some(([start, end]) => index >= start && index < end)) continue;
+			if (isProtected(index)) continue;
 			// Parentheses can enclose a title or subtitle at the edge as well as a mark.
 			if (['前', '後'].includes(label) && /^[(（【]/u.test(token[0]) && !/\s/u.test(title[index - 1] || '') &&
 				!(/\s/u.test(title[index + token[0].length] || '')) &&
 				!originalTitle && !enclosingLabel(token[0])) continue;
 			flags.add(label);
 		}
+	}
+	// The EPG flags are read from the raw title, so they also catch marks away from the edges.
+	// Leave out a mark the title shows only inside the work name or the subtitle.
+	for (var flag of Array.isArray(program.flags) ? program.flags : []) {
+		if (flags.has(flag) || !(WORK_ATTRIBUTES.has(flag) || !workOnly && CONTENT_ATTRIBUTES.has(flag))) continue;
+		var marks = [...title.matchAll(new RegExp(FLAG_TOKEN_SOURCE, 'gu'))].filter(token => labelOf(token[0]) === flag);
+		if (!marks.length || marks.some(token => !isProtected(token.index))) flags.add(flag);
 	}
 	return [...flags].map(label => '[' + label + ']').join('');
 }

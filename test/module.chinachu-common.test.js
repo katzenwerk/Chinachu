@@ -108,6 +108,19 @@ describe("formatRecordedName", function() {
 		assert.strictEqual(chinachu.formatRecordedName({ ...seriesProgram, fullTitle: '作品' }, '<fulltitle3>.ts', {
 			series: { title: '作品', episodes: [{ number: 99, first: true }, { number: 100, last: true }] }
 		}), '作品 #99-100[新][終].ts');
+		// The EPG flags carry marks that the title shows away from its edges, or not at all.
+		const finalProgram = { ...seriesProgram, title: '作品', subTitle: '', fullTitle: '作品[終]🈑 【特集】#7🈔', flags: ['終', '字', '二', '再'] };
+		assert.strictEqual(chinachu.formatRecordedName(finalProgram, '<flags2>'), '[二][終][字]');
+		assert.strictEqual(chinachu.formatRecordedName(finalProgram, '<flags2>', { seriesFlagsWorkOnly: true }), '[終]');
+		// Enclosed marks left at the ends of the parsed title or subtitle are still marks.
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, fullTitle: '作品 #7 🈑🈡', subTitle: '🈡', flags: [] }, '<flags2>'), '[字][終]');
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, title: '作品🈥', fullTitle: '作品🈥', flags: [] }, '<flags2>'), '[吹]');
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, fullTitle: '作品 #7', flags: ['終'] }, '<fulltitle3>.ts', { series }), '作品 第2期 #07「副題」[終].ts');
+		const last = { ...series, episodes: [{ ...series.episodes[0], last: true }] };
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, fullTitle: '作品 #7 🈡', flags: ['終'] }, '<fulltitle3>.ts', { series: last }), '作品 第2期 #07「副題」[終].ts');
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, fullTitle: '作品 #7「[終]の章」', subTitle: '[終]の章', flags: ['終'] },
+			'<fulltitle3>.ts', { series }), '作品 第2期 #07「副題」.ts');
+		assert.strictEqual(chinachu.formatRecordedName({ ...finalProgram, fullTitle: '作品 #7', flags: ['新', '字'] }, '<fulltitle3>.ts', { series }), '作品 第2期 #07「副題」[新][字].ts');
 		assert.strictEqual(chinachu.formatRecordedName({ ...seriesProgram, fullTitle: '作品' }, '<fulltitle3>.ts', {
 			series: { title: '作品', epgSubtitle: 'EPG副題', episodes: [{ number: 7 }, { number: 101 }] }
 		}), '作品 #07+101「EPG副題」.ts');
