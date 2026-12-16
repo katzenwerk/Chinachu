@@ -20,7 +20,7 @@ export function loadLotsumi() {
 }
 
 const FORWARDED = ['play', 'pause', 'playing', 'timeupdate', 'durationchange', 'seeking', 'seeked',
-	'ended', 'resize', 'audiotracks', 'audiochannels', 'status'];
+	'ended', 'resize', 'audiotracks', 'audiochannels', 'status', 'warning'];
 
 /** LoTSumi: FFmpeg (WebAssembly) decoding to a WebGL2 canvas with Web Audio output. */
 export class LotsumiEngine extends PlaybackEngine {
@@ -75,7 +75,18 @@ export class LotsumiEngine extends PlaybackEngine {
 		return Promise.resolve(true);
 	}
 
+	/**
+	 * After LoTSumi stopped with an error it neither plays nor seeks. The viewer's play, skip
+	 * or timeline asks the player to open it again at that point ('reopen', detail: seconds).
+	 */
+	#reopen(seconds) {
+		if (!this.#playback.failed || this.capabilities.live) return false;
+		this.emit('reopen', Math.max(0, Number.isFinite(seconds) ? seconds : this.currentTime));
+		return true;
+	}
+
 	play() {
+		if (this.#reopen(this.currentTime)) return Promise.resolve();
 		// iOS mutes Web Audio with the ring/silent switch unless the page asks for media playback
 		// (Safari 16.4+/iOS 17); <video> playback is not affected, so only LoTSumi needs this.
 		try {
@@ -84,7 +95,7 @@ export class LotsumiEngine extends PlaybackEngine {
 		return this.#playback.play();
 	}
 	pause() { this.#playback.pause(); }
-	seek(seconds) { return this.#playback.seek(seconds); }
+	seek(seconds) { return this.#reopen(seconds) || this.#playback.seek(seconds); }
 	selectAudioTrack(pid) { return this.#playback.seek(this.#playback.currentTime, pid); }
 	setVolume(volume, muted) { this.#playback.setVolume(volume, muted); }
 	/** Change the telecine hint, for example when a live programme changes. */

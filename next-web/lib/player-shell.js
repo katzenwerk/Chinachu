@@ -440,9 +440,13 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		}
 		// The timeline is a range input, but its own one-step arrows and ignored space are
 		// of no use here: the player's skip and play/pause keys apply on it as elsewhere.
-		const formControl = event.target !== timeline && event.target.closest?.('input, select, textarea');
+		// On the player's own selects left and right skip too, and never change the choice:
+		// a right arrow on the engine select would otherwise switch engines.
+		const barSelect = event.target.matches?.('select') && chrome.contains(event.target);
+		const formControl = event.target !== timeline && !barSelect && event.target.closest?.('input, select, textarea');
 		if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !formControl) {
-			if (event.repeat || skip(event.key === 'ArrowLeft' ? 'backward' : 'forward')) event.preventDefault();
+			const skipped = !event.repeat && skip(event.key === 'ArrowLeft' ? 'backward' : 'forward');
+			if (event.repeat || skipped || barSelect) event.preventDefault();
 		} else if (event.key === ' ' && !formControl && !event.target.closest?.('button')) {
 			event.preventDefault();
 			togglePlay();
@@ -511,6 +515,22 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	listen(document, 'fullscreenchange', fullscreenChanged);
 	listen(document, 'keydown', documentEscape);
 	listen(stage, 'keydown', keydown);
+	// A control used with the mouse or a tap hands the focus back to the picture. Left on a
+	// select or slider, the arrow keys would change it instead of skipping, and a focused
+	// select would keep the controls from hiding. A control reached with the keyboard keeps it.
+	let pointerControl = null;
+	const returnFocus = control => {
+		if (!control || control !== pointerControl) return;
+		pointerControl = null;
+		if (!destroyed && document.activeElement === control) focusWithoutScroll(picture);
+	};
+	listen(stage, 'pointerdown', event => { pointerControl = event.target.closest?.('button, select, input') || null; });
+	listen(stage, 'keydown', () => { pointerControl = null; }, true);
+	// The path is taken at dispatch, so a button whose icon was just redrawn is still found.
+	// Sliders count on click too, which comes even when the value did not change. A select
+	// does not: its click opens the list, so it waits for the change.
+	listen(stage, 'click', event => returnFocus(event.composedPath().find(node => node instanceof HTMLButtonElement || node instanceof HTMLInputElement)));
+	listen(stage, 'change', event => returnFocus(event.target));
 	for (const type of ['pointermove', 'pointerdown', 'focusin']) listen(stage, type, show);
 	for (const part of [header, bottom, center]) {
 		listen(part, 'pointerenter', event => { if (event.pointerType === 'mouse') { hovered = true; show(); } });

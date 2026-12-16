@@ -2,7 +2,7 @@
 import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
 import { createPlaybackEngine, preparePlaybackEngine } from './engines/index.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
-import { createPlayerShell } from './player-shell.js';
+import { createPlayerShell, formatPlaybackTime } from './player-shell.js';
 
 export { createPlayerOverlay } from './player-shell.js';
 
@@ -32,6 +32,8 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	let tried = new Set();
 	let destroyed = false;
 	let generation = 0;
+	// Set while the engine was opened again by the viewer: it then never falls back on its own.
+	let reopened = false;
 	let requestedUrl = null;
 	let resumeTime = 0;
 	let savedAt = -Infinity;
@@ -40,7 +42,27 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	let resumeEnabled = false;
 	// The programme's genre (passed by the caller) gives LoTSumi a telecine hint.
 	const telecineHint = telecineHintForCategory(category);
-	const setStatus = text => { if (!destroyed) shell.setStatus(text); };
+	// A notice (damaged data LoTSumi skipped) stays in the status line for a while,
+	// instead of being cleared by the engine's own empty status as playback resumes.
+	const NOTICE_MS = 10000;
+	let notice = '';
+	let noticeTimer = null;
+	const setStatus = text => { if (!destroyed) shell.setStatus(text || notice); };
+	function showNotice(text) {
+		notice = text;
+		setStatus(text);
+		window.clearTimeout(noticeTimer);
+		noticeTimer = window.setTimeout(() => {
+			notice = '';
+			if (!destroyed && shell.status.textContent === text) shell.setStatus('');
+		}, NOTICE_MS);
+	}
+	/** LoTSumi went on past damaged data: say where, how far it skipped, and why. */
+	function skippedText({ message, from, to }) {
+		const at = formatPlaybackTime(from);
+		if (!Number.isFinite(to)) return `${at} で破損箇所がありました（${message}）`;
+		return `${at} から ${Math.max(0, to - from).toFixed(1)} 秒を飛ばしました（${message}）`;
+	}
 
 	function savePosition(current, force = false) {
 		if (!resumeEnabled || !positionKey || !current || !current.capabilities.seek ||
@@ -72,10 +94,16 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	function engineFailed(current, error, source, started) {
 		if (destroyed || engine !== current) return;
 		const fallback = nextEngine();
-		// LoTSumi may stop at any time (unsupported stream, WebGL context loss); the others
-		// fall back only before they have played, so a mid-stream error stays visible.
-		if (fallback && (current.type === ENGINE_LOTSUMI || !started)) {
+		// Only an engine that cannot start falls back to the next one. Once playing, the engine
+		// stays as chosen: a stop at a damaged spot is shown where it happened, so its extent
+		// can be seen, and the viewer retries there or picks another engine.
+		if (fallback && !started && !reopened) {
 			void startEngine(fallback, { startSeconds: positionOf(current), fallback: true }).catch(reportError);
+			return;
+		}
+		if (current.type === ENGINE_LOTSUMI) {
+			retryButton.hidden = false;
+			onError(error);
 			return;
 		}
 		if (source === 'media' && current.type === ENGINE_MPEG2TOH264) {
@@ -100,6 +128,12 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 			onEnded();
 		});
 		current.addEventListener('status', event => { if (engine === current) setStatus(event.detail); });
+		current.addEventListener('warning', event => {
+			if (engine !== current) return;
+			console.warn('LoTSumi skipped damaged data:', event.detail);
+			showNotice(skippedText(event.detail));
+		});
+		current.addEventListener('reopen', event => { if (engine === current && !destroyed) void reopenLotsumi(event.detail); });
 		if (chase) {
 			current.addEventListener('timeupdate', () => {
 				if (engine === current && current.currentTime > 0) resumeTime = current.currentTime;
@@ -142,11 +176,13 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	}
 
 	/** Stop the running engine and play the same recording with another one. */
-	async function startEngine(type, { startSeconds: start = 0, fallback = false } = {}) {
+	async function startEngine(type, { startSeconds: start = 0, fallback = false, reopen = false } = {}) {
 		if (destroyed) return;
 		const request = ++generation;
+		reopened = reopen;
 		tried.add(type);
 		shell.setEngineChoices(engineOrder, type);
+		retryButton.hidden = true;
 		const closing = releaseEngine();
 		setStatus(fallback ? shell.engineLabel(type) + 'で読み込み中…' : '読み込み中…');
 		await Promise.all([Promise.resolve(closing).catch(() => {}), preparePlaybackEngine(type)]);
@@ -185,8 +221,21 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 		void startEngine(type, { startSeconds: positionOf(engine) }).catch(reportError);
 	};
 
+	/** LoTSumi cannot resume after it stopped: open it again, where it was or where the viewer asked. */
+	function reopenLotsumi(start) {
+		retryButton.hidden = true;
+		onStatus('');
+		tried = new Set();
+		return startEngine(ENGINE_LOTSUMI, { startSeconds: start, reopen: true }).catch(reportError);
+	}
+
 	const retry = async () => {
-		if (!requestedUrl || destroyed || engine?.type !== ENGINE_MPEG2TOH264) return;
+		if (!requestedUrl || destroyed) return;
+		if (engine?.type === ENGINE_LOTSUMI) {
+			await reopenLotsumi(positionOf(engine));
+			return;
+		}
+		if (engine?.type !== ENGINE_MPEG2TOH264) return;
 		retryButton.hidden = true;
 		onStatus('');
 		await engine.reload(requestedUrl, resumeTime);
@@ -195,6 +244,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	function destroy() {
 		if (destroyed) return;
 		destroyed = true;
+		window.clearTimeout(noticeTimer);
 		retryButton.removeEventListener('click', retry);
 		window.removeEventListener('pagehide', destroy);
 		releaseEngine();

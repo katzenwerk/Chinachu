@@ -186,7 +186,7 @@ test('MP4 registration preserves display metadata after removing the TS without 
 test('the player keeps skip and pause keys on the timeline and offers 90 seconds without a named opening', async () => {
   const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-shell.js'), 'utf8');
   // The range input's own one-step arrows and ignored space must not take over the player's keys.
-  assert.match(shell, /const formControl = event\.target !== timeline && event\.target\.closest/);
+  assert.match(shell, /const formControl = event\.target !== timeline && !barSelect && event\.target\.closest/);
   assert.match(shell, /if \(timelineDragged\) focusWithoutScroll\(picture\);/);
   const { FALLBACK_SKIP_SECONDS } = await import(pathToFileURL(path.join(__dirname, '..', 'next-web/lib/library-player.js')));
   assert.equal(FALLBACK_SKIP_SECONDS, 90);
