@@ -12,6 +12,7 @@ import { createActionContextMenu } from '../components/action-context-menu.js';
 import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { createHomeProgramContextMenu } from '../components/home-program-context-menu.js';
+import { invalidateResources } from '../services/api-client.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { playLibraryFile, downloadLibraryFile } from '../services/library-playback.js';
 import { programActionItems } from '../services/program-actions.js';
@@ -27,6 +28,7 @@ import {
 const SIZE_KEY = 'chinachu.next.series.cardSize';
 const COLUMNS_KEY = 'chinachu.next.series.columns';
 const MOBILE_COLUMNS_KEY = 'chinachu.next.series.mobileColumns';
+const SKIPPED_KEY = 'chinachu.next.series.skipped';
 const VIEW_KEY = 'chinachu.next.series.view';
 const TABS = new Set(['all', 'attention']);
 const dramaSourceLabels = { bangumi: 'Bangumi', 'bangumi-wikipedia': 'Bangumi / Wikipedia', wikipedia: 'Wikipedia' };
@@ -662,7 +664,7 @@ function eventRecordingStatuses(event, jobs) {
 
 function eventStates(event, seriesContext) {
   const states = [];
-  if (event.reservation) states.push('予約');
+  if (event.reservation) states.push(event.reservation.status === 'skipped' ? 'スキップ' : '予約');
   for (const label of new Set((event.recordings || []).map(recording => text(recording.statusLabel)).filter(Boolean))) {
     states.push(label);
   }
@@ -737,6 +739,7 @@ function appendEventLogo(host, event, context, options = {}) {
   };
   eventLogoUpdates.set(button, update);
   update();
+  if (options.kind === 'skipped') button.classList.add('is-skipped');
   if ((options.kind === 'recording' || !options.kind && !event.reservation) &&
       event.recordings?.length && event.recordings.every(recording => recording.deleted)) {
     button.classList.add('is-deleted');
@@ -851,7 +854,8 @@ function createEpisodeCard(episode, size, context) {
     subtitle.textContent = displaySubtitle || (episode.confirmed ? '副題未取得' : episode.status || '判定保留');
   }
   body.append(heading, subtitle);
-  if (!episode.virtual) {
+  const skippedEvents = (episode.skippedEvents || []).slice().sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
+  if (!episode.virtual || skippedEvents.length) {
     const eventRows = document.createElement('div');
     eventRows.className = 'series-event-rows';
     const recordingEvents = episode.events.filter(event => event.recordings?.length)
@@ -860,6 +864,8 @@ function createEpisodeCard(episode, size, context) {
       .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
     appendEventRow(eventRows, '録画履歴', episode.recordings.length, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null);
     appendEventRow(eventRows, '予約', episode.reservations.length, reservationEvents, context, 'reservation');
+    // Shown only with the header's "skipped" option; the menu offers to cancel the skip.
+    appendEventRow(eventRows, 'スキップ', skippedEvents.length, skippedEvents, context, 'skipped');
     if (eventRows.childElementCount) body.append(eventRows);
   }
   // TS actions already live on the recording history logos.
@@ -917,6 +923,29 @@ function seriesContentSignature(item) {
   return JSON.stringify(item, (key, value) => key === 'generation' ? undefined : value);
 }
 
+// Skipped reservations join their episode's card by number. An episode whose every broadcast
+// is skipped has no card of its own, so it gets one; so do skips without a known episode.
+function seriesEpisodesWithSkipped(series) {
+  const skipped = series.skippedReservations || [];
+  if (!skipped.length) return series.episodes;
+  const byNumber = new Map();
+  for (const { episodes, event } of skipped) {
+    for (const number of episodes.length ? episodes : [null]) byNumber.set(number, [...(byNumber.get(number) || []), event]);
+  }
+  const result = series.episodes.map(episode => {
+    const events = episode.confirmed && byNumber.get(episode.number);
+    if (!events) return episode;
+    byNumber.delete(episode.number);
+    return { ...episode, skippedEvents: events };
+  });
+  for (const [number, events] of byNumber) {
+    result.push({ key: 'skipped:' + (number ?? 'unknown'), number, confirmed: number !== null, virtual: true,
+      label: number === null ? '話数未判定' : `第${number}話`, displaySubtitle: '', events: [], recordings: [], reservations: [],
+      libraryFiles: [], skippedEvents: events });
+  }
+  return result.sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity));
+}
+
 function renderSeriesDetail(host, series, tab, context) {
   let cardSize = readPreference(SIZE_KEY, ['small', 'medium', 'large'], 'medium');
   let columns = readPreference(COLUMNS_KEY, ['auto', '3', '4', '5', '6'], 'auto');
@@ -967,6 +996,16 @@ function renderSeriesDetail(host, series, tab, context) {
   mobileColumnSelect.add(new Option('表示: 2列', '2'));
   mobileColumnSelect.add(new Option('表示: 1列', '1'));
   mobileColumnSelect.value = mobileColumns;
+  const skippedSelect = document.createElement('select');
+  skippedSelect.className = 'series-header-desktop-setting';
+  skippedSelect.setAttribute('aria-label', 'スキップした予約');
+  skippedSelect.add(new Option('スキップ: 非表示', 'hide'));
+  skippedSelect.add(new Option('スキップ: 表示', 'show'));
+  skippedSelect.value = readPreference(SKIPPED_KEY, ['hide', 'show'], 'hide');
+  skippedSelect.addEventListener('change', () => {
+    writePreference(SKIPPED_KEY, skippedSelect.value);
+    eventContext.reloadSkipped?.();
+  });
   const renameButton = document.createElement('button');
   renameButton.type = 'button';
   renameButton.className = 'button series-data-button button-with-spinner';
@@ -1025,7 +1064,7 @@ function renderSeriesDetail(host, series, tab, context) {
     const anchor = firstRender ? null : previousAnchor || seriesScrollAnchor(grid);
     const nextCards = new Map();
     const keysSeen = new Map();
-    const cards = currentSeries.episodes.map((episode, index) => {
+    const cards = seriesEpisodesWithSkipped(currentSeries).map((episode, index) => {
       const identity = episodeKey(episode, index);
       const occurrence = keysSeen.get(identity) || 0;
       keysSeen.set(identity, occurrence + 1);
@@ -1078,7 +1117,7 @@ function renderSeriesDetail(host, series, tab, context) {
   renderGrid(true);
   host.append(back, header, grid);
   return {
-    root: grid, seriesId: series.id, sizeSelect, columnSelect, mobileColumnSelect, renameButton, hiddenButton,
+    root: grid, seriesId: series.id, sizeSelect, columnSelect, mobileColumnSelect, skippedSelect, renameButton, hiddenButton,
     update(nextSeries, nextContext) {
       const anchor = seriesScrollAnchor(grid);
       currentSeries = nextSeries;
@@ -1369,9 +1408,11 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       recordedContextMenu.open({ ...recordings[0], key: event.key,
         recordedId: recordings[0].recordedId, title: event.title, fullTitle: event.fullTitle,
         channel: event.channel, seriesContext: context, hideFilter: true }, point);
-    } else if (kind === 'reservation' && event?.reservation && event.ids?.length === 1) {
+    } else if ((kind === 'reservation' || kind === 'skipped') && event?.reservation && event.ids?.length === 1) {
       programContextMenu.open({ id: event.ids[0], title: event.fullTitle || event.title,
-        program: { channel: { id: event.channel?.id } }, seriesContext: context, refresh: () => scheduleRefresh(0) }, point);
+        program: { channel: { id: event.channel?.id } },
+        // A skipped broadcast is not part of the series' episodes; offer no series corrections for it.
+        seriesContext: kind === 'skipped' ? null : context, refresh: () => scheduleRefresh(0) }, point);
     } else contextMenu.open(context, point);
   }
 
@@ -1662,7 +1703,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     const page = append ? listData.pagination.page + 1 : 1;
     try {
       let data = await loadSeriesProjection({ signal: controller.signal, id: selectedId || undefined, event: eventKey || undefined,
-        filter: tab, view: viewMode, q: searchValue, page, refreshThumbnails, generation: append ? renderedGeneration : undefined });
+        filter: tab, view: viewMode, q: searchValue, page, refreshThumbnails, generation: append ? renderedGeneration : undefined,
+        skipped: Boolean(selectedId) && readPreference(SKIPPED_KEY, ['hide', 'show'], 'hide') === 'show' });
       if (controller.signal.aborted || current !== sequence) return;
       if (isList && requestedQuery !== listKey()) { refreshQueued = true; return; }
       if (!append && !refreshThumbnails && renderedGeneration === data.generation && (!isList || renderedQuery === requestedQuery)) {
@@ -1708,7 +1750,9 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         openMenu: contextMenu.open,
         openEventMenu, openMp4Detail, openMp4Menu: mp4Menu.open,
         openBulk,
-        setHidden: updateHidden
+        setHidden: updateHidden,
+        // The skipped reservations come with the detail; read it again without the same-generation shortcut.
+        reloadSkipped: () => { renderedGeneration = null; scheduleRefresh(0); }
       };
       let selected = selectedId ? data.series.find(item => item.id === selectedId) : null;
       if (!selected && eventKey) {
@@ -1725,7 +1769,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           detailView = renderSeriesDetail(container, selected, tab, eventContext);
           installHeader(data, {
             showTabs: false,
-            detailControls: [detailView.sizeSelect, detailView.columnSelect, detailView.mobileColumnSelect, detailView.renameButton, detailView.hiddenButton]
+            detailControls: [detailView.sizeSelect, detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.renameButton, detailView.hiddenButton]
           });
         }
         return;
@@ -1814,7 +1858,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       scheduleRefresh(0);
     }),
     subscribeSeriesNotifications(update => update?.statusOnly ? checkStatus() : scheduleRefresh()),
-    subscribeReservationNotifications(() => scheduleRefresh()),
+    // The reservation menu reads the cached list; drop it when reservations change.
+    subscribeReservationNotifications(() => { invalidateResources(['reserves']); scheduleRefresh(); }),
     subscribeRecordedNotifications(() => scheduleRefresh()),
     subscribeMatchNotifications(() => scheduleRefresh())
   ];

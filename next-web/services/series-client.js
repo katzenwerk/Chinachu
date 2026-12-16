@@ -43,12 +43,12 @@ export function loadPublishedSeriesEvent(eventKey) {
   });
 }
 
-export async function loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter = 'all', view = 'list', page = 1, q = '', generation, refreshThumbnails = false, retry = true } = {}) {
+export async function loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter = 'all', view = 'list', page = 1, q = '', generation, refreshThumbnails = false, skipped = false, retry = true } = {}) {
   const state = await loadSeriesStatus({ signal });
   if (generation && state.generation !== generation) {
     const error = new Error('シリーズ情報が更新されました'); error.status = 409; throw error;
   }
-  const query = id ? ['/api/series/detail.json?id=' + encodeURIComponent(id) + (event ? '&event=' + encodeURIComponent(event) : ''), {}] :
+  const query = id ? ['/api/series/detail.json?id=' + encodeURIComponent(id) + (event ? '&event=' + encodeURIComponent(event) : '') + (skipped ? '&skipped=1' : ''), {}] :
     groupId ? ['/api/series/attention.json?id=' + encodeURIComponent(groupId), {}] :
     event ? ['/api/series/event.json?event=' + encodeURIComponent(event), {}] :
     eventKeys ? ['/api/series/events.json', { method: 'POST', body: JSON.stringify({ eventKeys: [...new Set(eventKeys)].filter(Boolean).sort() }) }] :
@@ -62,7 +62,7 @@ export async function loadSeriesProjection({ signal, id, groupId, event, eventKe
     try {
       data = await sharedRead(query[0], query[1], signal);
     } catch (error) {
-      if (retry && error.status === 409) return loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter, view, page, q, generation, refreshThumbnails, retry: false });
+      if (retry && error.status === 409) return loadSeriesProjection({ signal, id, groupId, event, eventKeys, filter, view, page, q, generation, refreshThumbnails, skipped, retry: false });
       throw error;
     }
     if (!data || data.schemaVersion !== 1 || !Array.isArray(data.series) || !Array.isArray(data.attention)) {

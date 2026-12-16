@@ -115,6 +115,7 @@
 .series-recording-logo .channel-logo.is-thumbnail .channel-logo-image { max-width: min(100%,50px); }
 .series-event-logo-entry.is-selected :is(.channel-logo-image,.channel-logo-fallback):not([hidden]) { border-radius: 5px; outline: 2px solid var(--focus); }
 .series-recording-logo.is-deleted { opacity: .48; filter: grayscale(.75); }
+.series-recording-logo.is-skipped { opacity: .55; filter: grayscale(1); outline: 1px dashed var(--muted); outline-offset: 1px; }
 .series-recording-logo:focus-visible { border-radius: 5px; outline: 2px solid var(--focus); outline-offset: 2px; }
 .series-recording-warning { position: absolute; top: -7px; right: -3px; z-index: 2; color: var(--warning); pointer-events: none; }
 .series-recording-warning.is-muted { color: var(--muted); }
