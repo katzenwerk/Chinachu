@@ -21,3 +21,8 @@
 /node
 /node_modules/*
 /test-local/temporary.test.js
+
+# Local environment notes for Claude (hostnames, services, shares). Never commit.
+CLAUDE.local.md
+# Personal planning notes. Never commit.
+PLAN.md
