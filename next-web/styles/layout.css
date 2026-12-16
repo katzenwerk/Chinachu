@@ -55,7 +55,25 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-band-dot[hidden] { display: none; }
 .header-band-dot.is-held { background: var(--signal-caution); }
 .header-task-icon.is-running .header-band-dot { width: 11px; height: 11px; top: 5px; right: 4px; border: 2px solid #fff; border-left-color: transparent; background: transparent; animation: header-task-spin .8s linear infinite; }
-.header-task-totals { margin: 4px 0; }
+.header-task-glyph { display: grid; place-items: center; }
+.header-task-summary { display: none; }
+/* On a phone the panel sits in the notification panel: say the state in words. */
+.notification-panel .header-auto-ts > summary.header-band-icon { display: flex; justify-content: flex-start; gap: 10px; width: auto; height: auto; }
+.notification-panel .header-task-glyph { position: relative; width: 24px; height: 24px; }
+.notification-panel .header-task-glyph .header-band-dot { top: -3px; right: -4px; border-color: var(--text); }
+.notification-panel .header-task-icon.is-running .header-task-glyph .header-band-dot { top: -4px; right: -5px; border-color: var(--text); border-left-color: transparent; }
+.notification-panel .header-band-dot.is-held { border-color: var(--signal-caution); }
+.notification-panel .header-task-summary { display: inline; }
+.header-task-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.header-task-held { padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb,var(--signal-caution) 22%,transparent); font-size: 12px; }
+.header-task-held[hidden] { display: none; }
+.header-task-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.header-task-list li { display: grid; gap: 4px; }
+.header-task-row { display: flex; justify-content: space-between; gap: 10px; }
+.header-task-state { color: var(--muted); text-align: right; }
+.header-task-current { color: var(--muted); }
+.header-task-empty { color: var(--muted); }
+.header-task-link { color: var(--brand-strong); text-decoration: underline; justify-self: start; }
 @keyframes header-task-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .header-task-icon.is-running .header-band-dot { animation: none; } }
 .header-auto-ts > summary:hover,.header-auto-ts[open] > summary { background: color-mix(in srgb,var(--header-ink) 16%,transparent); }
@@ -69,9 +87,9 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-auto-ts-panel strong { font-size: 13px; }
 .header-auto-ts-panel p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .header-auto-ts-panel progress { width: 100%; height: 8px; }
-.header-auto-ts-panel progress[hidden] { display: none; }
 .header-auto-ts-error { color: var(--danger); }
-.header-auto-ts-error:empty,.header-auto-ts-current:empty { display: none; }
+.header-auto-ts-error:empty { display: none; }
+.header-auto-ts-actions:not(:has(> :not([hidden]))) { display: none; }
 .header-auto-ts-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .header-auto-ts-actions a { color: var(--brand-strong); text-decoration: underline; }
 .header-auto-ts-actions .button { flex: 0 0 auto; }

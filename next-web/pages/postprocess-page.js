@@ -2,16 +2,9 @@ import { createProgramHover, programHoverInfo, setProgramHover } from '../compon
 import { requestAutoThumbnailAction, requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
 import { openImportUnregisteredDialog } from '../components/import-unregistered-dialog.js';
 import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
+import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
 
 const REFRESH_MS = 5000;
-const TYPES = [
-  ['match', 'match更新'],
-  ['ffprobe', 'ffprobe'],
-  ['thumbnail', 'サムネイル'],
-  ['ts', 'TS解析'],
-  ['folder-import', 'ファイル取り込み'],
-  ['rename', 'ファイル一括リネーム']
-];
 
 const SECTIONS = [
   ['tasks', 'タスク状態', renderTasks],
@@ -28,7 +21,7 @@ function node(tag, className = '', value = null) {
   if (value !== null) element.textContent = String(value);
   return element;
 }
-function typeName(type) { return TYPES.find(([key]) => key === type)?.[1] || type; }
+const typeName = postprocessTypeName;
 function number(value) { return Number.isFinite(Number(value)) ? Number(value) : 0; }
 function clock(value) {
   const time = Number(value);
@@ -256,10 +249,10 @@ export function renderPostprocessPage(container) {
   // Operator-wide hold: running work finishes, nothing new starts until released.
   const holdState = node('span', 'postprocess-state is-held', '全体停止中');
   holdState.hidden = true;
-  const holdButton = node('button', 'button postprocess-hold-button', '後処理をすべて一時停止');
+  const holdButton = node('button', 'button postprocess-hold-button', postprocessHoldLabel(false));
   holdButton.type = 'button';
   holdButton.hidden = true;
-  holdButton.title = '実行中の処理は完了まで続け、新しい処理を始めません。再起動後も停止を保ちます。';
+  holdButton.title = POSTPROCESS_HOLD_HINT;
   headingSide.append(updated, holdState, holdButton);
   heading.append(headingSide);
   root.append(heading);
@@ -390,7 +383,7 @@ export function renderPostprocessPage(container) {
       const held = data.hold?.held === true;
       holdButton.hidden = data.hold?.postProcessingHoldVersion !== 1;
       holdButton.dataset.held = String(held);
-      holdButton.textContent = held ? '後処理を再開' : '後処理をすべて一時停止';
+      holdButton.textContent = postprocessHoldLabel(held);
       holdState.hidden = !held;
       holdState.title = held && data.hold.since ? `${clock(data.hold.since)} から停止中` : '';
     } catch (cause) {

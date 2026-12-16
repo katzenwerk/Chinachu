@@ -4,7 +4,8 @@ import { viewportCssPixels } from '../services/ui-scale.js';
 
 const icon = (name, small = false) => `<svg class="icon${small ? ' icon-small' : ''}"><use href="#icon-${name}"></use></svg>`;
 
-import { requestAutoTsAction } from '../services/auto-ts-analysis-client.js';
+import { requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
+import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
 
 const sprite = `
   <svg class="symbol-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -109,21 +110,16 @@ export function createAppShell(root) {
           <span class="recorded-deletion-label">削除処理中</span><span class="recorded-deletion-count"></span>
         </button>
         <details class="header-auto-ts" hidden>
-          <summary class="header-band-icon header-task-icon" aria-label="後処理タスク" title="後処理タスク">${icon('tasks')}<span class="header-band-dot" hidden></span></summary>
+          <summary class="header-band-icon header-task-icon" aria-label="後処理" title="後処理"><span class="header-task-glyph">${icon('tasks')}<span class="header-band-dot" hidden></span></span><span class="header-task-summary">後処理</span></summary>
           <div class="header-auto-ts-panel">
-            <strong>後処理タスク</strong>
-            <p class="header-task-totals"></p>
-            <a class="header-task-link" href="#log?tab=task">タスク画面を開く</a>
-            <strong>保存TSファイル解析</strong>
-            <p class="header-auto-ts-state"></p>
-            <p class="header-auto-ts-totals"></p>
-            <p class="header-auto-ts-current"></p>
-            <progress max="100" value="0" hidden></progress>
+            <div class="header-task-heading"><strong>後処理</strong><span class="header-task-held" hidden>全体停止中</span></div>
+            <ul class="header-task-list"></ul>
             <p class="header-auto-ts-error" role="status"></p>
             <div class="header-auto-ts-actions">
-              <a class="header-auto-ts-issues" href="#recorded?tsIssues=1">DROP／TS異常の録画を表示</a>
-              <button class="button header-auto-ts-pause" type="button">一時停止</button>
+              <a class="header-auto-ts-issues" href="#recorded?tsIssues=1" hidden></a>
+              <button class="button header-task-hold" type="button" title="${POSTPROCESS_HOLD_HINT}" hidden>${postprocessHoldLabel(false)}</button>
             </div>
+            <a class="header-task-link" href="#log?tab=task">後処理の画面を開く</a>
           </div>
         </details>
         <button class="icon-button header-logout-button" id="header-logout" type="button" aria-label="ログアウト" title="ログアウト" hidden>${icon('log-out')}</button>
@@ -287,22 +283,20 @@ export function createAppShell(root) {
   const mobileHeaderActions = root.querySelector('.mobile-header-actions');
   const commonActions = root.querySelector('.header-common-actions');
   const tsHeader = root.querySelector('.header-auto-ts');
-  let tsRuntime = null;
   const taskIcon = tsHeader.querySelector('.header-task-icon');
   const taskDot = taskIcon.querySelector('.header-band-dot');
+  const taskSummary = taskIcon.querySelector('.header-task-summary');
+  const taskHeld = tsHeader.querySelector('.header-task-held');
+  const taskList = tsHeader.querySelector('.header-task-list');
   const issueLink = tsHeader.querySelector('.header-auto-ts-issues');
-  const taskTotals = tsHeader.querySelector('.header-task-totals');
+  const tsError = tsHeader.querySelector('.header-auto-ts-error');
+  const holdButton = tsHeader.querySelector('.header-task-hold');
+  let taskMonitor = null;
   let taskVisible = false;
   const syncTaskHeader = () => {
-    tsHeader.hidden = tsRuntime?.enabled !== true && !taskVisible;
+    tsHeader.hidden = !taskVisible;
     if (tsHeader.hidden) { cancelTsClose(); tsHeader.open = false; }
   };
-  const tsState = tsHeader.querySelector('.header-auto-ts-state');
-  const tsTotals = tsHeader.querySelector('.header-auto-ts-totals');
-  const tsCurrent = tsHeader.querySelector('.header-auto-ts-current');
-  const tsProgress = tsHeader.querySelector('progress');
-  const tsError = tsHeader.querySelector('.header-auto-ts-error');
-  const tsPause = tsHeader.querySelector('.header-auto-ts-pause');
   const fineHover = window.matchMedia('(hover: hover) and (pointer: fine)');
   let tsCloseTimer = null;
   const cancelTsClose = () => {
@@ -338,16 +332,102 @@ export function createAppShell(root) {
     cancelTsClose();
     tsHeader.open = false;
   }));
-  let tsActionPending = false;
-  tsPause.addEventListener('click', async () => {
-    if (tsActionPending || !tsRuntime?.enabled) return;
-    tsActionPending = true;
-    tsPause.disabled = true;
+  let holdPending = false;
+  holdButton.addEventListener('click', async () => {
+    if (holdPending || !taskMonitor) return;
+    holdPending = true;
+    holdButton.disabled = true;
     tsError.textContent = '';
-    try { await requestAutoTsAction(tsRuntime.paused ? 'auto-resume' : 'auto-pause'); }
-    catch (error) { tsError.textContent = error.message; }
-    finally { tsActionPending = false; tsPause.disabled = false; }
+    try {
+      const hold = await requestPostProcessingHold(taskMonitor.hold?.held !== true);
+      renderTaskStatus({ ...taskMonitor, hold });
+    } catch (error) { tsError.textContent = error.message; }
+    finally { holdPending = false; holdButton.disabled = false; }
   });
+  // Why automatic TS analysis is waiting, said briefly for the TS row.
+  const TS_WAIT_REASONS = {
+    paused: 'TS解析を一時停止中',
+    'recording-limit': '録画本数・予約のため待機中',
+    'recording-transition': '録画切替のため待機中',
+    'manual-running': '手動の処理を優先中'
+  };
+  function taskRow(row, monitor) {
+    const item = document.createElement('li');
+    const line = document.createElement('div');
+    line.className = 'header-task-row';
+    const name = document.createElement('span');
+    name.textContent = postprocessTypeName(row.type);
+    const state = document.createElement('span');
+    state.className = 'header-task-state';
+    const parts = [];
+    if (Number.isFinite(row.remaining) && row.remaining > 0) parts.push(`${row.remaining}件`);
+    const auto = row.type === 'ts' ? monitor.auto : null;
+    if (row.state === 'running') parts.push('実行中');
+    else if (row.state === 'held') parts.push('停止中');
+    else if (auto && TS_WAIT_REASONS[auto.state] && row.state !== 'idle') parts.push(TS_WAIT_REASONS[auto.state]);
+    else if (row.state === 'waiting') parts.push('待機中');
+    const failed = Number(auto?.counts?.failed) || 0;
+    if (failed > 0) parts.push(`失敗 ${failed}件`);
+    state.textContent = parts.join('・');
+    line.append(name, state);
+    item.append(line);
+    const current = row.type === 'ts' ? monitor.currentTs : null;
+    if (current) {
+      const title = document.createElement('p');
+      title.className = 'header-task-current';
+      const size = Number(current.size);
+      const percent = current.mode === 'auto' && size > 0
+        ? Math.min(100, Math.floor(100 * (Number(current.bytesRead) || 0) / size)) : null;
+      title.textContent = `${current.title || '対象ファイル確認中'}${percent === null ? '' : `（${percent}%）`}`;
+      item.append(title);
+      if (percent !== null) {
+        const progress = document.createElement('progress');
+        progress.max = 100;
+        progress.value = percent;
+        item.append(progress);
+      }
+    }
+    return item;
+  }
+  function renderTaskStatus(monitor) {
+    taskMonitor = monitor;
+    const queues = Array.isArray(monitor?.queues) ? monitor.queues : [];
+    const auto = monitor?.auto?.enabled === true ? monitor.auto : null;
+    const failed = Number(auto?.counts?.failed) || 0;
+    // A TS row with only failures stays visible: those files need a look.
+    const rows = queues.filter(row => row && (row.state !== 'idle' || (row.type === 'ts' && (failed > 0 || monitor.currentTs))));
+    const open = queues.filter(row => row && row.state !== 'idle');
+    const count = open.reduce((total, row) => total + (Number.isFinite(row.remaining) ? row.remaining : 0), 0);
+    const running = open.some(row => row.state === 'running');
+    const held = monitor?.hold?.held === true;
+    taskVisible = open.length > 0 || auto !== null || held;
+    // Icon only: a dot means work exists, a spinning dot means it is running,
+    // amber means held. Counts live in the panel and the title.
+    taskIcon.classList.toggle('is-running', running && !held);
+    taskDot.classList.toggle('is-held', held);
+    taskDot.hidden = open.length === 0 && !held;
+    const stateText = held ? '全体停止中' : running ? '実行中' : open.length ? '待機中' : '';
+    const label = open.length ? `後処理 ${count}件・${stateText}` : held ? '後処理 全体停止中' : '後処理 待っている処理なし';
+    taskIcon.title = label;
+    taskIcon.setAttribute('aria-label', label);
+    taskSummary.textContent = label;
+    taskHeld.hidden = !held;
+    if (rows.length) taskList.replaceChildren(...rows.map(row => taskRow(row, monitor)));
+    else {
+      const empty = document.createElement('li');
+      empty.className = 'header-task-empty';
+      empty.textContent = '待っている処理はありません';
+      taskList.replaceChildren(empty);
+    }
+    const counts = auto?.counts || {};
+    const issues = Number(Number.isFinite(counts.openIssues) ? counts.openIssues : counts.suspect) || 0;
+    issueLink.hidden = issues <= 0;
+    issueLink.textContent = issues > 0 ? `DROP／TS異常 ${issues}件を表示` : '';
+    holdButton.hidden = monitor?.hold?.postProcessingHoldVersion !== 1;
+    holdButton.textContent = postprocessHoldLabel(held);
+    if (!holdPending) tsError.textContent = auto?.error || '';
+    syncTaskHeader();
+  }
   const mobileToolbar = root.querySelector('.mobile-page-toolbar');
   const menuToggle = root.querySelector('.mobile-menu-toggle');
   const drawerBackdrop = root.querySelector('.mobile-drawer-backdrop');
@@ -1072,62 +1152,10 @@ export function createAppShell(root) {
         notificationButton.classList.add('is-alerting');
       }
     },
-    // Post-processing queues (Operator monitor): a count of outstanding work and
-    // a spinner while any task runs. Held work shows 停止中 instead of a spinner.
+    // Post-processing (Operator monitor): one row per kind of work, the TS file
+    // being analysed, and the Operator-wide hold.
     setTaskStatus(monitor) {
-      const queues = Array.isArray(monitor?.queues) ? monitor.queues : [];
-      const open = queues.filter(row => row && row.state !== 'idle');
-      const count = open.reduce((total, row) => total + (Number.isFinite(row.remaining) ? row.remaining : 0), 0);
-      const running = open.filter(row => row.state === 'running').length;
-      const held = monitor?.hold?.held === true;
-      taskVisible = open.length > 0;
-      // Icon only: a dot means work exists, a spinning dot means it is running,
-      // amber means held. Numbers live in the hover panel and the title.
-      taskIcon.classList.toggle('is-running', running > 0 && !held);
-      taskDot.classList.toggle('is-held', held && open.length > 0);
-      taskDot.hidden = open.length === 0;
-      const taskLabel = open.length ? `後処理タスク ${count}件${held ? '（全体停止中）' : running ? '（実行中）' : '（待機中）'}` : '後処理タスクなし';
-      taskIcon.title = taskLabel;
-      taskIcon.setAttribute('aria-label', taskLabel);
-      const names = { match: 'match更新', ffprobe: '録画時間', thumbnail: 'サムネイル', ts: 'TS解析', 'folder-import': 'ファイル取り込み', rename: '名前整理' };
-      taskTotals.textContent = open.length
-        ? open.map(row => `${names[row.type] || row.type} ${Number.isFinite(row.remaining) ? row.remaining + '件' : ''}${row.state === 'running' ? '（実行中）' : row.state === 'held' ? '（停止中）' : ''}`).join(' / ')
-        : '待っているタスクはありません。';
-      syncTaskHeader();
-    },
-    setAutoTsStatus(status) {
-      tsRuntime = status;
-      syncTaskHeader();
-      if (status?.enabled !== true) return;
-      const counts = status.counts || {};
-      const issues = Number.isFinite(counts.openIssues) ? counts.openIssues : counts.suspect;
-      // Issues are a recorded-results concern; the panel only mentions them.
-      issueLink.textContent = issues > 0 ? `DROP／TS異常 ${issues}件を表示` : 'DROP／TS異常の録画を表示';
-      const labels = {
-        running: status.paused || status.held ? '現在のファイルを完了後に停止' : '解析中',
-        paused: '一時停止中',
-        held: '後処理の全体停止中',
-        'recording-limit': '録画本数・予約のため待機中',
-        'recording-transition': '録画切替のため待機中',
-        'manual-running': '手動メンテナンス中',
-        complete: '解析対象なし',
-        idle: '実行待機中'
-      };
-      tsState.textContent = `状態：${labels[status.state] || '待機中'}`;
-      const total = (counts.completed || 0) + (counts.remaining || 0) + (counts.failed || 0);
-      tsTotals.textContent = `解析済み${counts.completed ?? 0} / 対象${total}件 / 異常${issues ?? 0}件 / 失敗${counts.failed ?? 0}件`;
-      const current = status.current;
-      tsCurrent.textContent = current ? `${current.title || current.id || '解析中'}${current.stage === 'file' ? '（ファイル確認中）' : ''}` : '';
-      const size = current?.size;
-      const bytes = Math.min(Number(current?.bytesRead) || 0, Number(size) || 0);
-      tsProgress.hidden = !Number.isFinite(size) || size <= 0 || current.stage !== 'running';
-      if (!tsProgress.hidden) {
-        tsProgress.value = 100 * bytes / size;
-        tsCurrent.textContent += `：${(bytes / 1048576).toFixed(0)} / ${(size / 1048576).toFixed(0)} MiB（${Math.floor(tsProgress.value)}%）`;
-      }
-      tsPause.textContent = status.paused ? '再開' : '一時停止';
-      tsPause.disabled = tsActionPending;
-      tsError.textContent = status.error || '';
+      renderTaskStatus(monitor);
     },
     setRecordingCount(count) {
       const badge = root.querySelector('#recording-count-badge');

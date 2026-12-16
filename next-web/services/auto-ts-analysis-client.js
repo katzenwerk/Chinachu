@@ -30,6 +30,11 @@ export async function loadTaskMonitor(signal) {
   const response = await fetch(`${URL}?monitor=1`, { headers: { Accept: 'application/json' }, cache: 'no-store', signal });
   const value = await response.json();
   if (!response.ok || value?.monitorVersion !== 1) throw new Error(value?.message || 'タスクの状態を取得できませんでした。');
+  // The monitor carries the automatic TS analysis state too; one read serves both.
+  if (value.auto?.autoAnalysisVersion === 1) {
+    latest = value.auto;
+    listeners.forEach(listener => listener(value.auto));
+  }
   return value;
 }
 export const requestAutoTsAction = action => request(action);

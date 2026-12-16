@@ -22,7 +22,7 @@ import { invalidateResources, loadResource } from './services/api-client.js';
 import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications } from './services/realtime-client.js';
 import { receiveRecordedDeletionProgress, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from './services/recorded-delete-action.js';
 import { subscribeRecordingData } from './services/recording-store.js';
-import { loadAutoTsStatus, loadTaskMonitor, subscribeAutoTsStatus } from './services/auto-ts-analysis-client.js';
+import { loadTaskMonitor } from './services/auto-ts-analysis-client.js';
 import { loadRecordedResultsCounts } from './services/recorded-results-client.js';
 import { pushSystemActivity, subscribeNotificationCenter } from './services/notification-store.js';
 import {
@@ -53,26 +53,7 @@ const unsubscribeDeletionResults = subscribeRecordedDeletionResults(({ message, 
 });
 shell.setAuthentication(authentication.enabled === true, logout);
 const unsubscribeBroadcastClock = subscribeBroadcastClock(state => shell.setServerClockState(state));
-const unsubscribeAutoTsStatus = subscribeAutoTsStatus(status => shell.setAutoTsStatus(status));
-let autoTsPollTimer = null;
-let autoTsPolling = false;
 let autoTsActive = true;
-async function refreshAutoTsStatus() {
-  if (!autoTsActive || autoTsPolling) return;
-  clearTimeout(autoTsPollTimer);
-  autoTsPolling = true;
-  let nextDelay = 60000;
-  try {
-    const status = await loadAutoTsStatus();
-    nextDelay = status.enabled ? status.state === 'running' ? 3000 : 30000 : 120000;
-  } catch (_) {
-    // An older Operator may not implement this feature yet.
-  } finally {
-    autoTsPolling = false;
-    if (autoTsActive) autoTsPollTimer = setTimeout(refreshAutoTsStatus, nextDelay);
-  }
-}
-void refreshAutoTsStatus();
 let taskPollTimer = null;
 let taskPolling = false;
 async function refreshTaskStatus() {
@@ -83,7 +64,7 @@ async function refreshTaskStatus() {
   try {
     const monitor = await loadTaskMonitor();
     shell.setTaskStatus(monitor);
-    if ((monitor.queues || []).some(row => row?.state === 'running')) nextDelay = 4000;
+    if ((monitor.queues || []).some(row => row?.state === 'running') || monitor.auto?.state === 'running') nextDelay = 4000;
   } catch (_) {
     nextDelay = 120000; // An older Operator may not offer the monitor.
   } finally {
@@ -95,7 +76,6 @@ void refreshTaskStatus();
 // Recorded notifications can arrive in bursts; coalesce them into one monitor read.
 let taskNotifyTimer = null;
 const unsubscribeAutoTsRecorded = subscribeRecordedNotifications(() => {
-  void refreshAutoTsStatus();
   clearTimeout(taskNotifyTimer);
   taskNotifyTimer = setTimeout(refreshTaskStatus, 1500);
 });
@@ -410,11 +390,9 @@ window.addEventListener('pagehide', event => {
   if (disposeCurrentPage !== null) disposeCurrentPage();
   unsubscribeRecordingCount();
   autoTsActive = false;
-  clearTimeout(autoTsPollTimer);
   clearTimeout(taskPollTimer);
   clearTimeout(taskNotifyTimer);
   unsubscribeAutoTsRecorded();
-  unsubscribeAutoTsStatus();
   unsubscribeDeletionProgress();
   unsubscribeDeletions();
   unsubscribeDeletionResults();
