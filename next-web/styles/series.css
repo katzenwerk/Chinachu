@@ -86,8 +86,6 @@
 .series-detail-description { display: -webkit-box; margin: 12px 0 0; overflow: hidden; color: var(--muted); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 @media (min-width:761px) { .series-detail-description { word-break: keep-all; overflow-wrap: break-word; text-wrap: pretty; } }
 .series-episode-grid { --series-card-min: 220px; display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--series-card-min)),1fr)); gap: var(--space-3); min-width: 0; }
-.series-episode-grid[data-size="small"] { --series-card-min: 180px; }
-.series-episode-grid[data-size="large"] { --series-card-min: 280px; }
 .series-episode-grid[data-columns="3"] { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .series-episode-grid[data-columns="4"] { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .series-episode-grid[data-columns="5"] { grid-template-columns: repeat(5,minmax(0,1fr)); }
@@ -170,8 +168,6 @@
 .series-bulk-targets strong { font-size: 12px; }
 .series-bulk-targets span { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .series-bulk-confirmation { margin: 0; padding: 9px 10px; border-radius: var(--radius-sm); background: var(--brand-soft); font-size: 12px; }
-.series-episode-grid[data-size="small"] .series-episode-body { padding: 8px; }
-.series-episode-grid[data-size="large"] .series-episode-body { padding: 13px; }
 @media (max-width:1320px) {
   .series-episode-grid[data-columns="6"],.series-episode-grid[data-columns="5"] { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }

@@ -25,7 +25,6 @@ import {
   subscribeMatchNotifications, subscribeRecordedNotifications, subscribeReservationNotifications, subscribeSeriesNotifications
 } from '../services/realtime-client.js';
 
-const SIZE_KEY = 'chinachu.next.series.cardSize';
 const COLUMNS_KEY = 'chinachu.next.series.columns';
 const MOBILE_COLUMNS_KEY = 'chinachu.next.series.mobileColumns';
 const SKIPPED_KEY = 'chinachu.next.series.skipped';
@@ -817,7 +816,7 @@ function seriesThumbnail() {
   return image;
 }
 
-function createEpisodeCard(episode, size, context) {
+function createEpisodeCard(episode, context) {
   const card = document.createElement('article');
   card.className = 'series-episode-card';
   if (context.focusEpisode && episode.confirmed && episode.events.some(event => event.key === context.selectedEventKey)) {
@@ -947,7 +946,6 @@ function seriesEpisodesWithSkipped(series) {
 }
 
 function renderSeriesDetail(host, series, tab, context) {
-  let cardSize = readPreference(SIZE_KEY, ['small', 'medium', 'large'], 'medium');
   let columns = readPreference(COLUMNS_KEY, ['auto', '3', '4', '5', '6'], 'auto');
   let mobileColumns = readPreference(MOBILE_COLUMNS_KEY, ['1', '2'], '2');
   let currentSeries = series;
@@ -980,11 +978,6 @@ function renderSeriesDetail(host, series, tab, context) {
   info.append(titleLine, meta);
   header.append(image, info);
 
-  const sizeSelect = document.createElement('select');
-  sizeSelect.className = 'series-header-desktop-setting';
-  sizeSelect.setAttribute('aria-label', 'カードサイズ');
-  for (const [value, label] of [['small', '小'], ['medium', '中'], ['large', '大']]) sizeSelect.add(new Option(`サイズ: ${label}`, value));
-  sizeSelect.value = cardSize;
   const columnSelect = document.createElement('select');
   columnSelect.className = 'series-header-desktop-setting';
   columnSelect.setAttribute('aria-label', '列数');
@@ -1058,7 +1051,6 @@ function renderSeriesDetail(host, series, tab, context) {
   }
 
   function renderGrid(firstRender = false, previousAnchor = null) {
-    grid.dataset.size = cardSize;
     grid.dataset.columns = columns;
     grid.dataset.mobileColumns = mobileColumns;
     const anchor = firstRender ? null : previousAnchor || seriesScrollAnchor(grid);
@@ -1074,7 +1066,7 @@ function renderSeriesDetail(host, series, tab, context) {
       let card;
       if (old && old.signature === signature) card = old.card;
       else {
-        card = createEpisodeCard(episode, cardSize, eventContext);
+        card = createEpisodeCard(episode, eventContext);
         if (old) {
           eventContext.closeHover?.();
           const prior = old.card.querySelectorAll('details.series-event-overflow');
@@ -1098,11 +1090,6 @@ function renderSeriesDetail(host, series, tab, context) {
     }
   }
 
-  sizeSelect.addEventListener('change', () => {
-    cardSize = sizeSelect.value;
-    writePreference(SIZE_KEY, cardSize);
-    grid.dataset.size = cardSize;
-  });
   columnSelect.addEventListener('change', () => {
     columns = columnSelect.value;
     writePreference(COLUMNS_KEY, columns);
@@ -1117,7 +1104,7 @@ function renderSeriesDetail(host, series, tab, context) {
   renderGrid(true);
   host.append(back, header, grid);
   return {
-    root: grid, seriesId: series.id, sizeSelect, columnSelect, mobileColumnSelect, skippedSelect, renameButton, hiddenButton,
+    root: grid, seriesId: series.id, columnSelect, mobileColumnSelect, skippedSelect, renameButton, hiddenButton,
     update(nextSeries, nextContext) {
       const anchor = seriesScrollAnchor(grid);
       currentSeries = nextSeries;
@@ -1769,7 +1756,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           detailView = renderSeriesDetail(container, selected, tab, eventContext);
           installHeader(data, {
             showTabs: false,
-            detailControls: [detailView.sizeSelect, detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.renameButton, detailView.hiddenButton]
+            detailControls: [detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.renameButton, detailView.hiddenButton]
           });
         }
         return;
