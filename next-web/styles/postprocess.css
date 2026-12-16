@@ -28,6 +28,11 @@
 .postprocess-section[data-section="tasks"] .postprocess-table td:last-child { white-space: normal; overflow-wrap: anywhere; }
 .postprocess-section[data-section="tasks"] .postprocess-table td { vertical-align: top; line-height: 1.5; }
 .postprocess-section[data-section="tasks"] .postprocess-action-row { margin-top: 4px; }
+/* In the task table a row's buttons sit beside its note and wrap below it only when the cell is narrow;
+   a longer notice keeps a line of its own. */
+.postprocess-task-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.postprocess-section[data-section="tasks"] .postprocess-task-note > .postprocess-action-row { margin-top: 0; }
+.postprocess-task-note > p { flex-basis: 100%; margin: 0; }
 .postprocess-action-row { display: flex; flex-wrap: wrap; gap: 6px; }
 /* Table controls follow the 12px table text and 11px state badges, not the 34px toolbar buttons. */
 .postprocess-table .postprocess-action-row .button { min-height: 0; padding: 2px 8px; border-radius: 7px; font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
@@ -65,3 +70,12 @@
 .log-task { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .log-task[hidden] { display: none; }
 .log-task .postprocess-page { padding: 4px 0 12px; }
+
+/* Files the last import left unregistered (view only), grouped by reason. */
+.import-unregistered-group + .import-unregistered-group { margin-top: 18px; }
+.import-unregistered-group h3 { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 6px; font-size: 14px; }
+.import-unregistered-group h3 span { flex: 0 0 auto; color: var(--muted); font-weight: 600; }
+.import-unregistered-group ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+.import-unregistered-group li { display: grid; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.import-unregistered-folder { color: var(--muted); font-size: 11px; user-select: all; }
+.import-unregistered-more,.import-unregistered-empty { margin: 8px 0 0; color: var(--muted); font-size: 13px; }

@@ -4672,14 +4672,16 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	const importStages = { scan: '候補収集', inspect: '番組特定', review: '重複判定', register: '台帳登録', approval: '登録の承認待ち' };
 	const importing = importStages[importTask?.phase];
 	const importHeld = importTask?.held || 0;
+	// Files an import left unregistered wait for nothing: nothing resumes them, so a finished
+	// import is idle with nothing remaining, and its note only says how many were left out.
 	const importRemaining = importing && importTask.phase === 'scan' ? null : importing ?
-		Math.max(importHeld, importTask.total - importTask.registered) : importHeld;
+		Math.max(importHeld, importTask.total - importTask.registered) : 0;
 	const importState = importTask?.error || importTask?.paused && importing ? 'held' :
-		importing ? (importTask.active && !importTask.recordingWait ? 'running' : 'waiting') : importHeld ? 'held' : 'idle';
+		importing ? (importTask.active && !importTask.recordingWait ? 'running' : 'waiting') : 'idle';
 	const importNote = importTask?.error || (importTask?.paused && importing ? '停止中' :
 		importing ? [importTask.recordingWait ? '録画優先' : '', importing,
-			importHeld ? `保留 ${importHeld}件` : ''].filter(Boolean).join('・') :
-			importHeld ? '番組不明・重複等' : '');
+			importHeld ? `未登録 ${importHeld}件` : ''].filter(Boolean).join('・') :
+			importHeld ? `前回の取り込みで未登録 ${importHeld}件` : '');
 	if (importing) group('folder-import', importTask.folder || '全録画先', importState, importNote, importTask.startedAt);
 
 	const renaming = rename?.action === 'rename' && rename.status === 'running';
@@ -4729,7 +4731,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		{ type: 'ts', state: tsState, remaining: remaining.ts.size,
 			note: !auto.enabled ? '自動解析が無効' : auto.paused ? '自動解析を停止中' :
 				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '' },
-		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote },
+		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote, unregistered: importHeld },
 		{ type: 'rename', state: renaming ? rename.waiting ? 'waiting' : 'running' : 'idle',
 			remaining: renameRemaining, note: renaming && rename.waiting ? '録画優先' : '' }
 	];
@@ -4821,7 +4823,7 @@ function handleRecordedThumbnailRequest(request) {
 		return setPostProcessingHold(request.maintenanceAction === 'postprocess-hold');
 	}
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
-		['state', 'monitor-status', 'folder-import-destinations',
+		['state', 'monitor-status', 'folder-import-destinations', 'folder-import-unregistered',
 			'folder-import-pause'].includes(request.maintenanceAction) : request?.action === 'status')) {
 		throw recordedThumbnailRequestError('folder_organize_busy', 409, '振り分け適用中です。完了後に再操作してください。');
 	}

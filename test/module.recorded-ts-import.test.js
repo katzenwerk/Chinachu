@@ -1160,7 +1160,12 @@ test('one WUI start imports all destinations, resumes work and exposes saved res
   assert.equal(f.read('recorded').length, 18);
   assert.ok(operation.completedTasks.some(([type, title]) => type === 'folder-import' && title.includes('.ts')));
   assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 18);
-  assert.equal(operation.context.postProcessingMonitorStatus().queues.find(item => item.type === 'folder-import').remaining, 3);
+  const importRow = operation.context.postProcessingMonitorStatus().queues.find(item => item.type === 'folder-import');
+  // Unregistered files wait for nothing: the finished import is idle and only counts them.
+  assert.deepEqual([importRow.state, importRow.remaining, importRow.note], ['idle', 0, '前回の取り込みで未登録 3件']);
+  const unregistered = await request('unregistered');
+  assert.equal(unregistered.total, 3);
+  assert.ok(unregistered.groups.flatMap(group => group.files).every(file => path.isAbsolute(file) && /\.ts$/.test(file)));
   assert.deepEqual(f.read('match'), [protectedSkip]);
   await verifyRecordingPriority();
   operation.context.beforeApproval = () => { operation.context.recording = [{ id: 'at-commit' }]; };
@@ -1346,6 +1351,7 @@ test('both WUI entries share one confirmation and the task table preserves contr
     actionFeedback: {},
     controller: { signal: 'test signal' },
     requestTsFolderImport: async input => { submissions.push(input); },
+    openImportUnregisteredDialog: () => {},
     refresh: async () => {}
   });
   vm.runInContext(extract('const TASK_STATES', 'function renderAutoThumbnail(') + '\nlet acting = false, disposed = false;\n' +
@@ -1360,11 +1366,11 @@ test('both WUI entries share one confirmation and the task table preserves contr
   assert.ok(!controls.some(element => element.dataset.folderImportAction === 'approve'));
   assert.ok(controls.some(element => /旧方式で開始したタスク/.test(element.value)));
   const pause = controls.find(element => element.dataset.folderImportAction === 'pause');
-  await click({ target: { closest: () => pause } });
+  await click({ target: { closest: selector => selector === '[data-folder-import-action]' ? pause : null } });
   assert.equal(JSON.stringify(submissions), JSON.stringify([{ action: 'pause', jobId: 'fixture' }]));
   const ended = context.renderTasks({ queues: [{ type: 'ffprobe', state: 'held', remaining: 1 }], importProbeRetry: true });
   const retry = descendants(ended.rows[0][3]).find(element => element.dataset.folderImportAction === 'retry-ffprobe');
-  await click({ target: { closest: () => retry } });
+  await click({ target: { closest: selector => selector === '[data-folder-import-action]' ? retry : null } });
   assert.equal(JSON.stringify(submissions[1]), JSON.stringify({ action: 'retry-ffprobe' }));
 
   const scan = { id: 'all', all: true, phase: 'scan', scanFailures: 2 };
@@ -1372,10 +1378,12 @@ test('both WUI entries share one confirmation and the task table preserves contr
   assert.equal(scanning[0], 'ファイル取り込み');
   assert.equal(scanning[1], '待機中');
   assert.equal(scanning[2], '—');
-  assert.ok(descendants(scanning[3]).some(element => element.value === '到達不能 2箇所'));
   const stopped = context.renderTasks({ queues: [importRow], folderImport: { ...scan, phase: 'inspect', paused: true } }).rows[0];
   const stoppedActions = descendants(stopped[3]).map(element => element.dataset.folderImportAction).filter(Boolean);
   assert.deepEqual(stoppedActions, ['resume', 'end']);
+  const finished = context.renderTasks({ queues: [{ ...importRow, state: 'idle', remaining: 0, unregistered: 3 }],
+    folderImport: { ...scan, phase: 'complete' } }).rows[0];
+  assert.ok(descendants(finished[3]).some(element => element.dataset.importUnregistered === ''));
 
   // The existing worker manager uses one job and waits between files. The worker
   // transaction is mocked so no file is renamed or moved.

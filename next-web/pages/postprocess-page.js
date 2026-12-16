@@ -1,5 +1,6 @@
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { requestAutoThumbnailAction, requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
+import { openImportUnregisteredDialog } from '../components/import-unregistered-dialog.js';
 import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
 
 const REFRESH_MS = 5000;
@@ -91,7 +92,7 @@ function actionButton(action, title, jobId) {
   return button;
 }
 
-function importControls(task, details) {
+function importControls(task, details, unregistered = 0) {
   if (!task) return;
   const actions = node('div', 'postprocess-action-row');
   if (task.id && task.phase !== 'complete') {
@@ -105,21 +106,21 @@ function importControls(task, details) {
       actions.append(actionButton('pause', '停止', task.id));
     }
   }
-  if (actions.children.length) details.append(actions);
-  if (task.scanFailures || task.reasons?.length) {
-    const more = node('details');
-    more.append(node('summary', '', '詳細'));
-    if (task.scanFailures) more.append(node('p', '', `到達不能 ${task.scanFailures}箇所`));
-    for (const item of task.reasons || []) more.append(node('p', '', `${item.count}件 · ${item.reason}`));
-    details.append(more);
+  if (unregistered > 0) {
+    // View only: which files the import left out, and why.
+    const list = node('button', 'button', '未登録の一覧');
+    list.type = 'button';
+    list.dataset.importUnregistered = '';
+    actions.append(list);
   }
+  if (actions.children.length) details.append(actions);
 }
 
 function renderTasks(data) {
   const queues = data.queues || [];
   const rows = queues.map(item => {
-    const details = node('div', '', item.note);
-    if (item.type === 'folder-import') importControls(data.folderImport, details);
+    const details = node('div', 'postprocess-task-note', item.note);
+    if (item.type === 'folder-import') importControls(data.folderImport, details, item.unregistered);
     if ((item.type === 'ffprobe' && data.importProbeRetry) || (item.type === 'match' && item.retry)) {
       const actions = node('div', 'postprocess-action-row');
       actions.append(actionButton(item.type === 'match' ? 'retry-match' : 'retry-ffprobe', '再試行'));
@@ -210,8 +211,9 @@ function taskTarget(item, data) {
   return target;
 }
 
-function completedStatus(value) {
-  if (value === 'held') return status('held', '保留あり');
+function completedStatus(value, type) {
+  // An import's unregistered files wait for nothing, so they are not called held.
+  if (value === 'held') return status('held', type === 'folder-import' ? '未登録あり' : '保留あり');
   return value === 'suspect' ? status('warning', '異常') :
     value === 'interrupted' ? status('idle', '中断') :
     value === 'failed' ? status('failed', '失敗') : status('complete', '完了');
@@ -222,7 +224,7 @@ function renderCompleted(data) {
     typeName(item.type),
     taskTarget(item, data),
     elapsed(item.durationMs),
-    completedStatus(item.status)
+    completedStatus(item.status, item.type)
   ]);
   return rows.length ? dataTable(['終了時刻', '処理種別', '対象・内容', '所要時間', '結果'], rows,
     (data.completed || []).map(item => `${item.type}:${item.id}:${item.finishedAt}`)) :
@@ -291,6 +293,10 @@ export function renderPostprocessPage(container) {
   error.after(actionFeedback);
   let acting = false;
   root.addEventListener('click', async event => {
+    if (event.target.closest('[data-import-unregistered]')) {
+      openImportUnregisteredDialog();
+      return;
+    }
     const button = event.target.closest('[data-folder-import-action]');
     if (!button || acting) return;
     acting = true;

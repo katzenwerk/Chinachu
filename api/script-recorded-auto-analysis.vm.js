@@ -12,7 +12,7 @@
     return response.error(405);
   }
   // Uses the authenticated WUI API and the existing private Operator IPC.
-  storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 },
+  storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000, maxBytes: 1024 * 1024 },
     { maintenance: true, action: 'status', maintenanceAction: action, recordingJobsOnly: recordingJobsOnly })
     .then(function(result) {
       if (!result || (recordingJobsOnly ? result.recordingJobsVersion !== 1 : action === 'monitor-status' ? result.monitorVersion !== 1 :

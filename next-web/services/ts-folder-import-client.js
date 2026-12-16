@@ -11,6 +11,14 @@ export async function requestTsFolderImport(input, signal) {
   return result;
 }
 
+/** The files the last import left unregistered: { total, truncated, groups: [{ reason, count, files }] }. */
+export async function loadUnregisteredImports(signal) {
+  const response = await fetch('/api/recorded-folder-import.json', { headers: { Accept: 'application/json' }, cache: 'no-store', signal });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(result?.message || `未登録のファイルを取得できませんでした（HTTP ${response.status}）。`);
+  return result;
+}
+
 export function bindTsImportStart(button, feedback) {
   button.addEventListener('click', () => {
     if (button.disabled) return;
