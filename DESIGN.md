@@ -57,6 +57,7 @@ thorn をどう設計したいかをまとめる。作業時の決まりは [CLA
   - 実行：`next-web/components/program-action-runner.js`
   - メニューの枠：`next-web/components/action-context-menu.js`
   - 新しい操作は一覧に足す。1つのメニューやモーダルにだけ足さない。
+  - 右クリックメニューは `bindContextMenu`（またはメニューの `bind`）でつなぐ。画面は対象の取り出しだけを書き、右クリック・メニューキー・先読みを個別につながない。
 - 再生画面は共通のプレーヤー枠（`next-web/lib/player-shell.js`）を使う。録画・ライブ・追っかけ・MP4 で操作や見た目を分けない。
 - 共通の部品を変えたら、それを使っている画面を洗い出して確かめる。
 

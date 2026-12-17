@@ -22,6 +22,7 @@ function recordedFilters(item) {
 export function createRecordedContextMenu({ onAction, prepareItem }) {
   return createActionContextMenu({
     label: '録画結果の操作',
+    prefetchKey: item => item?.key || item?.recordedId || item?.id || null,
     async prepareItem(item) {
       const ready = typeof prepareItem === 'function' ? await prepareItem(item) : item;
       // A detail model has media and actions; list items never do.

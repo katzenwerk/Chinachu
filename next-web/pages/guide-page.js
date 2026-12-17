@@ -102,35 +102,20 @@ function ruleProgram(program, reserves) {
   };
 }
 
-let activeGuideMenu = null;
-
-function closeGuideProgramMenu() {
-  activeGuideMenu?.destroy();
-  activeGuideMenu = null;
-}
-
-export function createGuideProgramMenu({ program, x, y, resolveRule, onRule, onChanged }) {
-  closeGuideProgramMenu();
-  const menu = createHomeProgramContextMenu({
-    resolveRule: (item, context) => resolveRule(context),
+// The programme menu of the guide, search and the reservation timeline, made once per screen and
+// reused. An item carries the screen's rule handling with its programme:
+// { id, title, program, refresh, resolveRule(context), onRule(ruleAction) }.
+export function createProgramMenu() {
+  return createHomeProgramContextMenu({
+    resolveRule: (item, context) => item.resolveRule(context),
     onAction(action, item) {
-      if (action === 'rule') return onRule(item.ruleAction);
+      if (action === 'rule') return item.onRule(item.ruleAction);
       if (action === 'copy-title') return void copyProgramTitle(item.title).catch(error => window.alert(String(error?.message || error)));
       if (action === 'search-google' || action === 'search-wikipedia') {
         window.open(programSearchUrl(action === 'search-google' ? 'google' : 'wikipedia', item.title), '_blank', 'noopener');
       }
     }
   });
-  activeGuideMenu = menu;
-  menu.open({ id: program.id, title: programActionTitle(program), program, refresh: onChanged }, { x, y });
-  return {
-    dataset: menu.element.dataset,
-    contains: target => menu.element.contains(target),
-    remove() {
-      menu.destroy();
-      if (activeGuideMenu === menu) activeGuideMenu = null;
-    }
-  };
 }
 
 function enableMouseDragScroll(scroll) {
@@ -233,6 +218,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
   container.className = 'guide-page';
   container.innerHTML = '<section class="panel guide-loading"><p>番組表を読み込んでいます…</p></section>';
   const programHover = createProgramHover(container);
+  const programMenu = createProgramMenu();
 
   function gridRange() {
     return weeklyChannel ? { start: dayStart, end: dayStart + DAY_MS } : displayRange;
@@ -263,7 +249,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     const scroll = container.querySelector('.guide-scroll');
     normalView = { left: scroll.scrollLeft, top: scroll.scrollTop, dayStart, displayRange };
     weeklyChannel = { id: channel.id, name: channel.name };
-    closeGuideProgramMenu();
+    programMenu.close();
     updateWeeklyControls();
     renderGrid();
     scroll.scrollLeft = 0;
@@ -455,17 +441,11 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
           statuses: state.key === 'none' ? [] : [state.label] }));
         if (initial) {
           cell.addEventListener('click', () => openProgramDetailDialog({ id: entry.program.id, onChanged: refreshState }));
-          const openContext = event => {
+          programMenu.bind(cell, () => {
             const program = entry.program;
             const displayProgram = entry.displayProgram;
-            programHover.close();
-            event.preventDefault();
-            event.stopPropagation();
-            const rect = cell.getBoundingClientRect();
-            const point = event.type === 'contextmenu' && (event.clientX || event.clientY)
-              ? { x: event.clientX, y: event.clientY } : { x: rect.left + 16, y: rect.top + 16 };
-            createGuideProgramMenu({ program: displayProgram, ...point,
-              onChanged: () => refreshState(['recording', 'reserves']),
+            return { id: displayProgram.id, title: programActionTitle(displayProgram), program: displayProgram,
+              refresh: () => refreshState(['recording', 'reserves']),
               resolveRule: context => {
                 const rules = context.detail.rules;
                 const linked = ruleProgram(displayProgram, data.reserves);
@@ -490,12 +470,8 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
                   preferredRuleUids.delete(program.id);
                   await refreshState();
                 }, action);
-              } });
-          };
-          cell.addEventListener('contextmenu', openContext);
-          cell.addEventListener('keydown', event => {
-            if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openContext(event);
-          });
+              } };
+          }, { beforeOpen: () => programHover.close() });
         }
         if (cell.parentElement !== canvas) canvas.append(cell);
       });
@@ -679,7 +655,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
       } finally { button.disabled = false; }
     });
     const scroll = container.querySelector('.guide-scroll');
-    scroll.addEventListener('scroll', () => { closeGuideProgramMenu(); programHover.close(); }, { passive: true });
+    scroll.addEventListener('scroll', () => programHover.close(), { passive: true });
     dragDispose = enableMouseDragScroll(scroll);
     renderGrid();
     layoutObserver = new ResizeObserver(scheduleLayout);
@@ -707,13 +683,6 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     if (!disposed) container.innerHTML = `<section class="panel empty-page"><h2>番組表を読み込めません</h2><p>${escapeHtml(cause.message)}</p></section>`;
   });
 
-  const dismissMenu = event => {
-    const menu = activeGuideMenu;
-    if (event.key === 'Escape') closeGuideProgramMenu();
-    if (event.type === 'pointerdown' && menu && !menu.element.contains(event.target)) closeGuideProgramMenu();
-  };
-  document.addEventListener('keydown', dismissMenu);
-  document.addEventListener('pointerdown', dismissMenu);
   return () => {
     disposed = true;
     programHover.dispose();
@@ -728,10 +697,8 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     dateCalendar?.destroy();
     logoHandles.forEach(handle => handle.dispose());
     closeActiveLiveOverlay();
-    closeGuideProgramMenu();
+    programMenu.destroy();
     document.querySelector('.guide-program-dialog')?.close();
     ruleDialog?.close();
-    document.removeEventListener('keydown', dismissMenu);
-    document.removeEventListener('pointerdown', dismissMenu);
   };
 }

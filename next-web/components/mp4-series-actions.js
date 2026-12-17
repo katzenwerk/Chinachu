@@ -5,7 +5,8 @@ export function createMp4SeriesActions({ onChanged, refresh, onError }) {
   let correction;
   const controller = new AbortController();
 
-  async function prepare(file) {
+  // report receives a failure; by default the onError given above.
+  async function prepare(file, report = onError) {
     if (file.kind !== 'mp4') return { file };
     try {
       const response = await fetch('/api/library/' + encodeURIComponent(file.id) + '/series.json',
@@ -16,7 +17,7 @@ export function createMp4SeriesActions({ onChanged, refresh, onError }) {
       return { file: { ...file, linkSource }, series, episode, subtitle, manualGeneration };
     } catch (error) {
       // Playback and download remain available while the series worker is offline.
-      if (!controller.signal.aborted) onError(error);
+      if (!controller.signal.aborted) report(error);
       return { file };
     }
   }

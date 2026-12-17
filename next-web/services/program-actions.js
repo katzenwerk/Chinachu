@@ -1,6 +1,6 @@
 import { loadProgramDetail } from './program-detail-client.js';
 import { buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from './program-detail-model.js';
-import { loadSeriesProjection } from './series-client.js';
+import { loadPublishedSeriesEvents } from './series-client.js';
 import { buildSeriesEventIndex } from './series-event-model.js';
 
 // Share only in-flight detail reads; never keep a stale action model after completion.
@@ -19,7 +19,8 @@ export async function loadProgramActionContext(id, knownSeriesContext, eventKey 
   if (model.eventKey && knownKey === model.eventKey) seriesContext = knownSeriesContext;
   else if (model.eventKey) {
     try {
-      const snapshot = await loadSeriesProjection({ eventKeys: [model.eventKey] });
+      // Menus may read ahead on hover: use the published series, which starts no rebuild.
+      const snapshot = await loadPublishedSeriesEvents([model.eventKey]);
       seriesContext = programSeriesContext(model, detail.program, buildSeriesEventIndex(snapshot).get(model.eventKey) || null);
     } catch (_) { /* 詳細モーダルと同様、シリーズ取得失敗でも番組操作は利用する。 */ }
   }

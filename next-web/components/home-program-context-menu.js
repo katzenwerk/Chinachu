@@ -112,6 +112,7 @@ export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilt
   const menu = createActionContextMenu({
     label: '番組の操作',
     prepareItem,
+    prefetchKey: item => item?.id ? `${item.kind || 'program'}:${item.id}` : null,
     itemsFor,
     onAction(action, target) {
       const { item, model } = target;

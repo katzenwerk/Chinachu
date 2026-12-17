@@ -13,7 +13,8 @@ export function mountRecordingList(container, {
   showStorageWarnings = false,
   cardVariant = 'default',
   compactEmpty = false,
-  onContextMenu = null
+  // (container, itemOf) => unbind: a menu's bind. itemOf(event) gives the card's { model, program }.
+  bindMenu = null
 } = {}) {
   const cards = new Map();
   const grid = document.createElement('div');
@@ -58,12 +59,12 @@ export function mountRecordingList(container, {
     models.forEach(model => {
       let card = cards.get(model.key);
       if (!card) {
-        card = createRecordingCard(model, { onWatch: openRecordingLiveOverlay, variant: cardVariant, mobileContext: typeof onContextMenu === 'function' });
+        card = createRecordingCard(model, { onWatch: openRecordingLiveOverlay, variant: cardVariant, mobileContext: typeof bindMenu === 'function' });
         cards.set(model.key, card);
       } else {
         card.update(model);
       }
-      if (typeof onContextMenu === 'function') card.element.dataset.homeRecordingKey = model.key;
+      if (typeof bindMenu === 'function') card.element.dataset.homeRecordingKey = model.key;
       if (card.element === cursor) cursor = cursor.nextSibling;
       else grid.insertBefore(card.element, cursor);
     });
@@ -144,27 +145,14 @@ export function mountRecordingList(container, {
     });
   }
 
-  function openContext(event) {
-    if (typeof onContextMenu !== 'function') return;
+  function contextItem(event) {
     const card = event.target.closest?.('.recording-card[data-home-recording-key]');
-    if (!card || !container.contains(card)) return;
+    if (!card || !container.contains(card)) return null;
     const item = contextModels.get(card.dataset.homeRecordingKey);
-    if (!item?.model?.id) return;
-    event.preventDefault();
-    const rect = card.getBoundingClientRect();
-    const point = event.type === 'contextmenu'
-      ? { x: event.clientX, y: event.clientY }
-      : { x: rect.left + 16, y: rect.top + 16 };
-    onContextMenu(item, point);
+    return item?.model?.id ? item : null;
   }
-  const keyboardContext = event => {
-    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
-    openContext(event);
-  };
-  if (typeof onContextMenu === 'function') {
-    container.addEventListener('contextmenu', openContext);
-    container.addEventListener('keydown', keyboardContext);
-  }
+
+  const unbindMenu = typeof bindMenu === 'function' ? bindMenu(container, contextItem) : null;
 
   const unsubscribe = subscribeRecordingData(renderState);
   const unsubscribeSeries = subscribeSeriesNotifications(update => {
@@ -185,8 +173,7 @@ export function mountRecordingList(container, {
     unsubscribe();
     unsubscribeSeries();
     seriesRequest?.abort();
-    container.removeEventListener('contextmenu', openContext);
-    container.removeEventListener('keydown', keyboardContext);
+    unbindMenu?.();
     unsubscribeStorage?.();
     window.clearInterval(timer);
     clearCards();

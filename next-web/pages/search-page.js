@@ -4,7 +4,8 @@ import { openProgramDetailDialog } from '../components/program-detail-dialog.js'
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor-dialog.js';
-import { createGuideProgramMenu } from './guide-page.js';
+import { createProgramMenu } from './guide-page.js';
+import { programActionTitle } from '../services/program-actions.js';
 import { CONFLICT_DESCRIPTION, programEndTime, ruleAction } from '../services/program-detail-model.js';
 import { subscribeRecordingNotifications, subscribeReservationNotifications, subscribeScheduleNotifications } from '../services/realtime-client.js';
 import { programState } from '../services/timetable-model.js';
@@ -54,7 +55,7 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
   let hasReservationData = false;
   let pageIndex = 0;
   let latestRequest = 0;
-  let contextMenu = null;
+  let menuKey = null;
   let ruleDialog = null;
   let defaultUpcomingOnly = !(initialParams.get('q') || '').trim();
   let displayBoundaryTimer = null;
@@ -68,6 +69,7 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
     <div class="program-search-pagination" data-pagination hidden><button class="button" type="button" data-prev>前へ</button><span data-page></span><button class="button" type="button" data-next>次へ</button></div>`;
   container.replaceChildren(section);
   const programHover = createProgramHover(section);
+  const programMenu = createProgramMenu();
 
   const toolbar = document.createElement('div');
   toolbar.className = 'program-search-header';
@@ -97,13 +99,9 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
   setCompact(compactMedia);
   compactMedia.addEventListener('change', setCompact);
 
-  function closeMenu() {
-    contextMenu?.remove();
-    contextMenu = null;
-  }
   function retireRow(key, entry) {
     if (entry.row.querySelector('[aria-describedby="program-hover"]')) programHover.close();
-    if (contextMenu?.dataset.programKey === key) closeMenu();
+    if (menuKey === key) programMenu.close();
     entry.logo.dispose();
   }
 
@@ -221,17 +219,10 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
         row.addEventListener('keydown', event => {
           if (event.target === row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(); }
         });
-        const openContext = event => {
-          event.preventDefault();
-          event.stopPropagation();
-          closeMenu();
+        programMenu.bind(row, () => {
           const displayProgram = { ...program, channel: displayChannel };
-          contextMenu = createGuideProgramMenu({
-            program: displayProgram,
-            ...(event.type === 'contextmenu' && (event.clientX || event.clientY)
-              ? { x: event.clientX, y: event.clientY }
-              : { x: row.getBoundingClientRect().left + 16, y: row.getBoundingClientRect().top + 16 }),
-            onChanged: reloadReservations,
+          return { id: displayProgram.id, title: programActionTitle(displayProgram), program: displayProgram,
+            refresh: reloadReservations,
             resolveRule: context => {
               const rules = context.detail.rules;
               const linked = linkedRuleProgram(displayProgram, reserves);
@@ -240,14 +231,8 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
               if (result.mode === 'unavailable' && result.ruleUid && result.label === '関連ルールは現在の一覧にありません') return { mode: 'create' };
               return result;
             },
-            onRule: action => openRuleAction(displayProgram, action)
-          });
-          contextMenu.dataset.programKey = key;
-        };
-        row.addEventListener('contextmenu', openContext);
-        row.addEventListener('keydown', event => {
-          if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openContext(event);
-        });
+            onRule: action => openRuleAction(displayProgram, action) };
+        }, { beforeOpen: () => { menuKey = key; } });
       }
       searchRows.set(key, { row, logo, signature });
       desired.push(row);
@@ -390,7 +375,7 @@ export function renderSearchPage(container, initialParams = new URLSearchParams(
     window.clearTimeout(keywordTimer);
     window.clearTimeout(displayBoundaryTimer);
     latestRequest += 1;
-    closeMenu();
+    programMenu.destroy();
     ruleDialog?.close?.();
     compactMedia.removeEventListener('change', setCompact);
     releases.forEach(release => release?.());

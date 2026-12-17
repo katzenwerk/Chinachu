@@ -131,7 +131,7 @@ function createRecordingSection() {
   return panel;
 }
 
-function mountRecordingSection(container, isActive, onContextMenu) {
+function mountRecordingSection(container, isActive, bindMenu) {
   const panel = createRecordingSection();
   const content = panel.querySelector('.home-recording-content');
 
@@ -139,7 +139,7 @@ function mountRecordingSection(container, isActive, onContextMenu) {
   return mountRecordingList(content, {
     showStorageWarnings: true,
     cardVariant: 'home',
-    onContextMenu,
+    bindMenu: (content, itemOf) => bindMenu(content, itemOf, { beforeOpen: () => isActive() }),
     compactEmpty: true,
     onCountChange(value, status) {
       if (!isActive()) return;
@@ -346,7 +346,7 @@ function createReservationTimelineRenderer() {
   return { element: timeline, render, dispose };
 }
 
-function mountReservationSection(container, isActive, onContextMenu) {
+function mountReservationSection(container, isActive, bindMenu) {
   const panel = createReservationSection();
   const content = panel.querySelector('.home-reservation-content');
   const programHover = createProgramHover(content);
@@ -372,21 +372,13 @@ function mountReservationSection(container, isActive, onContextMenu) {
   });
 
   container.replaceChildren(panel);
-  const openContext = event => {
+  const unbindMenu = bindMenu(content, event => {
     const row = event.target.closest?.('.home-reservation-timeline-row[data-reservation-key]');
-    if (!row || !content.contains(row)) return;
+    if (!row || !content.contains(row)) return null;
     const program = latestPrograms.find(value => value?.id && value.id === row.dataset.reservationKey);
-    if (!program) return;
-    event.preventDefault();
-    const rect = row.getBoundingClientRect();
-    onContextMenu?.({ kind: 'reservation', id: program.id, title: program.title || program.fullTitle || '', program },
-      event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : { x: rect.left + 16, y: rect.top + 16 }, requestRefresh);
-  };
-  const keyboardContext = event => {
-    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) openContext(event);
-  };
-  content.addEventListener('contextmenu', openContext);
-  content.addEventListener('keydown', keyboardContext);
+    return program ? { kind: 'reservation', id: program.id, title: program.title || program.fullTitle || '', program,
+      refresh: requestRefresh } : null;
+  }, { beforeOpen: () => isActive() });
 
   function renderPrograms(programs) {
     hasReservationSnapshot = true;
@@ -520,8 +512,7 @@ function mountReservationSection(container, isActive, onContextMenu) {
     unsubscribe();
     unsubscribeSeries();
     unsubscribeStorage();
-    content.removeEventListener('contextmenu', openContext);
-    content.removeEventListener('keydown', keyboardContext);
+    unbindMenu();
     window.clearInterval(timer);
     window.clearTimeout(displayBoundaryTimer);
     timelineRenderer.dispose();
@@ -542,7 +533,7 @@ function createRecentRecordedSection() {
   return panel;
 }
 
-function mountRecentRecordedSection(container, isActive, onContextMenu) {
+function mountRecentRecordedSection(container, isActive, bindMenu) {
   const panel = createRecentRecordedSection();
   const content = panel.querySelector('.home-recorded-content');
   const grid = document.createElement('div');
@@ -671,26 +662,17 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
     return refreshPromise;
   }
 
-  const openContext = event => {
+  const unbindMenu = bindMenu(content, event => {
     const card = event.target.closest?.('.recorded-card[data-recorded-key]');
-    if (!card || !content.contains(card)) return;
+    if (!card || !content.contains(card)) return null;
     const item = contextItems.get(card.dataset.recordedKey);
-    if (!item) return;
-    event.preventDefault();
-    const contextItem = { ...item, seriesContext: recordedSeriesContext(item, seriesEventIndex) };
-    let point = { x: event.clientX, y: event.clientY };
-    if (event.type === 'contextmenu') dismissProgramHover();
-    else {
-      const rect = event.target.getBoundingClientRect();
-      point = { x: rect.left + 16, y: rect.top + 16 };
+    return item ? { ...item, seriesContext: recordedSeriesContext(item, seriesEventIndex), refresh: requestRefresh } : null;
+  }, {
+    beforeOpen: () => {
+      if (!isActive()) return false;
+      dismissProgramHover();
     }
-    onContextMenu?.(contextItem, point, requestRefresh);
-  };
-  const keyboardContext = event => {
-    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) openContext(event);
-  };
-  content.addEventListener('contextmenu', openContext);
-  content.addEventListener('keydown', keyboardContext);
+  });
 
   const unsubscribe = subscribeMatchNotifications(requestRefresh);
   const unsubscribeSeries = subscribeSeriesNotifications(update => {
@@ -703,8 +685,7 @@ function mountRecentRecordedSection(container, isActive, onContextMenu) {
     requestController?.abort();
     unsubscribe();
     unsubscribeSeries();
-    content.removeEventListener('contextmenu', openContext);
-    content.removeEventListener('keydown', keyboardContext);
+    unbindMenu();
     clearCards();
   };
 }
@@ -923,20 +904,14 @@ export function renderHomePage(container, options = {}) {
     }
   });
 
-  function openHomeContext(item, point, refresh = null) {
-    if (!isActive()) return;
-    recentRecordedMenu.close();
-    homeProgramMenu.open({ ...item, refresh }, point);
-  }
-  function openRecentContext(item, point, refresh) {
-    if (!isActive()) return;
-    homeProgramMenu.close();
-    recentRecordedMenu.open({ ...item, refresh }, point);
-  }
-  const disposeRecording = mountRecordingSection(recordingHost, isActive, ({ model, program }, point) =>
-    openHomeContext({ kind: 'recording', id: model.id, title: model.title, model, program }, point));
-  const disposeReservations = mountReservationSection(reservationHost, isActive, openHomeContext);
-  const disposeRecorded = mountRecentRecordedSection(recordedHost, isActive, openRecentContext);
+  const recordingItem = ({ model, program }) => ({ kind: 'recording', id: model.id, title: model.title, model, program });
+  const disposeRecording = mountRecordingSection(recordingHost, isActive, (content, itemOf, options) =>
+    homeProgramMenu.bind(content, event => {
+      const item = itemOf(event);
+      return item ? recordingItem(item) : null;
+    }, options));
+  const disposeReservations = mountReservationSection(reservationHost, isActive, homeProgramMenu.bind);
+  const disposeRecorded = mountRecentRecordedSection(recordedHost, isActive, recentRecordedMenu.bind);
   const unsubscribeStorageSafety = subscribeStorageData(state => {
     if (!active || !page.isConnected || state.data === null) return;
     updateCapacityWarning(buildHomeStorageWarning(state.data, state.status === 'error'));

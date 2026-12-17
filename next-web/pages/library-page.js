@@ -187,21 +187,23 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   });
   // The menu lists what the detail dialog offers for the same file, from the shared action list.
   const showError = error => { feedback.textContent = String(error?.message || error); };
+  // The menu may read ahead while the pointer rests on a row, so a failure is shown when it opens.
   async function prepareMenuItem(file) {
     if (file.kind === 'mp4') {
-      const mp4 = await mp4Actions.prepare(file);
-      return { file, mp4, model: buildMp4DetailModel(mp4.file, mp4) };
+      let failure = null;
+      const mp4 = await mp4Actions.prepare(file, error => { failure = error; });
+      return { file, mp4, model: buildMp4DetailModel(mp4.file, mp4), failure };
     }
     try {
       const { model, seriesContext } = await loadProgramActionContext(file.id);
       return { file, model, seriesContext, recordedId: file.id };
     } catch (error) {
       // Without the recording's details only the file itself can be used.
-      showError(error);
-      return { file, model: null, recordedId: file.id };
+      return { file, model: null, recordedId: file.id, failure: error };
     }
   }
   function menuItems(item) {
+    if (item.failure) showError(item.failure);
     if (item.model) return programMenuItems(item);
     return [...['play', 'download'].map(action => ({ action, label: programActionLabel(action), group: 'primary' })),
       { action: 'detail', label: '詳細', group: 'manage' }];
@@ -209,6 +211,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   const contextMenu = createActionContextMenu({
     label: 'ファイルの操作',
     prepareItem: prepareMenuItem,
+    prefetchKey: file => file?.id ? `${file.kind || ''}:${file.id}` : null,
     itemsFor: menuItems,
     onAction(action, item) {
       const { file } = item;
@@ -219,30 +222,17 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     }
   });
   const contextFile = event => filesByEntry.get(event.target.closest?.('.reservation-list-row, .recorded-card'));
-  entries.addEventListener('contextmenu', event => {
-    const file = contextFile(event);
-    if (!file) return;
-    event.preventDefault();
-    contextMenu.open(file, { x: event.clientX, y: event.clientY });
-  });
-  entries.addEventListener('keydown', event => {
-    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+  contextMenu.bind(entries, contextFile);
+  const more = element('button', 'button library-more', 'もっと見る');
+  more.type = 'button';
+  more.hidden = true;
+  container.replaceChildren(crumbs, summary, feedback, entries, more);
   const autoLoader = createAutoLoader({
     scroller: getPageScroll(container),
     target: more,
     canLoad: () => !loading && !more.hidden && Boolean(data?.hasMore),
     load: () => void load(page + 1)
   });
-    const file = contextFile(event);
-    if (!file) return;
-    event.preventDefault();
-    const rect = event.target.getBoundingClientRect();
-    contextMenu.open(file, { x: rect.left + 16, y: rect.top + 16 });
-  });
-  const more = element('button', 'button library-more', 'もっと見る');
-  more.type = 'button';
-  more.hidden = true;
-  container.replaceChildren(crumbs, summary, feedback, entries, more);
 
   function updateNavigation() {
     modes.replaceChildren(...[['files', 'ファイル'], ['folders', 'フォルダ']].map(([value, label]) => {
@@ -303,7 +293,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     const body = await response.json().catch(() => null);
     if (signal.aborted) return null;
     if (!response.ok || !Array.isArray(body?.files) || !Array.isArray(body?.folders)) {
-    loading = true;
       throw new Error(body?.error?.message || 'ファイル一覧を取得できませんでした。');
     }
     return body;
@@ -314,6 +303,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     request?.abort();
     const current = new AbortController();
     request = current;
+    loading = true;
     more.disabled = true;
     feedback.textContent = '';
     if (!data) summary.textContent = 'ファイルを読み込んでいます…';
@@ -332,7 +322,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
           if (!seen.has(key)) { seen.add(key); files.push(file); }
         }
         reached = pageNumber;
-      if (nextPage > 1) autoLoader.block();
         if (!body.hasMore) break;
       }
       page = reached;
@@ -343,6 +332,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     } catch (error) {
       if (current.signal.aborted) return;
       if (!data) summary.textContent = '';
+      if (nextPage > 1) autoLoader.block();
       feedback.textContent = error.message;
       const retry = element('button', 'button', '再試行');
       retry.type = 'button';
@@ -373,7 +363,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   });
 
   function refresh() {
-    autoLoader.dispose();
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => void load(1, { keepLoaded: true }), 280);
   }
@@ -384,6 +373,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
 
   return () => {
     request?.abort();
+    autoLoader.dispose();
     detailDialog?.close();
     mp4Actions.dispose();
     contextMenu.destroy();

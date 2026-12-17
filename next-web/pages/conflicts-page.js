@@ -6,13 +6,14 @@ import { channelLogoUrl } from '../services/recording-model.js';
 import { reservationTags } from '../services/reservation-model.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
-import { loadProgramActionContext, copyProgramTitle, programSearchUrl } from '../services/program-actions.js';
+import { bindContextMenu } from '../components/action-context-menu.js';
+import { loadProgramActionContext, copyProgramTitle, programActionTitle, programSearchUrl } from '../services/program-actions.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { seriesEventHref } from '../services/series-event-model.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { operatorRecordingInfo } from '../services/recorded-result-warnings.js';
 import { subscribeRecordedNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
-import { createGuideProgramMenu } from './guide-page.js';
+import { createProgramMenu } from './guide-page.js';
 import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor-dialog.js';
 import { MOBILE_QUERY } from '../components/mobile-layout.js';
 import { ruleAction } from '../services/program-detail-model.js';
@@ -199,7 +200,7 @@ function historyTracks(programs, range) {
   return { rows: ordered, unavailable };
 }
 
-function createTimeline(programs, target, targetPeriod, offsetHours, onShift, onContextMenu, general = null, tuners = null) {
+function createTimeline(programs, target, targetPeriod, offsetHours, onShift, bindMenu, general = null, tuners = null) {
   const actual = general?.history === true;
   const range = general === null ? timelineRange(targetPeriod, offsetHours) : {
     start: general.start,
@@ -379,20 +380,7 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, on
         event.preventDefault();
         openProgramDetailDialog({ id });
       });
-      if (id) {
-        const openContext = event => {
-          event.preventDefault();
-          event.stopPropagation();
-          const rect = link.getBoundingClientRect();
-          const point = event.type === 'contextmenu' && (event.clientX || event.clientY)
-            ? event : { clientX: rect.left + 16, clientY: rect.top + 16 };
-          onContextMenu(entry.program, point);
-        };
-        link.addEventListener('contextmenu', openContext);
-        link.addEventListener('keydown', event => {
-          if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openContext(event);
-        });
-      }
+      if (id) bindMenu(link, entry.program);
       plot.append(link);
     }));
     row.append(label, plot);
@@ -475,7 +463,7 @@ function appendBookingLoadRows(chart, entries, segments, range, ticks, position)
   });
 }
 
-function createConflictCard(program, period, programs, offsetHours, onShift, onContextMenu, tuners) {
+function createConflictCard(program, period, programs, offsetHours, onShift, bindMenu, tuners) {
   const card = document.createElement('section');
   card.className = 'panel conflict-card';
   card.dataset.programId = String(program.id || '');
@@ -494,7 +482,7 @@ function createConflictCard(program, period, programs, offsetHours, onShift, onC
   heading.append(identity);
   const link = detailLink(program);
   if (link) heading.append(link);
-  card.append(heading, createTimeline(programs, program, period, offsetHours, onShift, onContextMenu, null, tuners));
+  card.append(heading, createTimeline(programs, program, period, offsetHours, onShift, bindMenu, null, tuners));
   return card;
 }
 
@@ -504,7 +492,8 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   let expiryTimer = null;
   let programs = null;
   let tuners = null;
-  let activeMenu = null;
+  // The programme the reservation menu was opened for, closed if the programme changes.
+  let menuProgram = null;
   let ruleDialog = null;
   const preferredRuleUids = new Map();
   const timelineOffsets = new Map();
@@ -538,7 +527,8 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
 
   function setMode(value) {
     if (mode === value) return;
-    programHover.close(); activeMenu?.remove(); activeMenu = null;
+    programHover.close();
+    programMenu.close();
     historyMenu.close();
     mode = value;
     tabs.querySelectorAll('button').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.mode === mode)));
@@ -647,7 +637,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     if (signature === historySignature) return;
     const current = historyHost.querySelector('.conflicts-timeline-section');
     const incoming = createTimeline(historyPrograms, null, null, 0,
-      delta => changeOverviewStart(overviewStart + delta * HOUR_MS), openHistoryMenu, {
+      delta => changeOverviewStart(overviewStart + delta * HOUR_MS), bindHistoryMenu, {
         history: true, start: overviewStart, omitCalendar: Boolean(current),
         isCurrent: overviewStart === Math.floor(Date.now() / HOUR_MS) * HOUR_MS,
         onStartChange: changeOverviewStart,
@@ -764,20 +754,16 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       }
     }
   });
-  function openHistoryMenu(program, event) {
-    programHover.close();
-    activeMenu?.remove(); activeMenu = null;
-    void historyMenu.open(program, { x: event.clientX, y: event.clientY });
-  }
+  const bindHistoryMenu = (element, program) => bindContextMenu(element,
+    () => ({ menu: historyMenu, item: program }), { beforeOpen: () => programHover.close() });
 
-  function openProgramMenu(program, event) {
-    historyMenu.close();
-    activeMenu?.remove();
-    activeMenu = createGuideProgramMenu({
+  const programMenu = createProgramMenu();
+  function programMenuItem(program) {
+    return {
+      id: program.id,
+      title: programActionTitle(program),
       program,
-      x: event.clientX,
-      y: event.clientY,
-      onChanged: () => refresh(true),
+      refresh: () => refresh(true),
       resolveRule: context => {
         const rules = context.detail.rules;
         const linked = {
@@ -818,10 +804,15 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
           }
         });
       }
-    });
-    activeMenu.dataset.programId = String(program.id || '');
-    activeMenu.dataset.programSignature = JSON.stringify(program);
+    };
   }
+  const bindProgramMenu = (element, program) => bindContextMenu(element,
+    () => ({ menu: programMenu, item: programMenuItem(program) }), {
+      beforeOpen: () => {
+        programHover.close();
+        menuProgram = { id: String(program.id || ''), signature: JSON.stringify(program) };
+      }
+    });
 
   const conflictCards = new Map();
   let overviewSignature = null;
@@ -834,8 +825,8 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     const conflicts = programs.filter(program => program?.isConflict === true && program.isSkip !== true &&
       interval(program)?.end > now).sort((a, b) => interval(a).start - interval(b).start);
     clearExpiryTimer();
-    if (activeMenu && activeMenu.dataset.programSignature !== JSON.stringify(programs.find(program => String(program.id || '') === activeMenu.dataset.programId))) {
-      activeMenu.remove(); activeMenu = null;
+    if (menuProgram && menuProgram.signature !== JSON.stringify(programs.find(program => String(program.id || '') === menuProgram.id))) {
+      programMenu.close(); menuProgram = null;
     }
     count.textContent = `競合 ${conflicts.length}件`;
     const desired = [];
@@ -851,7 +842,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
         const element = createConflictCard(program, period, programs, offsetHours, delta => {
           timelineOffsets.set(id, (timelineOffsets.get(id) || 0) + delta);
           render();
-        }, openProgramMenu, tuners);
+        }, bindProgramMenu, tuners);
         if (entry) { closeRemovedHover(entry.element); entry.element.replaceWith(element); }
         entry = { element, signature };
         conflictCards.set(id, entry);
@@ -879,7 +870,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       overviewCalendar = null;
       overview.replaceChildren(createTimeline(programs, null, null, 0, delta => {
         changeOverviewStart(overviewStart + delta * HOUR_MS);
-      }, openProgramMenu, {
+      }, bindProgramMenu, {
         start: overviewStart,
         isCurrent: overviewStart === currentHour,
         onStartChange: changeOverviewStart,
@@ -953,7 +944,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     programHover.dispose();
     generation++;
     clearExpiryTimer();
-    activeMenu?.remove();
+    programMenu.destroy();
     historyMenu.destroy();
     overviewCalendar?.destroy();
     historyCalendar?.destroy();

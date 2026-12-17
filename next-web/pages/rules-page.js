@@ -602,21 +602,9 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     if (action === 'delete' && row.uid) { openDeleteDialog(row.uid); return; }
     if (action === 'toggle' && row.uid) void toggleRule(row);
   }});
-  const openRowContext = event => {
-    if (event.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+  contextMenu.bind(listHost, event => {
     const item = event.target.closest?.('.rule-row');
-    if (!item || !listHost.contains(item)) return;
-    const row = rowByElement.get(item);
-    if (!row) return;
-    event.preventDefault();
-    const rect = item.getBoundingClientRect();
-    const point = event.type === 'contextmenu' && (event.clientX || event.clientY)
-      ? { x: event.clientX, y: event.clientY } : { x: rect.left + 16, y: rect.top + 16 };
-    contextMenu.open(row, point);
-  };
-  listHost.addEventListener('contextmenu', openRowContext);
-  listHost.addEventListener('keydown', event => {
-    if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) openRowContext(event);
+    return item && listHost.contains(item) ? rowByElement.get(item) || null : null;
   });
 
   async function toggleRule(row) {

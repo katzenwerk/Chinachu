@@ -9,7 +9,7 @@ import { headerCompactMedia, MOBILE_QUERY } from '../components/mobile-layout.js
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { openSeriesBulkCorrectionDialog, openSeriesCorrectionDialog } from '../components/series-correction-dialog.js';
 import { openSeriesRenameDialog } from '../components/series-rename-dialog.js';
-import { createActionContextMenu } from '../components/action-context-menu.js';
+import { bindContextMenu, createActionContextMenu } from '../components/action-context-menu.js';
 import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { createHomeProgramContextMenu } from '../components/home-program-context-menu.js';
@@ -349,32 +349,17 @@ function appendSeriesMenuButton(host, state) {
     event.stopPropagation();
     const item = state.item;
     const rect = button.getBoundingClientRect();
-    state.context.openSeriesMenu({ kind: 'series', tid: item.tid, hidden: item.hidden === true, series: item }, {
-      x: rect.right, y: rect.bottom
-    });
+    state.context.seriesMenu.open(seriesMenuItem(item), { x: rect.right, y: rect.bottom });
   });
   host.append(button);
   state.menuButton = button;
 }
 
+const seriesMenuItem = item => ({ kind: 'series', tid: item.tid, hidden: item.hidden === true, series: item });
+
 function attachSeriesOperations(target, state) {
-  const open = ({ x, y }) => {
-    const item = state.item;
-    if (item.libraryOnly) return;
-    state.context.openSeriesMenu({ kind: 'series', tid: item.tid, hidden: item.hidden === true, series: item }, { x, y });
-  };
-  target.addEventListener('contextmenu', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    open({ x: event.clientX, y: event.clientY });
-  });
-  target.addEventListener('keydown', event => {
-    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = target.getBoundingClientRect();
-    open({ x: rect.left + Math.min(rect.width, 48), y: rect.top + Math.min(rect.height, 40) });
-  });
+  bindContextMenu(target, () => state.item.libraryOnly ? null
+    : { menu: state.context.seriesMenu, item: seriesMenuItem(state.item) });
 }
 
 function seriesListMeta(item, tab) {
@@ -681,23 +666,14 @@ function eventTooltip(event, seriesContext, statuses) {
   ].join('\n');
 }
 
-function bindLogoActions(button, openDetail, openMenu) {
+// A logo opens its detail on a click, and its menu (targetOf() gives { menu, item }) on a right
+// click. On phones a tap opens the menu, as the … button of a list row does.
+function bindLogoActions(button, openDetail, targetOf) {
+  bindContextMenu(button, () => targetOf());
   button.addEventListener('click', () => {
     if (!window.matchMedia(MOBILE_QUERY).matches) return openDetail();
     const rect = button.getBoundingClientRect();
-    openMenu({ x: rect.left, y: rect.bottom });
-  });
-  button.addEventListener('contextmenu', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    openMenu({ x: event.clientX, y: event.clientY });
-  });
-  button.addEventListener('keydown', event => {
-    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = button.getBoundingClientRect();
-    openMenu({ x: rect.left + 16, y: rect.top + 16 });
+    button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
   });
 }
 
@@ -747,7 +723,7 @@ function appendEventLogo(host, event, context, options = {}) {
   const menuContext = () => ({ ...(context.eventIndex?.get(event.key) || seriesEventContext(event, context)),
     selectedEpisode: options.selectedEpisode ?? null });
   bindLogoActions(button, () => context.openDetail(context.eventIndex?.get(event.key) || seriesEventContext(event, context)),
-    point => context.openEventMenu(menuContext(), point, options.kind));
+    () => context.eventMenuTarget(menuContext(), options.kind));
   wrapper.append(button);
   if (context.selectedEventKey === event.key) wrapper.classList.add('is-selected');
   host.append(wrapper);
@@ -897,7 +873,7 @@ function createEpisodeCard(episode, context) {
       button.append(logo.element);
       const item = () => ({ file, title, series: context.candidates[0], episode: episode.number,
         subtitle: episode.displaySubtitle, manualGeneration: context.manualGeneration, card });
-      bindLogoActions(button, () => context.openMp4Detail(item()), point => context.openMp4Menu(item(), point));
+      bindLogoActions(button, () => context.openMp4Detail(item()), () => ({ menu: context.mp4Menu, item: item() }));
       if (file.id === context.selectedMp4) {
         card.classList.add('is-targeted');
         entry.classList.add('is-selected');
@@ -1383,24 +1359,24 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         searchEventTitle(action, item.title || '');
     }
   });
-  function openEventMenu(context, point, kind) {
-    contextMenu.close();
-    mp4Menu.close();
-    recordedContextMenu.close();
-    programContextMenu.close();
+  const refreshFromMenu = () => scheduleRefresh(0);
+  // Which menu an event opens, and with what. Opening and reading ahead both use it.
+  function eventMenuTarget(context, kind) {
     const event = context?.event;
     const recordings = event?.recordings || [];
     if (kind === 'recording' && recordings.length === 1 &&
         recordings[0].recordedId && !recordings[0].deleted) {
-      recordedContextMenu.open({ ...recordings[0], key: event.key,
+      return { menu: recordedContextMenu, item: { ...recordings[0], key: event.key,
         recordedId: recordings[0].recordedId, title: event.title, fullTitle: event.fullTitle,
-        channel: event.channel, seriesContext: context, hideFilter: true }, point);
-    } else if ((kind === 'reservation' || kind === 'skipped') && event?.reservation && event.ids?.length === 1) {
-      programContextMenu.open({ id: event.ids[0], title: event.fullTitle || event.title,
+        channel: event.channel, seriesContext: context, hideFilter: true } };
+    }
+    if ((kind === 'reservation' || kind === 'skipped') && event?.reservation && event.ids?.length === 1) {
+      return { menu: programContextMenu, item: { id: event.ids[0], title: event.fullTitle || event.title,
         program: { channel: { id: event.channel?.id } },
         // A skipped broadcast is not part of the series' episodes; offer no series corrections for it.
-        seriesContext: kind === 'skipped' ? null : context, refresh: () => scheduleRefresh(0) }, point);
-    } else contextMenu.open(context, point);
+        seriesContext: kind === 'skipped' ? null : context, refresh: refreshFromMenu } };
+    }
+    return { menu: contextMenu, item: context };
   }
 
   async function updateHidden(tid, hidden) {
@@ -1657,7 +1633,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     renderSeriesList(overviewView.list, {
       ...data, series: data.series.slice(0, visibleCount), attention: data.attention.slice(0, visibleCount)
     }, tab, searchValue, viewMode, {
-      openSeriesMenu: contextMenu.open, selectedAttentionEvents, changeAttentionSelection
+      seriesMenu: contextMenu, selectedAttentionEvents, changeAttentionSelection
     });
     updateAttentionSelectionCount();
     updateOverviewPagination();
@@ -1725,7 +1701,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         focusEpisode,
         openDetail,
         openMenu: contextMenu.open,
-        openEventMenu, openMp4Detail, openMp4Menu: mp4Menu.open,
+        eventMenuTarget, openMp4Detail, mp4Menu,
         openBulk,
         setHidden: updateHidden,
         // The skipped reservations come with the detail; read it again without the same-generation shortcut.

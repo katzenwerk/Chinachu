@@ -37,6 +37,24 @@ export async function loadSeriesRecordingJobs(signal) {
   return value;
 }
 
+// The published projection of a few events, for context menus: no status read and no refresh
+// is scheduled, so reading ahead on hover never starts a series rebuild on the server. Entries
+// carry the generation, as loadSeriesProjection's do; a correction checks it again when saved.
+export async function loadPublishedSeriesEvents(eventKeys, { signal } = {}) {
+  const keys = [...new Set(eventKeys)].filter(Boolean).sort();
+  const data = await sharedRead('/api/series/events.json', {
+    method: 'POST', body: JSON.stringify({ eventKeys: keys, publishedOnly: true })
+  }, signal);
+  if (!data || data.schemaVersion !== 1 || !Array.isArray(data.series) || !Array.isArray(data.attention)) {
+    throw new Error('シリーズAPIの応答形式が不正です');
+  }
+  const tag = entry => ({ ...entry, generation: data.generation });
+  return { ...data,
+    series: data.series.map(item => ({ ...item, episodes: (item.episodes || []).map(episode =>
+      ({ ...episode, events: (episode.events || []).map(tag) })) })),
+    attention: data.attention.map(group => ({ ...tag(group), events: (group.events || []).map(tag) })) };
+}
+
 export function loadPublishedSeriesEvent(eventKey) {
   return sharedRead('/api/series/events.json', {
     method: 'POST', body: JSON.stringify({ eventKeys: [eventKey], publishedOnly: true })

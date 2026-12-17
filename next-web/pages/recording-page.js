@@ -20,9 +20,11 @@ export function renderRecordingPage(container) {
   });
   const dispose = mountRecordingList(page.querySelector('.recording-page-content'), {
     showStorageWarnings: true,
-    onContextMenu({ model, program }, point) {
-      menu.open({ kind: 'recording', id: model.id, title: model.title, model, program, refresh: retryRecordingData }, point);
-    }
+    bindMenu: (content, itemOf) => menu.bind(content, event => {
+      const item = itemOf(event);
+      return item && { kind: 'recording', id: item.model.id, title: item.model.title, model: item.model,
+        program: item.program, refresh: retryRecordingData };
+    })
   });
   return () => { menu.destroy(); dispose(); };
 }

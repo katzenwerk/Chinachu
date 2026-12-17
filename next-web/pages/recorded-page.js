@@ -685,21 +685,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     if (!item) return null;
     return { ...item, seriesContext: recordedSeriesContext(item, seriesEventIndex) };
   }
-  content.addEventListener('contextmenu', event => {
-    const item = contextTarget(event);
-    if (!item) return;
-    event.preventDefault();
-    dismissProgramHover();
-    contextMenu.open(item, { x: event.clientX, y: event.clientY });
-  });
-  content.addEventListener('keydown', event => {
-    if (!(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) return;
-    const item = contextTarget(event);
-    if (!item) return;
-    event.preventDefault();
-    const rect = event.target.getBoundingClientRect();
-    contextMenu.open(item, { x: rect.left + 16, y: rect.top + 16 });
-  });
+  contextMenu.bind(content, contextTarget, { beforeOpen: () => dismissProgramHover() });
 
   searchInput.addEventListener('compositionstart', () => {
     searchComposing = true;

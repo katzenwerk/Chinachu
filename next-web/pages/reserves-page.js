@@ -462,28 +462,19 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     }
   });
 
-  function openRowContext(event) {
+  const refreshFromMenu = () => requestRefresh(true);
+  // The item the menu opens with; reading ahead uses the same one.
+  function rowContextItem(event) {
     const row = event.target.closest?.('.reservation-list-row[data-reservation-key]');
-    if (!row || !content.contains(row)) return;
+    if (!row || !content.contains(row)) return null;
     const model = models.find(value => value.key === row.dataset.reservationKey);
-    if (!model?.id) return;
+    if (!model?.id) return null;
     const program = latestPrograms.find(value => value?.id != null && String(value.id) === model.id);
-    if (!program) return;
-    event.preventDefault();
-    dismissProgramHover();
-    const rect = row.getBoundingClientRect();
-    const point = event.type === 'contextmenu'
-      ? { x: event.clientX, y: event.clientY }
-      : { x: rect.left + 16, y: rect.top + 16 };
-    contextMenu.open({ kind: 'reservation', id: model.id,
-      title: program.title || program.fullTitle || '', program, refresh: () => requestRefresh(true) }, point);
+    if (!program) return null;
+    return { kind: 'reservation', id: model.id, title: program.title || program.fullTitle || '', program, refresh: refreshFromMenu };
   }
 
-  content.addEventListener('contextmenu', openRowContext);
-  const keyboardContext = event => {
-    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) openRowContext(event);
-  };
-  content.addEventListener('keydown', keyboardContext);
+  const unbindContextMenu = contextMenu.bind(content, rowContextItem, { beforeOpen: () => dismissProgramHover() });
 
   const calendar = createMonthCalendar(dateJumpHost, { onSelect: jumpToDate, highlightDays: 8 });
   const mobileMedia = window.matchMedia(MOBILE_QUERY);
@@ -519,8 +510,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     active = false;
     listRenderer.dispose();
     dismissProgramHover();
-    content.removeEventListener('contextmenu', openRowContext);
-    content.removeEventListener('keydown', keyboardContext);
+    unbindContextMenu();
     contextMenu.destroy();
     calendar.destroy();
     mobileMedia.removeEventListener('change', syncCalendarPlacement);
