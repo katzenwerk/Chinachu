@@ -1,3 +1,38 @@
+# Chinachu 0.10.7-thorn.50
+
+## Library
+
+- List TS and MP4 files together, without a format choice. The page is still being developed.
+- The list no longer repeats where each file is stored, and the header keeps the tabs and the search box on one line.
+
+## Series
+
+- Show a series' future skipped reservations beside its episodes (off by default; choose it in the page header). They are not counted as episodes, and their menu offers to cancel the skip.
+- Remove the card size choice. Automatic columns keep the former medium width.
+- Take filename marks from the programme's EPG flags as well, when the title shows them away from its edges or not at all. A final-episode flag that arrives later now reaches the rename candidates.
+
+## Playback
+
+- When LoTSumi stops with an error during playback, play, skip, the timeline and the retry button open it again at the same point. A stop after playback has begun no longer switches to another playback method on its own.
+- Show damaged data that LoTSumi skipped in the status line for a few seconds.
+- After a player control is used with the mouse or a tap, the arrow keys keep skipping.
+
+## Post-processing and Tasks
+
+- The task panel in the header lists each kind of work on its own row, with the TS file being analysed and its progress. Cumulative counts are left to the post-processing page, and the panel uses the same hold button as that page.
+- The post-processing page can list the files the last import did not register, grouped by reason. A finished import no longer counts them as waiting work.
+
+## Timeline
+
+- Switch between reservations and recordings to match the time range: recordings when the current time is beyond the range, reservations when it is before it. A tab chosen by hand stays until the range moves again, and a short note says why the tab changed.
+
+## Miscellaneous
+
+- Live and chase playback buttons on recording cards become icons over the thumbnail.
+- On phones, reservation and search rows keep their second line on one line.
+- Reservation menus open without reading the programme again, unless the reservation is about to start.
+- The header stays within the window at narrow widths instead of pushing the notification button out.
+
 # Chinachu 0.10.7-thorn.49
 
 thorn.48 was tagged but not released. If you are updating from thorn.47, read the thorn.48 notes below as well.
