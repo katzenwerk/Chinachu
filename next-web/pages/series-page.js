@@ -1,5 +1,6 @@
 import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
 import { getPageScroll, scrollPageBy } from '../components/page-scroll.js';
+import { createAutoLoader } from '../components/auto-load.js';
 import { openOriginalSeriesDialog, createSeriesRegistryView, additionalSeason } from '../components/series-registry-dialog.js';
 import { recordedChannelLogoUrl } from '../services/recorded-display.js';
 import { createChannelLogo } from '../components/channel-logo.js';
@@ -1222,8 +1223,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   let overviewView = null;
   let detailView = null;
   let attentionView = null;
-  let autoLoadObserver = null;
-  let autoLoadBlocked = false;
+  let autoLoader = null;
   let loadError = '';
   let visibleCount = 25;
   const selectedAttentionEvents = new Set();
@@ -1531,19 +1531,14 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     if (visibleCount < available) {
       visibleCount = Math.min(visibleCount + 25, available);
       renderOverview(listData);
-      window.requestAnimationFrame(maybeAutoLoad);
+      autoLoader?.check();
     } else if (listData.pagination?.hasMore) void load(true);
   }
 
-  function maybeAutoLoad() {
-    if (registryVisible) return;
-    if (controller.signal.aborted || loading || autoLoadBlocked || !overviewView || !listData ||
-        renderedQuery !== listKey() || renderedGeneration !== listData.generation) return;
-    if (visibleCount >= seriesRows(listData, tab).length && !listData.pagination?.hasMore) return;
-    const rect = overviewView.footer.getBoundingClientRect();
-    const bounds = scroller.getBoundingClientRect();
-    if (rect.bottom < bounds.top || rect.top > bounds.bottom + 500) return;
-    showNextSeriesBatch();
+  function canAutoLoad() {
+    if (registryVisible || controller.signal.aborted || loading || !overviewView || !listData ||
+        renderedQuery !== listKey() || renderedGeneration !== listData.generation) return false;
+    return visibleCount < seriesRows(listData, tab).length || Boolean(listData.pagination?.hasMore);
   }
 
   function updateAttentionSelectionCount() {
@@ -1617,7 +1612,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       more.textContent = 'もっと見る';
       more.addEventListener('click', () => {
         if (loading) return;
-        autoLoadBlocked = false;
+        autoLoader?.resume();
         showNextSeriesBatch();
       });
       footer.append(count, error, more);
@@ -1657,12 +1652,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       overviewView = { list, footer, count, error, more, selectionControls };
       updateAttentionSelectionCount();
       installHeader(data, { searchControl: searchLabel, selectionControl: selectionControls?.root, onViewChange: () => reloadList() });
-      if (typeof IntersectionObserver !== 'undefined') {
-        autoLoadObserver = new IntersectionObserver(entries => {
-          if (entries.some(entry => entry.isIntersecting)) maybeAutoLoad();
-        }, { root: scroller, rootMargin: '500px 0px', threshold: 0 });
-        autoLoadObserver.observe(footer);
-      } else scroller.addEventListener('scroll', maybeAutoLoad, { passive: true });
+      autoLoader = createAutoLoader({ scroller, target: footer, canLoad: canAutoLoad, load: showNextSeriesBatch, distance: 500 });
     } else syncHeaderData(data);
     renderSeriesList(overviewView.list, {
       ...data, series: data.series.slice(0, visibleCount), attention: data.attention.slice(0, visibleCount)
@@ -1790,7 +1780,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     } catch (error) {
       if (controller.signal.aborted || current !== sequence) return;
       if (error.status === 409) { renderedGeneration = null; refreshQueued = true; return; }
-      if (append) autoLoadBlocked = true;
+      if (append) autoLoader?.block();
       loadError = `${append ? '続きを読み込めませんでした' : '更新できませんでした'}: ${error?.message || String(error)}`;
       if (overviewView) updateOverviewPagination();
       else if (detailView || attentionView) {
@@ -1805,7 +1795,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       loading = false;
       updateOverviewPagination();
       if (refreshQueued && !controller.signal.aborted) { refreshQueued = false; scheduleRefresh(0); }
-      else if (isList && overviewView) window.requestAnimationFrame(maybeAutoLoad);
+      else if (isList && overviewView) autoLoader?.check();
     }
   }
 
@@ -1866,8 +1856,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     window.clearTimeout(refreshTimer);
     window.clearTimeout(searchTimer);
     window.clearInterval(pollTimer);
-    autoLoadObserver?.disconnect();
-    scroller.removeEventListener('scroll', maybeAutoLoad);
+    autoLoader?.dispose();
     unsubscribers.forEach(unsubscribe => unsubscribe());
     contextMenu.destroy();
     mp4Actions.dispose();

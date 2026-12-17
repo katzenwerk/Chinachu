@@ -1,4 +1,5 @@
 import { getPageScroll } from '../components/page-scroll.js';
+import { createAutoLoader } from '../components/auto-load.js';
 import { dismissProgramHover } from '../components/program-hover.js';
 import { createReservationListRenderer } from '../components/reservation-list-row.js';
 import { headerCompactMedia } from '../components/mobile-layout.js';
@@ -26,8 +27,6 @@ import { loadResource } from '../services/api-client.js';
 import { resolveRecordedStorage, resolveStorageFilter } from '../services/storage-model.js';
 
 const SEARCH_DELAY_MS = 280;
-const AUTO_LOAD_DISTANCE_PX = 200;
-const AUTO_LOAD_ROOT_MARGIN = `0px 0px ${AUTO_LOAD_DISTANCE_PX}px 0px`;
 const RESULT_OPTIONS = [
   ['recorded', '録画済み'],
   ['deleted', '削除済み'],
@@ -107,8 +106,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   let requestController = null;
   let refreshPromise = null;
   let refreshQueued = false;
-  let autoLoadArmed = false;
-  let autoLoadBlocked = false;
   let initialPageLoaded = false;
   const viewStates = {
     list: { items: [], total: 0, currentPage: 0, totalPages: 0, loaded: false },
@@ -200,6 +197,12 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   const moreButton = more.querySelector('.recorded-results-load-more');
   const feedback = more.querySelector('.recorded-results-feedback');
   const loadingIndicator = more.querySelector('.recorded-results-loading');
+  const autoLoader = createAutoLoader({
+    scroller,
+    target: more,
+    canLoad: () => isActive() && initialPageLoaded && !loading && !more.hidden && currentPage < totalPages,
+    load: () => loadPage(false)
+  });
   setHeaderActions(headerToolbar);
 
   const compactHeader = headerCompactMedia(1300);
@@ -413,18 +416,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     moreButton.textContent = 'もっと見る';
   }
 
-  function scheduleAutoLoadArming() {
-    window.requestAnimationFrame(() => {
-      if (!isActive() || !initialPageLoaded || autoLoadBlocked || loading || more.hidden || currentPage >= totalPages) return;
-      if (more.getBoundingClientRect().top <= scroller.getBoundingClientRect().bottom + AUTO_LOAD_DISTANCE_PX) {
-        autoLoadArmed = false;
-        loadPage(false);
-        return;
-      }
-      autoLoadArmed = true;
-    });
-  }
-
   function renderItems({ preserveScroll = false } = {}) {
     updateCount();
     if (items.length === 0) {
@@ -461,8 +452,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     if (reset) {
       refreshing = false;
       requestController?.abort();
-      autoLoadArmed = false;
-      autoLoadBlocked = false;
+      autoLoader.resume();
       initialPageLoaded = false;
       items = [];
       listRenderer.clear();
@@ -505,14 +495,14 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       totalPages = result.totalPages;
       initialPageLoaded = true;
       saveViewState();
-      autoLoadBlocked = false;
+      autoLoader.resume();
       renderItems();
     } catch (error) {
       if (!isActive() || sequence !== requestSequence || error?.name === 'AbortError') return;
       if (items.length === 0) {
         renderInitialError(error);
       } else {
-        autoLoadBlocked = true;
+        autoLoader.block();
         feedback.textContent = `続きを取得できませんでした: ${String(error?.message || error)}`;
         feedback.hidden = false;
         more.hidden = false;
@@ -522,7 +512,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         loading = false;
         requestController = null;
         updateMore();
-        scheduleAutoLoadArming();
+        autoLoader.check();
       }
     }
   }
@@ -579,7 +569,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         loading = false;
         requestController = null;
         updateMore();
-        scheduleAutoLoadArming();
+        autoLoader.check();
       }
     }
   }
@@ -760,23 +750,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     else loadPage(true);
   }));
   moreButton.addEventListener('click', () => {
-    autoLoadBlocked = false;
+    autoLoader.resume();
     loadPage(false);
   });
-
-  const autoLoadObserver = typeof IntersectionObserver === 'function'
-    ? new IntersectionObserver(entries => {
-      const entry = entries[entries.length - 1];
-      if (!entry) return;
-      if (!entry.isIntersecting) {
-        if (initialPageLoaded) autoLoadArmed = true;
-        return;
-      }
-      if (!initialPageLoaded || !autoLoadArmed || autoLoadBlocked || loading || currentPage >= totalPages) return;
-      autoLoadArmed = false;
-      loadPage(false);
-    }, { root: scroller, rootMargin: AUTO_LOAD_ROOT_MARGIN, threshold: 0 })
-    : null;
 
   updateFilterControl();
   updateViewControl();
@@ -794,7 +770,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   };
   inlineFilterMedia.addEventListener('change', syncFilterLayout);
   syncFilterLayout();
-  autoLoadObserver?.observe(more);
   const unsubscribe = subscribeMatchNotifications(() => {
     invalidateFilteredCache();
     requestDynamicRefresh();
@@ -813,7 +788,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     inlineFilterMedia.removeEventListener('change', syncFilterLayout);
     document.removeEventListener('pointerdown', closeHeaderOnOutsideClick);
     document.removeEventListener('keydown', closeHeaderOnEscape);
-    autoLoadObserver?.disconnect();
+    autoLoader.dispose();
     filterPopup?.destroy();
     contextMenu.destroy();
     setHeaderActions();

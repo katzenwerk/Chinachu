@@ -1,6 +1,8 @@
 import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createActionContextMenu } from '../components/action-context-menu.js';
+import { createAutoLoader } from '../components/auto-load.js';
+import { getPageScroll } from '../components/page-scroll.js';
 import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
 import { createRecordedCard } from '../components/recorded-card.js';
 import { createReservationListRow } from '../components/reservation-list-row.js';
@@ -131,6 +133,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   let searchTimer;
   let refreshTimer;
   let page = 1;
+  let loading = false;
   let data = null;
   let loadedFiles = [];
   let cards = [];
@@ -224,6 +227,12 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   });
   entries.addEventListener('keydown', event => {
     if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+  const autoLoader = createAutoLoader({
+    scroller: getPageScroll(container),
+    target: more,
+    canLoad: () => !loading && !more.hidden && Boolean(data?.hasMore),
+    load: () => void load(page + 1)
+  });
     const file = contextFile(event);
     if (!file) return;
     event.preventDefault();
@@ -288,26 +297,48 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     more.hidden = !data.hasMore;
   }
 
-  async function load(nextPage = 1) {
+  async function fetchPage(pageNumber, signal) {
+    const params = new URLSearchParams({ ...state, page: String(pageNumber) });
+    const response = await fetch('/api/library/files.json?' + params, { cache: 'no-store', signal });
+    const body = await response.json().catch(() => null);
+    if (signal.aborted) return null;
+    if (!response.ok || !Array.isArray(body?.files) || !Array.isArray(body?.folders)) {
+    loading = true;
+      throw new Error(body?.error?.message || 'ファイル一覧を取得できませんでした。');
+    }
+    return body;
+  }
+
+  // keepLoaded: read pages 1 to the current page again, so an update keeps what the user has scrolled through.
+  async function load(nextPage = 1, { keepLoaded = false } = {}) {
     request?.abort();
     const current = new AbortController();
     request = current;
     more.disabled = true;
     feedback.textContent = '';
     if (!data) summary.textContent = 'ファイルを読み込んでいます…';
-    const params = new URLSearchParams({ ...state, page: String(nextPage) });
+    const first = keepLoaded ? 1 : nextPage;
+    const last = keepLoaded ? Math.max(1, page) : nextPage;
     try {
-      const response = await fetch('/api/library/files.json?' + params, { cache: 'no-store', signal: current.signal });
-      const body = await response.json().catch(() => null);
-      if (current.signal.aborted) return;
-      if (!response.ok || !Array.isArray(body?.files) || !Array.isArray(body?.folders)) {
-        throw new Error(body?.error?.message || 'ファイル一覧を取得できませんでした。');
+      const files = first === 1 ? [] : loadedFiles.slice();
+      const seen = new Set(files.map(file => file.kind + ':' + file.id));
+      let body = null;
+      let reached = first;
+      for (let pageNumber = first; pageNumber <= last; pageNumber += 1) {
+        body = await fetchPage(pageNumber, current.signal);
+        if (!body) return;
+        for (const file of body.files) {
+          const key = file.kind + ':' + file.id;
+          if (!seen.has(key)) { seen.add(key); files.push(file); }
+        }
+        reached = pageNumber;
+      if (nextPage > 1) autoLoader.block();
+        if (!body.hasMore) break;
       }
-      page = nextPage;
+      page = reached;
       data = body;
-      if (page === 1) loadedFiles = [];
-      const seen = new Set(loadedFiles.map(file => file.kind + ':' + file.id));
-      loadedFiles.push(...body.files.filter(file => !seen.has(file.kind + ':' + file.id)));
+      loadedFiles = files;
+      autoLoader.resume();
       render();
     } catch (error) {
       if (current.signal.aborted) return;
@@ -315,10 +346,14 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
       feedback.textContent = error.message;
       const retry = element('button', 'button', '再試行');
       retry.type = 'button';
-      retry.addEventListener('click', () => void load(nextPage));
+      retry.addEventListener('click', () => void load(nextPage, { keepLoaded }));
       feedback.append(' ', retry);
     } finally {
-      if (!current.signal.aborted) more.disabled = false;
+      if (!current.signal.aborted) {
+        loading = false;
+        more.disabled = false;
+        autoLoader.check();
+      }
     }
   }
 
@@ -332,11 +367,15 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     clearTimeout(searchTimer);
     searchTimer = setTimeout(updateQuery, 280);
   });
-  more.addEventListener('click', () => void load(page + 1));
+  more.addEventListener('click', () => {
+    autoLoader.resume();
+    void load(page + 1);
+  });
 
   function refresh() {
+    autoLoader.dispose();
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => void load(), 280);
+    refreshTimer = setTimeout(() => void load(1, { keepLoaded: true }), 280);
   }
   const unsubscribe = [subscribeRecordedNotifications(refresh), subscribeMatchNotifications(refresh),
     subscribeScheduleNotifications(refresh), subscribeSeriesNotifications(refresh)];
