@@ -765,10 +765,14 @@ test('bulk series rename previews the whole library and applies only current eli
 				recordings: [{ recordedId: eligible.id, current: true }] }] }] }),
 		cleanerBusy: () => cleanerBusy, onChanged() {},
 		operatorRequest: async input => input.action === 'state' ?
-			{ version: 1, seriesRename: true, job: operator.get(), busy: operator.isBusy(), pending: operator.pending() } :
-			{ version: 1, job: operator.start(input.action, { requestId: input.requestId }) }
+			{ version: 1, seriesRename: true, renameQueue: true, job: operator.get(), busy: operator.isBusy(),
+				queued: operator.queued(), pending: operator.pending() } :
+			input.action === 'rename-cancel' ? { version: 1, job: operator.cancel(input.jobId) } :
+			{ version: 1, job: operator.enqueue(input.action, { requestId: input.requestId }) }
 	});
-	await assert.rejects(service.request({ action: 'rename-preview', scope: 'all' }), /処理中/);
+	const blocked = await service.request({ action: 'rename-preview', scope: 'all' });
+	assert.match(blocked.blocked, /台帳整理の処理中/);
+	await assert.rejects(service.request({ action: 'rename-run', scope: 'all', token: blocked.token }), /台帳整理の処理中/);
 	cleanerBusy = false;
 	const single = await service.request({ action: 'rename-preview', seriesId: 'syobocal:1' });
 	assert.deepStrictEqual(single.rows.map(row => row.before), ['short.m2ts']);
@@ -788,6 +792,15 @@ test('bulk series rename previews the whole library and applies only current eli
 
 	candidates[2] = entry(changed, '新副題');
 	const started = await service.request({ action: 'rename-run', scope: 'all', token: preview.token });
+	// Registered, not started: the Operator's post-processing starts it in turn.
+	assert.strictEqual(started.job.status, 'queued');
+	assert.strictEqual(fs.existsSync(expected), false);
+	const registered = await service.request({ action: 'rename-preview', scope: 'all' });
+	assert.strictEqual(registered.job.id, started.job.id);
+	assert.match(registered.blocked, /登録済み/);
+	await assert.rejects(service.request({ action: 'run' }), error => error.statusCode === 409);
+	assert.strictEqual((await service.request({ action: 'rename-state', jobId: started.job.id })).busy, true);
+	operator.startQueued();
 	const completed = await waitForJob(operator, 5000);
 	assert.strictEqual(completed.status, 'complete', completed.error?.message);
 	const state = await service.request({ action: 'rename-state', jobId: started.job.id });

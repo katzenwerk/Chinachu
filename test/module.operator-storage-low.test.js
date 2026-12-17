@@ -119,7 +119,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 		Promise, Date: { now: () => now },
 		config: { recordedCommand: '/fixture/hook', ...(serialSetting === undefined ? {} : { recordedCommandSerial: serialSetting }) }, shutdownStarted: false,
 		recordedCommandQueue: queued, recordedCommandRunning: false, recordedCommandsInFlight: 0, recordedCommandTimer: null,
-		isSeriesRenaming: () => false,
+		isSeriesRenaming: () => false, recordedFolderApply: { queued: () => false },
 		lastRecordingTransitionAt: now, reserves: [], recording: [], isRecordedForReserve: () => false,
 		setTimeout(callback, delay) { const timer = { callback, delay }; timers.push(timer); return timer; },
 		operatorLog: line => logs.push(line), printProgram: row => row.id,

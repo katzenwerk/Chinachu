@@ -26,6 +26,7 @@
 .cleaner-dialog-body > :last-child { margin-bottom: 0; }
 .recorded-folder-dialog .cleaner-dialog-body { flex: 0 1 auto; overflow-y: auto; scrollbar-gutter: auto; overflow-wrap: anywhere; }
 .recorded-folder-dialog [role="status"]:empty { display: none; }
+.series-rename-status { flex: 0 0 auto; margin: 0; padding: 10px 20px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .cleaner-dialog-options { display: grid; gap: 9px; margin: var(--space-4) 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .cleaner-dialog-options legend { padding: 0 6px; font-weight: var(--font-title-weight); }
 .cleaner-dialog-options label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 10px; padding: 10px; border-radius: var(--radius-sm); background: var(--panel-subtle); cursor: pointer; }

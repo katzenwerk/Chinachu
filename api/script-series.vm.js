@@ -6,7 +6,7 @@
 		var input = request.query || {};
 		if (route === '/api/series/rename.json') {
 			if (request.method !== 'POST') return response.error(405);
-			if (!['rename-preview', 'rename-run', 'rename-state'].includes(input.action)) return response.error(400);
+			if (!['rename-preview', 'rename-run', 'rename-state', 'rename-cancel'].includes(input.action)) return response.error(400);
 			if (typeof recordedFolderJobs === 'undefined' || typeof recordedFolderJobs.validRenameFormat !== 'function') {
 				throw Object.assign(new Error('ファイル名整理を利用するにはWUIの更新が必要です。'), { statusCode: 503 });
 			}

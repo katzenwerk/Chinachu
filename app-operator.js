@@ -1367,6 +1367,8 @@ function runRecordedCommandQueue() {
 		recordedCommandsInFlight--;
 		if (serial) recordedCommandRunning = false;
 		wakeRecordedCommandQueue();
+		// A queued series rename waits for post-recording commands.
+		if (recordedFolderApply.queued()) wakePostProcessing();
 	};
 	try {
 		const child = child_process.spawn(job.command, job.args, { stdio: 'ignore' });
@@ -1816,6 +1818,8 @@ function runPostProcessing() {
 			!eligibleMatch && scheduler === null &&
 			!Number.isFinite(recordedMaintenance.nextRequestedAt())) {
 			if (importProbeVerifying) return;
+			// A rename the user queued goes before automatic full-file reads (TS analysis, thumbnails, imports).
+			if (!importsBlocked && startQueuedRename()) return;
 			if (!importsBlocked && recordedMaintenance.runNextImportMatch?.()) return;
 			const thumbnail = recordedMaintenance.thumbnailSummary().candidate;
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
@@ -1846,6 +1850,15 @@ function runPostProcessing() {
 			if (!folderChecked && !recordedMaintenance.isBusy() && recordedMaintenance.runNextFolderImport()) return;
 			if (!recordedMaintenance.isBusy() && thumbnail && delay > 0) wakePostProcessing(delay);
 		}
+	}
+}
+
+function startQueuedRename() {
+	if (!recordedFolderApply.queued() || recordedCommandsInFlight || recordedCommandQueue.length) return false;
+	try { return recordedFolderApply.startQueued() !== null; }
+	catch (error) {
+		if (error.statusCode !== 409) operatorLog('WARNING: queued series rename could not start: ' + error.message);
+		return false;
 	}
 }
 
@@ -4684,12 +4697,15 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 			importHeld ? `前回の取り込みで未登録 ${importHeld}件` : '');
 	if (importing) group('folder-import', importTask.folder || '全録画先', importState, importNote, importTask.startedAt);
 
-	const renaming = rename?.action === 'rename' && rename.status === 'running';
+	const renaming = rename?.action === 'rename' && ['queued', 'running'].includes(rename.status);
 	const renameRemaining = renaming && Number.isFinite(rename.progress.total) ?
 		Math.max(0, rename.progress.total - rename.progress.processed) : renaming ? null : 0;
+	const renameWaiting = renaming && (rename.status === 'queued' || rename.waiting);
+	const renameNote = !renaming ? '' : renameWaiting ? renameWaitReason() :
+		Number.isFinite(rename.progress.total) ? `${rename.progress.processed} / ${rename.progress.total}件` : '';
 	if (renaming) {
-		group('rename', rename.title || 'シリーズのファイル名整理', rename.waiting ? 'waiting' : 'running',
-			rename.waiting ? '録画優先' : '', rename.startedAt);
+		group('rename', rename.title || 'シリーズのファイル名整理', renameWaiting ? 'waiting' : 'running',
+			renameNote, rename.startedAt || rename.queuedAt);
 	}
 	// Count the same target only once across planned, queued and running work.
 	const key = item => item.type + ':' + (item.id ?? item.file);
@@ -4732,8 +4748,8 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 			note: !auto.enabled ? '自動解析が無効' : auto.paused ? '自動解析を停止中' :
 				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '' },
 		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote, unregistered: importHeld },
-		{ type: 'rename', state: renaming ? rename.waiting ? 'waiting' : 'running' : 'idle',
-			remaining: renameRemaining, note: renaming && rename.waiting ? '録画優先' : '' }
+		{ type: 'rename', state: renaming ? renameWaiting ? 'waiting' : 'running' : 'idle',
+			remaining: renameRemaining, note: renameNote }
 	];
 	if (postProcessingHold.held()) {
 		for (const row of taskStatus) {
@@ -4793,6 +4809,19 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	};
 }
 
+// Why a queued (or paused) series rename is not moving. Shown to the user.
+function renameWaitReason() {
+	if (postProcessingHold.held()) return '後処理の一時停止中';
+	if (importRecordingBlocked()) return '録画優先';
+	if (recordedCommandsInFlight || recordedCommandQueue.length) return '録画後コマンドの完了待ち';
+	return '他の後処理の完了待ち';
+}
+
+function renameJobView(job) {
+	if (job?.action !== 'rename' || !(job.status === 'queued' || job.status === 'running' && job.waiting)) return job;
+	return { ...job, waitReason: renameWaitReason() };
+}
+
 function handleRecordedThumbnailRequest(request) {
 	// CLI/WUIは録画中止をファイル更新競合ではなくOperatorへ直接届ける。
 	if (request && request.action === 'stop-recording') {
@@ -4811,12 +4840,24 @@ function handleRecordedThumbnailRequest(request) {
 		return { accepted: true, status: 'stopping' };
 	}
 	if (request && request.folderOrganize === true) {
-		if (request.action === 'state') return { version: 1, seriesRename: true, busy: isFolderOrganizing(),
-			job: recordedFolderApply.get(), pending: recordedFolderApply.pending() };
+		if (request.action === 'state') return { version: 1, seriesRename: true, renameQueue: true, busy: isFolderOrganizing(),
+			queued: recordedFolderApply.queued(), job: renameJobView(recordedFolderApply.get()), pending: recordedFolderApply.pending() };
+		if (request.action === 'rename-cancel') {
+			const job = recordedFolderApply.cancel(String(request.jobId || ''));
+			wakePostProcessing();
+			return { version: 1, job };
+		}
 		if (!['run', 'rename'].includes(request.action)) throw recordedThumbnailRequestError('invalid_request', 400, '振り分け操作が不正です。');
-		return { version: 1, job: recordedFolderApply.start(request.action, { requestId: request.requestId,
+		const input = { requestId: request.requestId,
 			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
-			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined }) };
+			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined };
+		if (request.action === 'rename') {
+			// Queued: runPostProcessing starts it before automatic full-file reads.
+			const job = recordedFolderApply.enqueue('rename', input);
+			wakePostProcessing();
+			return { version: 1, job: renameJobView(job) };
+		}
+		return { version: 1, job: recordedFolderApply.start(request.action, input) };
 	}
 	// Allowed while a rename runs: holding is how the user stops the rest of the pipeline.
 	if (request?.maintenance === true && ['postprocess-hold', 'postprocess-release'].includes(request.maintenanceAction)) {

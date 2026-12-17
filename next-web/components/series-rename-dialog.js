@@ -1,16 +1,19 @@
 import { requestSeriesRename } from '../services/series-client.js';
 import { pushSystemActivity } from '../services/notification-store.js';
 
+// The rename itself is a post-processing task in the Operator: the dialog registers it and can be closed.
 export function openSeriesRenameDialog(series, trigger) {
   const selection = series ? { seriesId: series.id } : { scope: 'all' };
   const dialog = document.createElement('dialog');
   dialog.className = 'cleaner-dialog recorded-folder-dialog';
   dialog.setAttribute('aria-labelledby', 'series-rename-title');
   dialog.innerHTML = `<header class="cleaner-dialog-header"><h2 id="series-rename-title">ファイル名整理</h2></header>
-    <div class="cleaner-dialog-body"><p data-series></p><p data-status role="status"></p>
+    <div class="cleaner-dialog-body"><p data-series></p>
     <ul class="cleaner-dialog-result-list"></ul>
     <button class="button" type="button" data-more hidden>さらに表示</button></div>
+    <p class="series-rename-status" data-status role="status"></p>
     <footer class="cleaner-dialog-footer"><button class="button" type="button" data-close>閉じる</button>
+    <button class="button" type="button" data-cancel hidden>登録を取り消す</button>
     <button class="button" type="button" data-retry hidden>候補を再確認</button>
     <button class="button primary button-with-spinner" type="button" data-run>ファイル名を変更</button></footer>`;
   if (!series) dialog.querySelector('h2').textContent = 'シリーズのファイル名を一括整理';
@@ -19,21 +22,22 @@ export function openSeriesRenameDialog(series, trigger) {
   const list = dialog.querySelector('ul');
   const run = dialog.querySelector('[data-run]');
   const close = dialog.querySelector('[data-close]');
+  const cancel = dialog.querySelector('[data-cancel]');
   const retry = dialog.querySelector('[data-retry]');
   const more = dialog.querySelector('[data-more]');
   let preview = null;
-  let working = false;
+  let requesting = false;
+  let watched = null;
+  let closed = false;
   let rows = [];
   let displayed = 0;
-  function setWorking(value) {
-    working = value;
-    trigger.disabled = value;
-    close.disabled = value;
-    run.disabled = value || !preview?.count;
-    for (const button of [trigger, run]) {
-      button.classList.toggle('is-running', value);
-      button.setAttribute('aria-busy', String(value));
-    }
+  function updateButtons() {
+    run.hidden = Boolean(watched);
+    run.disabled = requesting || !preview?.count || Boolean(preview?.blocked);
+    run.classList.toggle('is-running', requesting);
+    run.setAttribute('aria-busy', String(requesting));
+    cancel.hidden = watched?.status !== 'queued';
+    cancel.disabled = requesting;
   }
   function showMore() {
     const page = rows.slice(displayed, displayed + 100);
@@ -66,50 +70,121 @@ export function openSeriesRenameDialog(series, trigger) {
     showMore();
   }
   more.addEventListener('click', showMore);
+
+  function jobText(job) {
+    const { processed = 0, total } = job.progress || {};
+    const count = Number.isFinite(total) ? `${processed} / ${total}件` : '';
+    const scope = job.title ? `「${job.title}」の` : '';
+    if (job.status === 'queued') {
+      return `${scope}ファイル名整理を後処理に登録しました。順番が来ると始まります（待機中：${job.waitReason || '他の後処理の完了待ち'}）。閉じても処理は続きます。`;
+    }
+    if (job.waiting) return `${scope}ファイル名整理は待機中です（${job.waitReason || '録画優先'}${count ? '・' + count : ''}）。閉じても処理は続きます。`;
+    return `${scope}ファイル名を変更しています${count ? `（${count}）` : ''}。閉じても処理は続きます。`;
+  }
+  function finish(state) {
+    watched = null;
+    retry.hidden = false;
+    updateButtons();
+    if (state.job.status === 'cancelled') {
+      status.textContent = '登録を取り消しました。ファイル名は変更していません。';
+      return;
+    }
+    if (state.job.status !== 'complete' || !state.result) {
+      status.textContent = state.job.error?.message || '改名結果を取得できませんでした。';
+      return;
+    }
+    const completed = state.result.filter(row => row.status === 'complete').length;
+    const failed = state.result.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length;
+    status.textContent = `改名完了 ${completed}件${failed ? `、未完了 ${failed}件` : ''}。`;
+    display(state.result);
+    if (completed) pushSystemActivity('recorded', 'シリーズのファイル名整理',
+      series ? '#series?id=' + encodeURIComponent(series.id) : '#recorded', status.textContent);
+  }
+  async function watch(job) {
+    watched = job;
+    preview = null;
+    display([]);
+    retry.hidden = true;
+    status.textContent = jobText(job);
+    updateButtons();
+    while (!closed) {
+      await new Promise(resolve => window.setTimeout(resolve, 1000));
+      if (closed) return;
+      let state;
+      try {
+        state = await requestSeriesRename({ action: 'rename-state', jobId: job.id });
+      } catch (error) {
+        if (closed) return;
+        watched = null;
+        status.textContent = error.message;
+        retry.hidden = false;
+        updateButtons();
+        return;
+      }
+      if (closed) return;
+      if (!state.busy) return finish(state);
+      watched = state.job;
+      status.textContent = jobText(state.job);
+      updateButtons();
+    }
+  }
   async function loadPreview() {
     retry.hidden = true;
     preview = null;
     display([]);
     status.textContent = '変更前後のファイル名を確認しています…';
-    setWorking(true);
+    requesting = true;
+    updateButtons();
     try {
-      preview = await requestSeriesRename({ action: 'rename-preview', ...selection });
-      status.textContent = preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できる録画ファイルはありません。';
+      const result = await requestSeriesRename({ action: 'rename-preview', ...selection });
+      if (closed) return;
+      if (result.job) return void watch(result.job);
+      preview = result;
+      status.textContent = preview.blocked || (preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できる録画ファイルはありません。');
+      if (preview.blocked) retry.hidden = false;
       display(preview.rows);
     } catch (error) {
       status.textContent = error.message;
       retry.hidden = false;
-    } finally { setWorking(false); }
+    } finally {
+      requesting = false;
+      updateButtons();
+    }
   }
   retry.addEventListener('click', loadPreview);
   run.addEventListener('click', async () => {
-    if (working || !preview?.count) return;
-    setWorking(true);
-    status.textContent = 'ファイル名を変更しています…';
+    if (requesting || !preview?.count || preview.blocked) return;
+    requesting = true;
+    updateButtons();
+    status.textContent = '後処理に登録しています…';
     try {
       const { job } = await requestSeriesRename({ action: 'rename-run', ...selection, token: preview.token });
-      preview = null;
-      let state;
-      do {
-        await new Promise(resolve => window.setTimeout(resolve, 1000));
-        state = await requestSeriesRename({ action: 'rename-state', jobId: job.id });
-      } while (state.busy);
-      if (state.job.status !== 'complete' || !state.result) throw new Error(state.job.error?.message || '改名結果を取得できませんでした。');
-      const completed = state.result.filter(row => row.status === 'complete').length;
-      const failed = state.result.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length;
-      status.textContent = `改名完了 ${completed}件${failed ? `、未完了 ${failed}件` : ''}。`;
-      display(state.result);
-      if (completed) pushSystemActivity('recorded', 'シリーズのファイル名整理',
-        series ? '#series?id=' + encodeURIComponent(series.id) : '#recorded', status.textContent);
+      requesting = false;
+      void watch(job);
     } catch (error) {
       status.textContent = error.message;
       preview = null;
       retry.hidden = false;
-    } finally { setWorking(false); }
+    } finally {
+      requesting = false;
+      updateButtons();
+    }
+  });
+  cancel.addEventListener('click', async () => {
+    if (!watched || requesting) return;
+    requesting = true;
+    updateButtons();
+    try {
+      await requestSeriesRename({ action: 'rename-cancel', jobId: watched.id });
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      requesting = false;
+      updateButtons();
+    }
   });
   close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('cancel', event => { if (working) event.preventDefault(); });
-  dialog.addEventListener('close', () => { dialog.remove(); trigger.focus(); }, { once: true });
+  dialog.addEventListener('close', () => { closed = true; dialog.remove(); trigger.focus(); }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
   loadPreview();

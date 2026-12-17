@@ -638,7 +638,7 @@ function operatorFixture(t, f) {
     fs, path, recorded: [], recordedForPath: file => f.read('recorded').find(row => row.recorded === file),
     recordedTitleForId: id => f.read('recorded').find(row => row.id === id)?.title || id,
     recentPostProcessing: [], rememberPostProcessing: (...event) => completedTasks.push(event),
-    recordedFolderApply: { get: () => null }, shutdownStarted: false, durationProbeQueue: [], activeDurationProbes: new Set(), activeDurationProbeJobs: new Map(),
+    recordedFolderApply: { get: () => null, queued: () => false }, shutdownStarted: false, durationProbeQueue: [], activeDurationProbes: new Set(), activeDurationProbeJobs: new Map(),
     pendingRecordedLedgerWrites: 0, matchLedgerProcess: null, matchLedgerUpdateReason: '', matchLedgerPendingAt: 0,
     matchLedgerReadyAt: 0, matchLedgerProbesRemaining: null, scheduler: null, lastAutomaticPostProcessing: 'ts',
     autoTsAnalysisEnabled: false, delay: 0, activeRecordingOutputs: new Set(), recording: [],
