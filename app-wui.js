@@ -109,7 +109,8 @@ const dictionaryManagerModule = require('./lib/syobocal-dictionary-manager');
 const { DEFAULT_PATH: DRAMA_DICTIONARY_FILE, settings: dramaDictionarySettings, validateSettings: validateDramaDictionarySettings } = require('./lib/drama-dictionary');
 const { createDramaDictionaryManager } = require('./lib/drama-dictionary-manager');
 const dramaSettings = dramaDictionarySettings(config);
-const dramaDictionary = createDramaDictionaryManager({ config: dramaSettings, log: util.log });
+const dramaDictionary = createDramaDictionaryManager({ config: dramaSettings, log: util.log,
+	onSettled: () => seriesService.dramaSettled() });
 const syobocalChannelCatalogModule = require('./lib/syobocal-channel-catalog');
 const syobocalChannelMapManagerModule = require('./lib/syobocal-channel-map-manager');
 const progLookupStoreModule = require('./lib/proglookup-store');
@@ -276,6 +277,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 	recordedSeriesTitleEnabled: config.recordedSeriesTitleEnabled === true,
 	dictionaryPath: SERIES_DICTIONARY_FILE,
 	dramaPath: DRAMA_DICTIONARY_FILE,
+	isDramaUpdating: () => dramaDictionary.isUpdating(),
 	getDictionaryStatus: () => dictionaryManager && dictionaryManager.getStatus(),
 	channelMapPath: SERIES_CHANNEL_MAP_FILE,
 	progLookupPath: SERIES_PROGLOOKUP_CACHE_FILE,
