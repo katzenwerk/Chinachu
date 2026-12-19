@@ -4,7 +4,6 @@
 
 	if (program === null) return response.error(404);
 
-	if (!data.status.feature.streamer) return response.error(403);
 
 	if (!program.pid) return response.error(503);
 

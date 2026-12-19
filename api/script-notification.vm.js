@@ -1,5 +1,4 @@
 (function () {
-  if (!data.status.feature.configurator) return response.error(403);
   var root = define.REPOSITORY_ROOT;
   function reply(value) {
     response.head(200);

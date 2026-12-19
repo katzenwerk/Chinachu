@@ -22,7 +22,7 @@
 
 ## 互換性
 
-- 新WUI（next-web）から呼ばれていない旧APIも、外部のアプリやスクリプトから使われている。参照がないことだけを理由に削除・仕様変更しない。変えるなら事前に確認する。
+- WUI（next-web）から呼ばれていない旧APIも、外部のアプリやスクリプトから使われている。参照がないことだけを理由に削除・仕様変更しない。変えるなら事前に確認する。
   - 例：`schedule/:chid`・`schedule/programs`・`schedule/broadcasting` 系、`recording/:id/watch`、再生APIの `.xspf`、`scheduler/force`、`recorded/:id/preview`、`recorded/:id/analysis`、`recorded/:id/file` の DELETE。
 - 録画のエラーやドロップの集計は `savedTsAnalysis.result` を使う。`mirakurunDrop` は古い仕組みで、使うなら補助の情報と明記する。
 

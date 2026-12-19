@@ -5,7 +5,6 @@
 		if (item.id === request.param.chid) channel = item;
 	});
 	if (channel === null) return response.error(404);
-	if (!data.status.feature.streamer) return response.error(403);
 	if (request.query.profile !== 'compat') return response.error(400);
 	// segment=ts asks for MPEG-TS segments (Chromium's built-in HLS); omitted keeps fMP4.
 	if (request.query.segment !== undefined && request.query.segment !== 'ts') return response.error(400);

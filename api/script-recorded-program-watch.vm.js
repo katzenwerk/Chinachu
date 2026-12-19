@@ -106,7 +106,6 @@ if (program === null) {
 
 function init() {
 
-	if (!data.status.feature.streamer) return response.error(403);
 
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);
 

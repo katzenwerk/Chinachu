@@ -1,6 +1,5 @@
 // Read-only, finite byte ranges for one recording take. No paths in responses.
 (function() {
-	if (!data.status.feature.filer || !data.status.feature.streamer) return response.error(403);
 	var fd = null;
 	function fail(code) {
 		if (fd !== null) { fs.closeSync(fd); fd = null; }

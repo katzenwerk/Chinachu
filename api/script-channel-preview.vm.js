@@ -1,7 +1,6 @@
 (function() {
 	var channel = data.schedule.find(function(item) { return item.id === request.param.chid; });
 	if (!channel) return response.error(404);
-	if (!data.status.feature.streamer || !data.status.feature.previewer) return response.error(403);
 	// Validate the exact broadcast interval so an old dialog cannot capture a later show.
 	var now = Date.now();
 	var start = Number(request.query.start);

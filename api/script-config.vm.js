@@ -1,6 +1,5 @@
 (function() {
 	
-	if (!data.status.feature.configurator) return response.error(403);
 	
 	if (!fs.existsSync(define.CONFIG_FILE)) return response.error(410);
 	

@@ -48,8 +48,6 @@ function hasRecordedFile(program) {
 	if (program === null) return response.error(404);
 		if (program._recordedDeleted || program.fileMissing) return response.error(410);
 	
-	if (!data.status.feature.previewer) return response.error(403);
-	
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);
 	
 	if (!hasRecordedFile(program)) return response.error(410);

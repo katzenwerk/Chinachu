@@ -4,7 +4,6 @@
 	// The same conversion as recorded programmes: an HLS session, or a whole-file compat MP4.
 	try {
 		if (typeof libraryMedia === 'undefined') throw Object.assign(new Error('ライブラリ再生を利用するにはWUIの再起動が必要です。'), { statusCode: 503 });
-		if (!data.status.feature.streamer) return response.error(403);
 		var id = request.param && request.param.id;
 		var session = request.param && request.param.session;
 		if (session && request.param.asset) {

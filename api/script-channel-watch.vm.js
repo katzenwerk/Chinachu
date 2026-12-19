@@ -13,7 +13,6 @@ Usushio では使わない
 
 	if (channel === null) return response.error(404);
 
-	if (!data.status.feature.streamer) return response.error(403);
 
 	switch (request.type) {
 		case 'xspf':

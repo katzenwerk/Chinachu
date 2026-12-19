@@ -32,7 +32,7 @@ async function requestFile(range, options = {}) {
 	const context = {
 		request: { method: 'GET', type: 'm2ts', param: { id: 'fixture' }, headers: { range, ...options.headers } },
 		response,
-		data: { recorded: options.fallback ? [] : [program], reserves: [], schedule: [], status: { feature: { filer: options.filer !== false } } },
+		data: { recorded: options.fallback ? [] : [program], reserves: [], schedule: [], status: { feature: { filer: true } } },
 		define: { MATCH_DATA_FILE: '/match.json', RESERVES2_DATA_FILE: '/reserves2.json' },
 		chinachu: { getProgramById: () => options.fallback ? null : program },
 		matchDetailResolver,
@@ -311,7 +311,6 @@ it('normal downloads and ignored Range forms preserve attachment and file conten
 	const empty = await requestFile(undefined, { body: Buffer.alloc(0) });
 	assert.equal(empty.status, 200);
 	assert.equal(empty.headers['content-length'], '0');
-	assert.equal((await requestFile('bytes=0-999', { filer: false })).status, 403);
 	assert.equal((await requestFile('bytes=0-999', { exists: false })).status, 410);
 });
 

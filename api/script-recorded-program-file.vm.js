@@ -202,8 +202,6 @@ async function deleteRecordedProgram(id) {
 	if (program === null) return response.error(404);
 		if (program._recordedDeleted || program.fileMissing) return response.error(410);
 	
-	if (!data.status.feature.filer) return response.error(403);
-	
 	switch (request.method) {
 		case 'GET':
 			if (!hasRecordedFile(program)) return response.error(410);
