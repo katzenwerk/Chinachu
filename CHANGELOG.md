@@ -1,3 +1,34 @@
+# Chinachu 0.10.7-thorn.51
+
+## Playback
+
+- Choose the playback speed for recordings played with LoTSumi, as with mpeg2toh264 and transcoding. The pitch stays the same. Live and chase playback keep a fixed speed.
+- With LoTSumi 0.5.0, seeking reaches every part of a recording, including where reception was lost.
+
+## Post-processing and Tasks
+
+- Moving recordings into folders now waits in the post-processing queue, as renames do, ahead of automatic file reads. A queued move or rename can be cancelled from the post-processing panel.
+- Series renames also wait in the queue; the rename dialog says why it is waiting and can cancel a rename that has not started.
+- The ledger check lists recordings that automatic post-processing will not pick up (a failed or missing TS analysis, a missing thumbnail) and can request them all at once. They run one at a time while nothing else needs the disks, and a request not yet started can be cancelled.
+- A folder import can be started for the destinations on one disk, leaving the other disks idle.
+
+## Notifications
+
+- Recording failures, aborts and TS analysis findings appear as notices in the WUI as they happen, whether or not external notifications are set up.
+- Dialogs tell you what they added to post-processing, and a finished folder import says how many recordings it added.
+
+## Installing and Updating Chinachu
+
+- `./chinachu installer verify` checks the notification and login settings files, which the WUI reads only when no other user can access them. A wrong owner, permission or content is reported with the command that fixes it, and files in `data` and `log` owned by another user are listed as a warning.
+- When the notification settings cannot be read, the rest of the settings page still works, and the notification tab asks you to run `./chinachu installer verify`.
+
+## Miscellaneous
+
+- Right-click menus usually open already filled in, and only one menu is open at a time.
+- The library keeps the pages already loaded when it refreshes.
+- Series are no longer rebuilt every few seconds while the drama dictionary is being built; they are rebuilt once when it finishes.
+- After storage thresholds are saved, the storage page judges capacity by the new thresholds and says when the Operator has not restarted yet.
+
 # Chinachu 0.10.7-thorn.50
 
 ## Library
