@@ -376,13 +376,6 @@ if (!fs.existsSync(config.recordedDir)) {
 	}
 }
 
-// Tweeter (Experimental)
-// mtwitter は旧Twitter API時代の依存であり、Node.js 24運用では本体起動から切り離す。
-// operTweeter 設定が残っていても録画処理本体は継続し、通知のみ無効扱いにする。
-if (config.operTweeter) {
-	operatorLog('WARNING: operTweeter is disabled. mtwitter support has been detached from operator runtime.');
-}
-
 let clock = Date.now();
 let scheduler = null;
 let schedulerStartedAt = 0;

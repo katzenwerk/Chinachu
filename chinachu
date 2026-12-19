@@ -85,7 +85,7 @@ main () {
     reserve | unreserve | skip | unskip | stop | \
     rule | enrule | disrule | rmrule | \
     rules | reserves | recording | recorded | \
-    cleanup | cleaner | ircbot | auth | test )
+    cleanup | cleaner | ircbot | auth )
       cmd="chinachu_$cmd"
       ;;
     * )
@@ -1493,14 +1493,6 @@ chinachu_auth () {
   node app-auth.js "$@" && return 0
 }
 
-chinachu_test () {
-  if [ ! "$1" ]; then
-    fail "Usage: test <app> [options]"
-  fi
-
-  ${USR_DIR}/bin/"$@" && return 0
-}
-
 chinachu_help () {
   cat <<EOF
 
@@ -1541,8 +1533,6 @@ cleaner [--dry-run]     Inspect ledgers and recording locations (dry-run only).
 auth [command]          Manage the WUI admin password and local recovery.
 
 ircbot [options]        Connect to IRC server and run a ircbot. (Experimental)
-
-test <app> [options]    Run <app> in ${USR_DIR}/bin
 
 help                    Output this information.
 

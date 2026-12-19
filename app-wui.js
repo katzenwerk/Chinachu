@@ -1357,18 +1357,6 @@ function httpServerMain(req, res, query) {
 				cleanup();
 			};
 
-			// DEPRECATED
-			sandbox.response.exit = function (data, encoding) {
-
-				util.log('response.exit is DEPRECATED: ' + scriptFile);
-
-				try {
-					res.end(data, encoding);
-				} catch (e) {
-					util.log(e);
-				}
-			};
-
 			var onResponseClose = function () {
 
 				if (!isClosed) {
