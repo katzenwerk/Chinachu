@@ -41,7 +41,9 @@ export class LotsumiEngine extends PlaybackEngine {
 		// Inverse telecine runs for every programme; the hint ('film' for anime and films) lets a
 		// LoTSumi that knows it lock with less evidence, and is ignored by one that does not.
 		const playback = new DirectPlayback(canvas, { inverseTelecine: true, telecineHint });
-		super(ENGINE_LOTSUMI, canvas, { seek: !live, captions: Boolean(captions), audioTracks: !live, dualMono: true, live });
+		// Speed changes need LoTSumi 0.5.0 or later (setPlaybackRate); an older one keeps the speed menu hidden.
+		const rate = !live && typeof playback.setPlaybackRate === 'function';
+		super(ENGINE_LOTSUMI, canvas, { seek: !live, rate, captions: Boolean(captions), audioTracks: !live, dualMono: true, live });
 		this.#playback = playback;
 		this.#captions = captions;
 		picture.prepend(canvas);
@@ -98,6 +100,7 @@ export class LotsumiEngine extends PlaybackEngine {
 	seek(seconds) { return this.#reopen(seconds) || this.#playback.seek(seconds); }
 	selectAudioTrack(pid) { return this.#playback.seek(this.#playback.currentTime, pid); }
 	setVolume(volume, muted) { this.#playback.setVolume(volume, muted); }
+	setPlaybackRate(rate) { if (this.capabilities.rate) this.#playback.setPlaybackRate(rate); }
 	/** Change the telecine hint, for example when a live programme changes. */
 	setTelecineHint(hint) { this.#playback.setTelecineHint?.(hint); }
 
