@@ -1,7 +1,8 @@
 import { requestSeriesRename } from '../services/series-client.js';
-import { pushSystemActivity } from '../services/notification-store.js';
+import { announceFileOrganize } from '../services/task-notice.js';
 
-// The rename itself is a post-processing task in the Operator: the dialog registers it and can be closed.
+// The rename itself is a post-processing task in the Operator. Once registered the dialog closes and
+// the notice from the post-processing icon takes over; reopening it while the job waits shows progress.
 export function openSeriesRenameDialog(series, trigger) {
   const selection = series ? { seriesId: series.id } : { scope: 'all' };
   const dialog = document.createElement('dialog');
@@ -76,9 +77,9 @@ export function openSeriesRenameDialog(series, trigger) {
     const count = Number.isFinite(total) ? `${processed} / ${total}件` : '';
     const scope = job.title ? `「${job.title}」の` : '';
     if (job.status === 'queued') {
-      return `${scope}ファイル名整理を後処理に登録しました。順番が来ると始まります（待機中：${job.waitReason || '他の後処理の完了待ち'}）。閉じても処理は続きます。`;
+      return `${scope}リネームを後処理に登録しました。順番が来ると始まります（待機中：${job.waitReason || '他の後処理の完了待ち'}）。閉じても処理は続きます。`;
     }
-    if (job.waiting) return `${scope}ファイル名整理は待機中です（${job.waitReason || '録画優先'}${count ? '・' + count : ''}）。閉じても処理は続きます。`;
+    if (job.waiting) return `${scope}リネームは待機中です（${job.waitReason || '録画優先'}${count ? '・' + count : ''}）。閉じても処理は続きます。`;
     return `${scope}ファイル名を変更しています${count ? `（${count}）` : ''}。閉じても処理は続きます。`;
   }
   function finish(state) {
@@ -97,8 +98,6 @@ export function openSeriesRenameDialog(series, trigger) {
     const failed = state.result.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length;
     status.textContent = `改名完了 ${completed}件${failed ? `、未完了 ${failed}件` : ''}。`;
     display(state.result);
-    if (completed) pushSystemActivity('recorded', 'シリーズのファイル名整理',
-      series ? '#series?id=' + encodeURIComponent(series.id) : '#recorded', status.textContent);
   }
   async function watch(job) {
     watched = job;
@@ -160,7 +159,8 @@ export function openSeriesRenameDialog(series, trigger) {
     try {
       const { job } = await requestSeriesRename({ action: 'rename-run', ...selection, token: preview.token });
       requesting = false;
-      void watch(job);
+      dialog.close();
+      announceFileOrganize(job);
     } catch (error) {
       status.textContent = error.message;
       preview = null;

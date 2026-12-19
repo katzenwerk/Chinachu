@@ -593,6 +593,11 @@ const matchCache = createMatchCache(MATCH_DATA_FILE);
 const libraryCatalog = createLibraryCatalog(__dirname, config);
 const libraryThumbnails = libraryMedia.createMp4Thumbnails(__dirname, config, { log: util.log, getRunDelay: seriesBackgroundDelay });
 fs.watchFile(libraryMp4File, { interval: 1500, persistent: false }, () => seriesService.invalidate());
+// Recording failures, aborts and TS analysis findings, written where they are sent outside
+// (lib/external-notification.js). Only a signal goes to the socket; the page reads the events itself.
+fs.watchFile(path.join(__dirname, 'data', 'notification-events.jsonl'), { interval: 1500, persistent: false }, (current, previous) => {
+	if (current.mtimeMs !== previous.mtimeMs && current.size > 0) ios.emit('notify-events');
+});
 // MATCH CACHE END
 
 // Init HTTP Server
@@ -1478,6 +1483,7 @@ function ioAddListener(server) {
 	iosAddEventListner(io, 'notify-schedule');
 	iosAddEventListner(io, 'notify-series');
 	iosAddEventListner(io, 'notify-series-status');
+	iosAddEventListner(io, 'notify-events');
 
 	return io;
 }

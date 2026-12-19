@@ -6,6 +6,7 @@ const icon = (name, small = false) => `<svg class="icon${small ? ' icon-small' :
 
 import { requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
 import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
+import { cancelTask } from '../services/task-notice.js';
 
 const sprite = `
   <svg class="symbol-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -63,10 +64,13 @@ function navItem([route, iconName, label]) {
   const reservationIndicators = route === 'reserves'
     ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span><span class="nav-status-dot" id="reservation-status-dot" aria-hidden="true" hidden></span>'
     : '';
+  const seriesIndicators = route === 'series'
+    ? '<span class="badge nav-count-badge badge-alert" id="series-attention-badge" title="要確認" hidden></span><span class="nav-status-dot nav-status-dot-alert" id="series-attention-dot" aria-hidden="true" hidden></span>'
+    : '';
   const timelineIndicator = route === 'conflicts'
     ? '<span class="timeline-conflict-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
     : '';
-  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${timelineIndicator}</a>`;
+  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${seriesIndicators}${timelineIndicator}</a>`;
 }
 
 export function createAppShell(root) {
@@ -351,6 +355,21 @@ export function createAppShell(root) {
     'recording-transition': '録画切替のため待機中',
     'manual-running': '手動の処理を優先中'
   };
+  // Work the user registered can be cancelled until it starts, from wherever it is listed.
+  function cancelTaskButton(row) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button header-task-cancel';
+    button.textContent = '取り消す';
+    button.addEventListener('click', async event => {
+      event.stopPropagation();
+      button.disabled = true;
+      tsError.textContent = '';
+      try { await cancelTask(row); }
+      catch (error) { tsError.textContent = error.message; button.disabled = false; }
+    });
+    return button;
+  }
   function taskRow(row, monitor) {
     const item = document.createElement('li');
     const line = document.createElement('div');
@@ -371,6 +390,7 @@ export function createAppShell(root) {
     state.textContent = parts.join('・');
     line.append(name, state);
     item.append(line);
+    if (row.cancellable && (row.jobId || row.batchId)) item.append(cancelTaskButton(row));
     const current = row.type === 'ts' ? monitor.currentTs : null;
     if (current) {
       const title = document.createElement('p');
@@ -636,15 +656,31 @@ export function createAppShell(root) {
       }
       const markerLevel = level === 'warning' ? 'warning' : (level === 'error' || level === 'low' ? 'error' : 'activity');
       toast.replaceChildren();
-      toast.classList.remove('has-thumbnail', 'is-clickable');
+      toast.classList.remove('has-thumbnail', 'has-task-icon', 'is-clickable');
       if (message && typeof message === 'object') {
-        const content = document.createElement(message.href ? 'a' : 'div');
+        const content = document.createElement(message.openTasks ? 'button' : message.href ? 'a' : 'div');
         content.className = 'toast-content';
-        if (message.href) {
+        if (message.openTasks) {
+          content.type = 'button';
+          content.addEventListener('click', event => {
+            // Not an outside click for the notifications panel this opens.
+            event.stopPropagation();
+            toastQueue.dismiss();
+            openTaskPanel();
+          });
+          toast.classList.add('is-clickable');
+        } else if (message.href) {
           content.href = message.href;
           toast.classList.add('is-clickable');
         }
-        if (message.thumbnailUrl) {
+        if (message.taskIcon) {
+          // The same picture as the post-processing button, so the notice points at it.
+          const tile = document.createElement('span');
+          tile.className = 'toast-task-icon';
+          tile.innerHTML = icon('tasks');
+          content.append(tile);
+          toast.classList.add('has-task-icon');
+        } else if (message.thumbnailUrl) {
           const image = document.createElement('img');
           image.className = 'toast-thumbnail';
           image.src = message.thumbnailUrl;
@@ -660,7 +696,7 @@ export function createAppShell(root) {
         const copy = document.createElement('span');
         copy.className = 'toast-copy';
         const heading = document.createElement('strong');
-        heading.textContent = '録画が完了しました';
+        heading.textContent = message.heading || '録画が完了しました';
         const title = document.createElement('span');
         title.textContent = message.title || message.text || '';
         copy.append(heading, title);
@@ -883,6 +919,20 @@ export function createAppShell(root) {
 
   function showToast(message, duration = 2200, level = 'activity') {
     toastQueue.enqueue(message, duration, level);
+  }
+
+  // Post-processing the user started: the notice carries the post-processing icon,
+  // and a click opens that panel (inside the notifications on a phone).
+  function openTaskPanel() {
+    if (tsHeader.hidden) return;
+    if (mobile.matches) {
+      if (notificationPanel.hidden) notificationButton.click();
+      tsHeader.open = true;
+      return;
+    }
+    cancelTsClose();
+    tsHeader.open = true;
+    taskIcon.focus();
   }
 
   function closeNotifications() {
@@ -1157,6 +1207,9 @@ export function createAppShell(root) {
     setTaskStatus(monitor) {
       renderTaskStatus(monitor);
     },
+    showTaskNotice({ heading, detail = '', level = 'activity' }) {
+      showToast({ heading, title: detail, taskIcon: true, openTasks: true }, level === 'activity' ? 6000 : 9000, level);
+    },
     setRecordingCount(count) {
       const badge = root.querySelector('#recording-count-badge');
       const dot = root.querySelector('#recording-status-dot');
@@ -1177,6 +1230,18 @@ export function createAppShell(root) {
       link.setAttribute('aria-label', visible
         ? `録画結果、録画実績${recorded}件、未録画${missed}件`
         : '録画結果、録画実績 / 未録画');
+    },
+    // Only what needs a hand: events the series matcher left undecided.
+    setSeriesAttentionCount(count) {
+      const badge = root.querySelector('#series-attention-badge');
+      const dot = root.querySelector('#series-attention-dot');
+      const link = root.querySelector('[data-route="series"]');
+      if (!badge || !link) return;
+      const visible = Number.isInteger(count) && count > 0;
+      badge.textContent = visible ? String(count) : '';
+      badge.hidden = !visible;
+      dot.hidden = !visible;
+      link.setAttribute('aria-label', visible ? `シリーズ、要確認${count}件` : 'シリーズ');
     },
     setReservationCounts(count, conflictCount) {
       const badge = root.querySelector('#reservation-count-badge');

@@ -78,3 +78,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .cleaner-progress-spinner { animation: none; } }
+.cleaner-dialog-postprocess { display: grid; gap: 8px; margin: var(--space-4) 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.cleaner-dialog-postprocess h3 { margin: 0; font-size: 13px; }
+.cleaner-dialog-postprocess .cleaner-dialog-note { margin: 0; }
+.cleaner-dialog-postprocess-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
+.cleaner-dialog-postprocess-action small { color: var(--muted); }

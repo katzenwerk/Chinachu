@@ -858,14 +858,17 @@ test('worker jobs keep cleanup and one-click folder organization single-flight a
 			const service = createService({ root: folders.root, getSeries: () => ({ generation: 'fixture', entries: [] }),
 				cleanerBusy: () => false, onChanged() {},
 				operatorRequest: async input => input.action === 'state' ?
-					{ version: 1, job: operator.get(), busy: operator.isBusy(), pending: operator.pending() } :
-					{ version: 1, job: operator.start(input.action, { requestId: input.requestId }) }
+					{ version: 1, organizeQueue: true, job: operator.get(), busy: operator.isBusy(), queued: operator.queued(), pending: operator.pending() } :
+					{ version: 1, job: operator.enqueue(input.action, { requestId: input.requestId }) }
 			});
 			// A folder created after the dialog/service opens must be used by the single action.
 			fs.mkdirSync(path.join(folders.recordings, 'normal'));
-			const started = await service.request({ action: 'run' });
-			assert.strictEqual(started.job.action, 'run');
+			// Organizing waits in the post-processing queue; a second request is refused while it waits.
+			const queued = await service.request({ action: 'run' });
+			assert.strictEqual(queued.job.action, 'run');
+			assert.strictEqual(queued.job.status, 'queued');
 			await assert.rejects(service.request({ action: 'run' }), error => error.statusCode === 409);
+			operator.startQueued();
 			const organized = await waitForJob(operator, 5000);
 			assert.strictEqual(organized.status, 'complete', organized.error?.message);
 			const state = await service.request({ action: 'state' });

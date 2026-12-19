@@ -43,8 +43,8 @@
 .storage-note.is-stale,.storage-note.is-unobserved { border-left-color: var(--info); background: color-mix(in srgb,var(--info) 8%,transparent); }
 .storage-note strong { color: var(--danger); font-weight: var(--font-title-weight); }
 .storage-links { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 9px; border-top: 1px solid var(--border); }
-.storage-links a { min-height: 29px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; text-decoration: none; }
-.storage-links a:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--link-color); }
+.storage-links :is(a,button) { display: inline-flex; align-items: center; justify-content: center; font: inherit; cursor: pointer; min-height: 29px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); font-size: 11px; text-decoration: none; }
+.storage-links :is(a,button):hover { border-color: var(--brand); background: var(--brand-soft); color: var(--link-color); }
 .storage-message { text-align: center; }
 .storage-message.is-embedded { grid-column: 1 / -1; padding: var(--space-6); border: 1px dashed var(--border); border-radius: var(--radius); background: transparent; }
 .storage-message h2 { margin: 0 0 6px; font-size: 18px; }
@@ -59,3 +59,27 @@
 @media (max-width:1180px) { .storage-grid { grid-template-columns: 1fr; } }
 
 .storage-card-checked { display: block; margin: 0; white-space: nowrap; color: var(--muted); font-size: 11px; line-height: 1.3; }
+
+/* A low, wide card: one row for name, capacity and refresh, then the bar and links,
+   so many destinations still fit on one screen. Phones keep their own layout (mobile.css). */
+@media (min-width: 641px) {
+  .storage-grid .storage-card { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; grid-template-areas: "icon ident metric tools" "bar bar bar bar" "footer footer footer footer"; align-items: center; gap: 8px 12px; padding: 10px 14px; }
+  .storage-grid .storage-card-head { display: contents; }
+  .storage-grid .storage-drive-icon { grid-area: icon; width: 32px; height: 32px; border-radius: 8px; }
+  .storage-grid .storage-card-ident { grid-area: ident; }
+  .storage-grid .storage-card-ident p { margin-top: 2px; font-size: 11px; }
+  .storage-grid .storage-card-tools { grid-area: tools; gap: 6px; }
+  .storage-grid .storage-refresh { width: 30px; height: 30px; }
+  .storage-grid .storage-primary-metric { grid-area: metric; display: flex; align-items: baseline; gap: 12px; margin: 0; }
+  .storage-grid .storage-primary-metric > div:last-child { text-align: left; }
+  .storage-grid .storage-primary-metric span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .storage-grid .storage-primary-metric strong { margin: 0; font-size: 15px; }
+  .storage-grid .storage-usage-wrap { grid-area: bar; }
+  .storage-grid .storage-usage-bar { height: 7px; }
+  .storage-grid .storage-card-footer { grid-area: footer; padding-top: 0; }
+  .storage-grid .storage-note { margin-bottom: 6px; padding: 4px 8px; }
+  .storage-grid .storage-links { gap: 6px; padding-top: 6px; }
+  .storage-grid .storage-links :is(a,button) { min-height: 24px; padding: 2px 8px; }
+}
+.storage-header-actions { display: flex; gap: 8px; }
+.storage-links [data-storage-import] { margin-left: auto; }

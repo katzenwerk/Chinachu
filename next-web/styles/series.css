@@ -1,4 +1,9 @@
 .series-page { display: grid; gap: var(--space-4); min-width: 0; }
+.series-list-panel { display: grid; gap: var(--space-3); min-width: 0; }
+.series-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; color: var(--muted); font-size: 12px; }
+.series-pagination[hidden] { display: none; }
+.series-pagination p { margin: 0; }
+.series-pagination p[hidden] { display: none; }
 .series-loading { text-align: center; }
 .series-loading.is-error { color: var(--danger); }
 .series-data-dialog-heading { display: flex; align-items: center; gap: 8px; }

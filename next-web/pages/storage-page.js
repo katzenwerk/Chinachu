@@ -5,10 +5,10 @@ import { loadRecordedResultsWithStoragePaths } from '../services/recorded-result
 import { refreshStorageCapacity, retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { createStorageCard } from '../components/storage-card.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
-import { bindTsImportStart } from '../services/ts-folder-import-client.js';
+import { openTsImportDialog } from '../services/ts-folder-import-client.js';
 import { subscribeRecordedNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 
-export function renderStoragePage(container) {
+export function renderStoragePage(container, { setHeaderActions = () => {} } = {}) {
   let active = true;
   let storageState = { status: 'loading', data: null, error: null };
   let related = null;
@@ -20,6 +20,16 @@ export function renderStoragePage(container) {
   const cards = new Map();
 
   const isActive = () => active && container.isConnected;
+  // Whole-library actions sit in the header, like other pages' actions (the header's menu on phones).
+  // Importing from one disk is on its card.
+  const headerActions = document.createElement('div');
+  headerActions.className = 'storage-header-actions';
+  headerActions.innerHTML = `<button class="button" type="button" data-ts-folder-import title="すべての録画先の未登録ファイルを取り込みます">ファイル取り込み</button>
+    <button class="button" type="button" data-open-cleaner title="録画台帳と登録録画フォルダの所在を照合します">台帳整理</button>`;
+  headerActions.querySelector('[data-open-cleaner]').addEventListener('click', openCleanerDialog);
+  headerActions.querySelector('[data-ts-folder-import]').addEventListener('click', event => openTsImportDialog(event.currentTarget));
+  setHeaderActions(headerActions);
+  const importFromCard = (model, button) => openTsImportDialog(button, { name: model.name, destinations: model.importRoots });
 
   function renderLoading() {
     container.innerHTML = '<div class="panel storage-message"><h2>Storage情報を取得しています</h2><p>取得済みのストレージ情報を読み込んでいます。</p></div>';
@@ -53,17 +63,21 @@ export function renderStoragePage(container) {
 
   function render() {
     if (!isActive()) return;
-    if (storageState.data === null || related === null) {
-      const error = storageState.data === null && storageState.status === 'error'
-        ? storageState.error
-        : relatedError;
-      if (error) renderError(error); else renderLoading();
+    // Capacity shows as soon as the storage data is here; the rule, reservation and recording
+    // counts on the cards follow when their (slower) lists arrive.
+    if (storageState.data === null) {
+      if (storageState.status === 'error') renderError(storageState.error); else renderLoading();
       return;
     }
     const now = Date.now();
-    const models = buildStorageViewModels({ storage: storageState.data, ...related,
-      reserves: related.reserves.filter(program => isReservationDisplayTarget(program, now)) }, now);
-    const unassignedRecorded = related.recordedResults.filter(item => !resolveRecordedStorage(storageState.data, item)).length;
+    const counted = related !== null;
+    const models = buildStorageViewModels({ storage: storageState.data, rules: [], reserves: [], recordedResults: [], ...related,
+      reserves: (related?.reserves || []).filter(program => isReservationDisplayTarget(program, now)) }, now);
+    if (!counted) {
+      const pending = relatedError ? '?' : '…';
+      for (const model of models) Object.assign(model, { ruleCount: pending, reserveCount: pending, recordedCount: pending });
+    }
+    const unassignedRecorded = counted ? related.recordedResults.filter(item => !resolveRecordedStorage(storageState.data, item)).length : 0;
     if (!panel) {
       panel = document.createElement('section');
       panel.className = 'panel storage-page-panel';
@@ -73,13 +87,9 @@ export function renderStoragePage(container) {
         <p class="storage-page-note storage-threshold-summary"></p>
         <div class="storage-grid" id="storage-grid"></div>
         <p class="storage-page-note">空き容量は録画中に自動更新されます。録画中以外は、休止中のHDDを起動させないため、概算値を表示しています。<BR>最新の空き容量を確認する場合は、各カード右上の更新ボタンを押してください。※手動更新により、休止中のHDDが起動する場合があります。</p>
-        <div class="storage-management-row"><p>録画台帳と登録録画フォルダの所在を明示操作で照合します。</p><button class="button" data-open-cleaner type="button">台帳整理</button></div>
-        <div class="storage-management-row"><button class="button" data-ts-folder-import type="button">ファイル取り込み</button></div>
-        <p class="storage-refresh-feedback" data-ts-import-feedback role="status" hidden></p>
+        <p class="storage-page-note" data-operator-outdated hidden></p>
         <p class="storage-page-note" data-unassigned hidden></p>
         <p class="storage-refresh-feedback" data-storage-refresh-feedback role="status" ${feedback ? '' : 'hidden'}></p>`;
-      panel.querySelector('[data-open-cleaner]').addEventListener('click', openCleanerDialog);
-      bindTsImportStart(panel.querySelector('[data-ts-folder-import]'), panel.querySelector('[data-ts-import-feedback]'));
       container.replaceChildren(panel);
     }
     panel.querySelector('.storage-snapshot-warning').hidden = storageState.status !== 'error' && !relatedError;
@@ -88,6 +98,14 @@ export function renderStoragePage(container) {
     const unassignedText = `保存済み情報から登録録画先を特定できない録画済み ${unassignedRecorded}件は、録画先別の件数に含めていません。`;
     if (unassigned.textContent !== unassignedText) unassigned.textContent = unassignedText;
     const thresholds = storageState.data.thresholds || {};
+    const outdated = panel.querySelector('[data-operator-outdated]');
+    const operatorThresholds = thresholds.operatorOutdated === true ? thresholds.operatorThresholds || {} : null;
+    outdated.hidden = !operatorThresholds;
+    if (operatorThresholds) {
+      const before = Number.isFinite(operatorThresholds.cleanupMB) ? `（Operator の容量不足の閾値：${formatThreshold(operatorThresholds.cleanupMB)}）` : '';
+      const text = `容量の閾値が変更されています。表示は新しい閾値で判定していますが、新規録画の停止などの動作は、Operator を再起動するまで変更前の閾値で行われます${before}。`;
+      if (outdated.textContent !== text) outdated.textContent = text;
+    }
     panel.querySelector('.storage-threshold-summary').textContent =
       `容量注意の閾値：${thresholds.warningEnabled === true ? formatThreshold(thresholds.warningMB) : '無効'} ／ 容量不足の閾値：${formatThreshold(thresholds.cleanupMB)}`;
     const grid = panel.querySelector('#storage-grid');
@@ -103,7 +121,7 @@ export function renderStoragePage(container) {
       let cursor = grid.firstChild;
       models.forEach(model => {
         let card = cards.get(model.id);
-        if (!card) { card = createStorageCard(model, { onRefresh: handleManualRefresh }); cards.set(model.id, card); }
+        if (!card) { card = createStorageCard(model, { onRefresh: handleManualRefresh, onImport: importFromCard }); cards.set(model.id, card); }
         else card.update(model);
         if (card.element === cursor) cursor = cursor.nextSibling;
         else grid.insertBefore(card.element, cursor);

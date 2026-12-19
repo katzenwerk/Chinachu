@@ -861,7 +861,13 @@ describe('Operator low-storage handling', function() {
 		context.config.storageLowSpaceWarningThresholdGB = 9.8;
 		vm.runInNewContext(script, context);
 		const mixed = JSON.parse(body);
-		assert.strictEqual(mixed.storages[0].status, 'unobserved');
+		// Thresholds saved but Operator not restarted: keep its capacity and judge it with the current thresholds.
+		assert.strictEqual(mixed.storages[0].capacityCheckedAt, checkedAt);
+		assert.strictEqual(mixed.storages[0].status, 'low-space');
+		assert.strictEqual(mixed.storages[0].lowSpacePhase, 'cleanup');
+		assert.strictEqual(mixed.thresholds.operatorOutdated, true);
+		assert.strictEqual(mixed.thresholds.operatorThresholds.cleanupMB, 3000);
+		assert.strictEqual(first.thresholds.operatorOutdated, false);
 		assert.strictEqual(mixed.thresholds.cleanupMB, 3072);
 		assert.strictEqual(mixed.thresholds.warningMB, 9.8 * 1024);
 		delete context.config.storageLowSpaceThresholdGB;

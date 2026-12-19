@@ -1,5 +1,6 @@
 import { applyCleanerPlan, loadCleanerState, startCleanerScan } from '../services/cleaner-client.js';
 import { openSeriesRenameDialog } from './series-rename-dialog.js';
+import { BATCH_REQUEST_BYTES, requestRecordingBatch } from '../services/task-notice.js';
 
 let currentDialog = null;
 const batchRenameButton = '<button class="button" data-cleaner-batch-rename type="button">一括改名の候補を確認</button>';
@@ -34,6 +35,45 @@ function resultList(result, classes, automatic = true, actions = null) {
   </li>`).join('')}</ul>`;
 }
 
+// Recordings the check found that automatic post-processing will not pick up (lib/ledger-cleaner.js).
+const POST_PROCESSING = [
+  ['ts', 'TS解析', auto => auto ? '解析に失敗した録画' : '解析に失敗した録画・未解析の録画'],
+  ['thumbnail', 'サムネイル', () => 'サムネイルが無い録画']
+];
+
+// One request stays within the Operator's message size: the first ids that fit.
+function batchIds(entries) {
+  const ids = [];
+  let bytes = 2;
+  for (const { id } of entries) {
+    bytes += JSON.stringify(id).length + 1;
+    if (bytes > BATCH_REQUEST_BYTES) break;
+    ids.push(id);
+  }
+  return ids;
+}
+
+function postProcessingSection(result, registered) {
+  const candidates = result?.postProcessing;
+  const items = POST_PROCESSING.map(([kind, name, label]) => ({ kind, name, label: label(candidates?.autoTs),
+    entries: Array.isArray(candidates?.[kind]) ? candidates[kind] : [] })).filter(item => item.entries.length > 0);
+  if (!items.length) return '';
+  return `<section class="cleaner-dialog-postprocess" aria-label="後処理の候補"><h3>後処理の候補</h3>
+    <p class="cleaner-dialog-note">録画ファイルを確認できた録画のうち、自動の後処理では扱わないものです。登録すると、録画のない間に1件ずつ処理します。</p>
+    ${items.map(item => {
+      const ids = batchIds(item.entries);
+      const visible = item.entries.slice(0, 100);
+      return `<details><summary>${item.name}：${item.label} ${item.entries.length.toLocaleString('ja-JP')}件</summary>
+        ${item.entries.length > visible.length ? `<p class="cleaner-dialog-note">先頭${visible.length}件を表示しています。</p>` : ''}
+        <ul class="cleaner-dialog-result-list">${visible.map(entry => `<li><strong>${escapeHtml(entry.title)}</strong></li>`).join('')}</ul></details>
+        <div class="cleaner-dialog-postprocess-action">
+          ${ids.length < item.entries.length ? `<small>一度に登録できるのは先頭${ids.length.toLocaleString('ja-JP')}件です。</small>` : ''}
+          <button class="button" data-cleaner-batch="${item.kind}" type="button" ${registered.has(item.kind) ? 'disabled' : ''}>${registered.has(item.kind) ? '登録しました' : `${item.name}を後処理に登録`}</button>
+        </div>`;
+    }).join('')}
+  </section>`;
+}
+
 export function openCleanerDialog() {
   if (currentDialog?.isConnected) {
     if (!currentDialog.open) currentDialog.showModal();
@@ -52,6 +92,8 @@ export function openCleanerDialog() {
   let loading = true;
   let starting = false;
   let step = 'settings';
+  // Post-processing registered from this result: a new check starts again from none.
+  const registeredBatches = new Set();
   let checkLocations = true;
   let pathRepair = true;
   let cleanupMissing = true;
@@ -145,6 +187,7 @@ export function openCleanerDialog() {
       <section class="cleaner-dialog-timing"><h3>処理時間</h3><dl><div><dt>TSファイル列挙</dt><dd>${milliseconds(result.timings?.enumerationMs)}</dd></div><div><dt>台帳突合</dt><dd>${milliseconds(result.timings?.reconciliationMs)}</dd></div><div><dt>合計</dt><dd>${milliseconds(result.timings?.totalMs)}</dd></div></dl></section>
       ${cleanupItems.map(item => `<details><summary>${item.label} ${item.count.toLocaleString('ja-JP')}件</summary>${resultList(result, item.classes, true, item.actions)}</details>`).join('')}
       ${held > 0 ? `<details class="cleaner-dialog-held"><summary>判定保留 ${held.toLocaleString('ja-JP')}件</summary>${resultList(result, ['ambiguous', 'review', 'uninspected', 'deleted-match-held', 'recorded-missing-history-held', 'recorded-missing-uninspected', 'skipped-history-held', 'missed-history-held'], false)}</details>` : ''}
+      ${postProcessingSection(result, registeredBatches)}
       ${result.index.complete ? '' : '<p class="cleaner-dialog-danger">走査が完了していない録画先があるため、整理実行はできません。</p>'}
       <p class="cleaner-dialog-warning">CSV有効化前の古い録画履歴は月別CSVに保存されていない可能性があります。CSVは今回の整理対象ではありません。</p>
     </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-back type="button">戻る</button>${applyButton}</footer>`;
@@ -185,6 +228,20 @@ export function openCleanerDialog() {
       openSeriesRenameDialog(null, event.currentTarget);
     });
     dialog.querySelector('[data-cleaner-back]')?.addEventListener('click', () => { state.job = null; step = 'settings'; render(); });
+    dialog.querySelectorAll('[data-cleaner-batch]').forEach(button => button.addEventListener('click', async () => {
+      const kind = button.dataset.cleanerBatch;
+      const entries = state?.job?.result?.postProcessing?.[kind];
+      if (!Array.isArray(entries) || !entries.length) return;
+      button.disabled = true;
+      try {
+        await requestRecordingBatch(kind, batchIds(entries));
+        registeredBatches.add(kind);
+        render();
+      } catch (failure) {
+        button.disabled = false;
+        button.insertAdjacentHTML('beforebegin', `<small class="cleaner-dialog-danger">${escapeHtml(failure.message)}</small>`);
+      }
+    }));
     dialog.querySelector('[data-cleaner-location-check]')?.addEventListener('change', event => {
       pathRepair = dialog.querySelector('[data-cleaner-path-repair]')?.checked !== false;
       missingPolicy = dialog.querySelector('[data-cleaner-policy]')?.value || missingPolicy;
@@ -211,6 +268,7 @@ export function openCleanerDialog() {
       starting = true;
       render();
       try {
+        registeredBatches.clear();
         const jobState = await startCleanerScan({
           checkLocations,
           normalizeLocations: pathRepair,

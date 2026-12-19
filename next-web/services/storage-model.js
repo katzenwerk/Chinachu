@@ -439,6 +439,9 @@ export function buildStorageViewModels(resources, now = Date.now()) {
       refreshStorageId: storage.id ?? null,
       name: String(storage.name || storage.id || 'Default'),
       path: String(storage.configuredPath || storage.path || ''),
+      // The recording destinations on this disk, for importing files from it alone.
+      importRoots: (Array.isArray(storage.roots) && storage.roots.length ? storage.roots : [storage.path])
+        .filter(value => typeof value === 'string' && value),
       state,
       free: reliable ? formatCapacity(available, storage.total) : '未取得',
       total: reliable ? formatCapacity(storage.total, storage.total) : '未取得',

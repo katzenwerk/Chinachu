@@ -1,5 +1,5 @@
 import { invalidateResources, loadResource } from './api-client.js';
-import { subscribeRecordedNotifications, subscribeReservationNotifications } from './realtime-client.js';
+import { subscribeEventNotifications, subscribeRecordedNotifications, subscribeReservationNotifications } from './realtime-client.js';
 import { subscribeRecordingData } from './recording-store.js';
 import { buildStorageWarnings } from './storage-model.js';
 import { subscribeStorageData } from './storage-store.js';
@@ -19,6 +19,10 @@ let unsubscribeRecording = null;
 let unsubscribeRecorded = null;
 let unsubscribeReserves = null;
 let unsubscribeBroadcastClockState = null;
+let unsubscribeEvents = null;
+// Ids of failure, abort and analysis events already seen; null until the first read seeds it.
+let seenEvents = null;
+let eventsRefresh = null;
 let recordedRefresh = null;
 let reserveRefreshSequence = 0;
 let reserveExpiryTimer = null;
@@ -185,6 +189,13 @@ export function pushSystemActivity(kind, title, href = '#home', toastText = titl
   pushActivity(kind, title, href, toastText);
 }
 
+// Kept in recent activity only: the caller shows its own notice.
+export function recordSystemActivity(kind, title, href = '#home') {
+  const activity = { id: `${Date.now()}-${++activitySequence}`, kind, title, href, at: Date.now() };
+  state = { ...state, activities: [activity, ...state.activities].slice(0, 5) };
+  emit();
+}
+
 function wait(milliseconds, signal) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
@@ -220,6 +231,8 @@ async function waitForRecordedThumbnail(id, signal) {
 }
 
 function completeRecording(id, program, thumbnailUrl) {
+  // An aborted recording is told by its own notice (録画を中止しました), not as a normal end.
+  if (program?.operatorAbort === true) return;
   const title = programTitle(program);
   const channel = typeof program?.channel?.name === 'string' && program.channel.name.trim() !== ''
     ? program.channel.name.trim()
@@ -293,8 +306,46 @@ function refreshRecorded() {
   return recordedRefresh;
 }
 
+// The moments the Operator sends outside (Slack, Pushover, mail, command): the same events here,
+// whatever the external settings are (lib/external-notification.js, notification-events API).
+const EVENT_NOTICES = {
+  failure: ['録画に失敗しました', 'error'],
+  missed: ['未録画を検出しました', 'error'],
+  abort: ['録画を中止しました', 'warning'],
+  analysis: ['録画に異常の疑いがあります', 'warning']
+};
+
+function announceEvent(entry) {
+  const [heading, level] = EVENT_NOTICES[entry.missed ? 'missed' : entry.event] || [];
+  if (!heading) return;
+  const title = String(entry.title || 'タイトル未取得');
+  // TS analysis says what it found; the others name the channel.
+  const subtitle = entry.event === 'analysis'
+    ? String(entry.detail || '').split('\n').find(line => line && !line.startsWith('異常・DROPの疑い')) || ''
+    : String(entry.channel || '');
+  const href = entry.missed ? '#recorded?results=missed' : programDetailUrl({ id: entry.programId }) || '#recorded';
+  pushActivity(`recording-${entry.event}`, `${heading}：${title}`, href, `${heading}：${title}`,
+    { level, toastObject: { heading, title, subtitle, href } });
+}
+
+function refreshEvents() {
+  if (eventsRefresh !== null) return eventsRefresh;
+  eventsRefresh = fetch('/api/notification-events.json', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+    .then(response => response.ok ? response.json() : null)
+    .then(result => {
+      const events = Array.isArray(result?.events) ? result.events.filter(entry => typeof entry?.id === 'string') : null;
+      if (!events || unsubscribeEvents === null) return;
+      // Events from before this page opened were already told (or missed); only new ones show.
+      if (seenEvents !== null) events.filter(entry => !seenEvents.has(entry.id)).forEach(announceEvent);
+      seenEvents = new Set(events.map(entry => entry.id));
+    }).catch(() => {}).finally(() => { eventsRefresh = null; });
+  return eventsRefresh;
+}
+
 function start() {
   if (unsubscribeStorage !== null) return;
+  unsubscribeEvents = subscribeEventNotifications(refreshEvents);
+  refreshEvents();
   unsubscribeStorage = subscribeStorageData(handleStorageState);
   unsubscribeRecording = subscribeRecordingData(handleRecordingState);
   unsubscribeRecorded = subscribeRecordedNotifications(refreshRecorded);
@@ -311,6 +362,9 @@ function stopIfUnused() {
   unsubscribeRecorded();
   unsubscribeReserves();
   unsubscribeBroadcastClockState();
+  unsubscribeEvents();
+  unsubscribeEvents = null;
+  seenEvents = null;
   unsubscribeStorage = null;
   unsubscribeRecording = null;
   unsubscribeRecorded = null;

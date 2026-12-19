@@ -151,7 +151,10 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   search.value = state.q;
   search.autocomplete = 'off';
   searchLabel.append(search);
-  secondary.append(searchLabel);
+  // The count sits in the header, as on the recorded results.
+  const summary = element('span', 'reserves-count library-count', '--');
+  summary.setAttribute('role', 'status');
+  secondary.append(searchLabel, summary);
   toolbar.append(modes, secondary);
 
   const heading = document.querySelector('.header-heading');
@@ -167,8 +170,6 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   const crumbs = element('nav', 'library-crumbs');
   crumbs.setAttribute('aria-label', '保存先の階層');
   crumbs.hidden = true;
-  const summary = element('p', 'library-summary');
-  summary.setAttribute('role', 'status');
   const feedback = element('p', 'recorded-results-feedback library-feedback');
   feedback.setAttribute('role', 'alert');
   const entries = element('section');
@@ -226,7 +227,13 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   const more = element('button', 'button library-more', 'もっと見る');
   more.type = 'button';
   more.hidden = true;
-  container.replaceChildren(crumbs, summary, feedback, entries, more);
+  const moreHost = element('div', 'recorded-results-more');
+  moreHost.hidden = true;
+  moreHost.append(more);
+  // One white panel around the list or cards, as on the recorded results.
+  const listPanel = element('div', 'panel reserves-list-panel library-list-panel');
+  listPanel.append(crumbs, feedback, entries, moreHost);
+  container.replaceChildren(listPanel);
   const autoLoader = createAutoLoader({
     scroller: getPageScroll(container),
     target: more,
@@ -284,7 +291,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     if (children.length === 0) children.push(element('p', 'reserves-message library-empty',
       state.q ? '条件に一致するファイルはありません。' : '登録されたファイルはありません。'));
     entries.replaceChildren(...children);
-    more.hidden = !data.hasMore;
+    more.hidden = moreHost.hidden = !data.hasMore;
   }
 
   async function fetchPage(pageNumber, signal) {
@@ -306,7 +313,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     loading = true;
     more.disabled = true;
     feedback.textContent = '';
-    if (!data) summary.textContent = 'ファイルを読み込んでいます…';
+    if (!data) entries.replaceChildren(element('p', 'reserves-message', 'ファイルを読み込んでいます…'));
     const first = keepLoaded ? 1 : nextPage;
     const last = keepLoaded ? Math.max(1, page) : nextPage;
     try {
@@ -331,7 +338,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
       render();
     } catch (error) {
       if (current.signal.aborted) return;
-      if (!data) summary.textContent = '';
+      if (!data) entries.replaceChildren();
       if (nextPage > 1) autoLoader.block();
       feedback.textContent = error.message;
       const retry = element('button', 'button', '再試行');

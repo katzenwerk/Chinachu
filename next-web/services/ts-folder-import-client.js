@@ -1,3 +1,4 @@
+import { announceTask } from './task-notice.js';
 export async function requestTsFolderImport(input, signal) {
   const response = await fetch('/api/recorded-folder-import.json', {
     method: 'POST',
@@ -22,19 +23,29 @@ export async function loadUnregisteredImports(signal) {
 export function bindTsImportStart(button, feedback) {
   button.addEventListener('click', () => {
     if (button.disabled) return;
-    button.disabled = true;
     feedback.hidden = true;
+    openTsImportDialog(button);
+  });
+}
+
+// scope: { name, destinations } to read only the recording destinations on one disk (a storage card);
+// without it every destination and its subfolders are read.
+export function openTsImportDialog(button, scope = null) {
+  {
+    if (button.disabled) return;
+    button.disabled = true;
     const dialog = document.createElement('dialog');
     dialog.className = 'cleaner-dialog';
     dialog.setAttribute('aria-labelledby', 'ts-import-title');
     dialog.innerHTML = `<header class="cleaner-dialog-header"><h2 id="ts-import-title">ファイル取り込み</h2></header>
       <div class="cleaner-dialog-body">
-        <p>設定済みのすべての録画先とサブフォルダを対象に、未登録のファイルを自動登録します。</p>
+        <p>${scope ? `「${escapeText(scope.name)}」の録画先とサブフォルダだけを対象に、未登録のファイルを自動登録します。ほかの録画先は読みません。` :
+          '設定済みのすべての録画先とサブフォルダを対象に、未登録のファイルを自動登録します。'}</p>
         <fieldset class="ts-import-kinds"><legend>取り込む種類</legend>
           <label><input type="checkbox" name="kind" value="ts" checked> TS（番組情報を特定し、録画結果へ登録）</label>
           <label><input type="checkbox" name="kind" value="mp4"> MP4（ライブラリへ登録。録画結果には入りません）</label>
         </fieldset>
-        <p>録画を優先して待機・再開します。進捗は「サービスとログ」のTask画面で確認できます。</p>
+        <p>録画を優先して待機・再開します。進捗は後処理のアイコンから確認できます。</p>
         <p data-feedback role="status" hidden></p>
       </div>
       <footer class="cleaner-dialog-footer"><button class="button" type="button" data-cancel>キャンセル</button>
@@ -57,9 +68,12 @@ export function bindTsImportStart(button, feedback) {
       message.hidden = true;
       try {
         const selected = kinds();
-        await requestTsFolderImport(selected.length === 1 && selected[0] === 'ts' ? { action: 'start-all' } : { action: 'start-all', kinds: selected });
+        await requestTsFolderImport({ action: 'start-all', ...(selected.length === 1 && selected[0] === 'ts' ? {} : { kinds: selected }),
+          ...(scope ? { destinations: scope.destinations } : {}) });
         dialog.close();
-        if (button.isConnected) window.location.hash = '#log?tab=task';
+        // The notice from the post-processing icon says where to follow it; the page stays.
+        announceTask({ heading: 'ファイル取り込みを後処理に登録しました',
+          detail: [scope?.name, selected.map(kind => kind.toUpperCase()).join('・')].filter(Boolean).join('・'), registered: true });
       } catch (error) {
         message.textContent = error.message;
         message.hidden = false;
@@ -68,5 +82,9 @@ export function bindTsImportStart(button, feedback) {
     });
     document.body.append(dialog);
     dialog.showModal();
-  });
+  }
+}
+
+function escapeText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }

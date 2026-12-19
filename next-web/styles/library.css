@@ -1,7 +1,6 @@
 .library-page { display: grid; gap: var(--space-3); }
-.library-summary { margin: 0; color: var(--muted); }
-.library-summary:empty, .library-feedback:empty { display: none; }
-.library-more { justify-self: center; }
+.library-feedback:empty { display: none; }
+.library-list-panel { display: grid; gap: var(--space-3); min-width: 0; }
 .library-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--muted); font-size: 13px; }
 .library-crumbs[hidden] { display: none; }
 .library-crumbs a { color: var(--link-color); }

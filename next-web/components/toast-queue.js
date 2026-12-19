@@ -36,6 +36,14 @@ export function createToastQueue({ show, hide, setTimer = setTimeout, clearTimer
       pending.push({ message, duration: Number.isFinite(duration) ? Math.max(0, duration) : 2200, level });
       displayNext();
     },
+    // The user acted on the visible message: end it now (the queue continues).
+    dismiss() {
+      if (active === null) return;
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+      if (paused) { active = null; return; }
+      finishActive();
+    },
     pause() {
       if (paused) return;
       paused = true;

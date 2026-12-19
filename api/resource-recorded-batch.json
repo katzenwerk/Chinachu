@@ -1,0 +1,3 @@
+{
+  "/": { "script": "recorded-batch", "methods": ["post"], "types": ["json"] }
+}

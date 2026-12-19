@@ -71,6 +71,7 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-task-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .header-task-list li { display: grid; gap: 4px; }
 .header-task-row { display: flex; justify-content: space-between; gap: 10px; }
+.header-task-cancel { justify-self: end; min-height: 28px; padding: 2px 12px; font-size: 12px; }
 .header-task-state { color: var(--muted); text-align: right; }
 .header-task-current { color: var(--muted); }
 .header-task-empty { color: var(--muted); }
@@ -271,6 +272,14 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .toast.has-thumbnail::before { display: none; }
 .toast.has-thumbnail .toast-content { grid-template-columns: 120px minmax(0,1fr); gap: 10px; align-items: center; }
 .toast-thumbnail { width: 120px; aspect-ratio: 16/9; border-radius: 6px; background: var(--media-black); object-fit: cover; }
+.toast.has-task-icon { padding: 8px 14px 8px 8px; }
+.toast.has-task-icon::before { display: none; }
+.toast.has-task-icon .toast-content { grid-template-columns: 44px minmax(0,1fr); gap: 12px; align-items: center; }
+button.toast-content { width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.toast-task-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 6px; background: var(--brand); color: #fff; }
+.toast-task-icon .icon { width: 24px; height: 24px; }
+.toast.is-warning .toast-task-icon { background: var(--signal-caution); color: #1d1d1d; }
+.toast.is-error .toast-task-icon { background: var(--danger); }
 .toast-copy { display: grid; gap: 2px; min-width: 0; }
 .toast-copy strong,.toast-copy span,.toast-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast-copy strong { font-size: 12px; }

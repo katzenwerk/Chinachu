@@ -3,6 +3,7 @@ import { requestAutoThumbnailAction, requestPostProcessingHold } from '../servic
 import { openImportUnregisteredDialog } from '../components/import-unregistered-dialog.js';
 import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
 import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
+import { cancelTask } from '../services/task-notice.js';
 
 const REFRESH_MS = 5000;
 
@@ -110,10 +111,25 @@ function importControls(task, details, unregistered = 0) {
 }
 
 function renderTasks(data) {
-  const queues = data.queues || [];
+  // Idle kinds with nothing left are not shown. A kind with something to act on
+  // (files left unregistered, a retry) stays even when idle.
+  const queues = (data.queues || []).filter(item => item.state !== 'idle' || Number(item.remaining) > 0 ||
+    (item.type === 'folder-import' && Number(item.unregistered) > 0) ||
+    (item.type === 'ffprobe' && data.importProbeRetry) || (item.type === 'match' && item.retry));
   const rows = queues.map(item => {
     const details = node('div', 'postprocess-task-note', item.note);
     if (item.type === 'folder-import') importControls(data.folderImport, details, item.unregistered);
+    if (item.cancellable && (item.jobId || item.batchId)) {
+      // Work the user registered that has not started yet.
+      const actions = node('div', 'postprocess-action-row');
+      const cancel = node('button', 'button', '取り消す');
+      cancel.type = 'button';
+      cancel.dataset.taskCancel = item.type;
+      if (item.jobId) cancel.dataset.jobId = item.jobId;
+      if (item.batchId) cancel.dataset.batchId = item.batchId;
+      actions.append(cancel);
+      details.append(actions);
+    }
     if ((item.type === 'ffprobe' && data.importProbeRetry) || (item.type === 'match' && item.retry)) {
       const actions = node('div', 'postprocess-action-row');
       actions.append(actionButton(item.type === 'match' ? 'retry-match' : 'retry-ffprobe', '再試行'));
@@ -123,7 +139,7 @@ function renderTasks(data) {
       item.remaining == null ? '—' : `${number(item.remaining)}件`, details];
   });
   return rows.length ? dataTable(['処理種別', '状態', '残件数', '備考'], rows, queues.map(item => item.type)) :
-    empty('状態を取得中です');
+    empty(data.queues ? '実行中・待機中の処理はありません' : '状態を取得中です');
 }
 function renderAutoThumbnail(data) {
   const auto = data.autoThumbnail;
@@ -288,6 +304,19 @@ export function renderPostprocessPage(container) {
   root.addEventListener('click', async event => {
     if (event.target.closest('[data-import-unregistered]')) {
       openImportUnregisteredDialog();
+      return;
+    }
+    const cancel = event.target.closest('[data-task-cancel]');
+    if (cancel) {
+      if (acting) return;
+      acting = cancel.disabled = true;
+      actionFeedback.hidden = true;
+      try {
+        await cancelTask({ type: cancel.dataset.taskCancel, jobId: cancel.dataset.jobId, batchId: cancel.dataset.batchId });
+        await refresh();
+      }
+      catch (failure) { if (!disposed) { actionFeedback.textContent = failure.message; actionFeedback.hidden = false; } }
+      finally { acting = false; if (cancel.isConnected) cancel.disabled = false; }
       return;
     }
     const button = event.target.closest('[data-folder-import-action]');

@@ -7,7 +7,8 @@ export const POSTPROCESS_TYPES = [
   ['thumbnail', 'サムネイル'],
   ['ts', 'TS解析'],
   ['folder-import', 'ファイル取り込み'],
-  ['rename', 'ファイル名の整理']
+  ['rename', 'リネーム'],
+  ['move', '移動']
 ];
 
 export function postprocessTypeName(type) {

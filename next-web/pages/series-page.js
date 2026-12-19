@@ -986,7 +986,7 @@ function renderSeriesDetail(host, series, tab, context) {
   hiddenButton.className = 'button series-data-button';
   hiddenButton.addEventListener('click', () => eventContext.setHidden(currentSeries.tid, !currentSeries.hidden));
   const grid = document.createElement('section');
-  grid.className = 'series-episode-grid';
+  grid.className = 'panel series-episode-grid';
 
   function updateHeader() {
     setContent(heading, currentSeries.title);
@@ -1613,7 +1613,11 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         bar.append(selectedCount, clear, bulk);
         selectionControls = { root: bar, count: selectedCount, clear, bulk };
       }
-      container.append(list, footer);
+      // One white panel around the list or cards, as on the recorded results.
+      const listPanel = document.createElement('div');
+      listPanel.className = 'panel series-list-panel';
+      listPanel.append(list, footer);
+      container.append(listPanel);
       let searchComposing = false;
       const applySearch = () => {
         searchValue = search.value;

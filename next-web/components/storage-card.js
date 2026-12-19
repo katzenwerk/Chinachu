@@ -37,15 +37,18 @@ function storageCardMarkup(model, onRefresh) {
     </div>
     <div class="storage-primary-metric"><div><span>空き容量</span><strong>${model.total === '未取得' ? '未取得' : `${escapeText(model.free)} / ${escapeText(model.total)}`}</strong></div><div><span>使用率</span><strong>${model.usagePercent === null ? '未取得' : `${escapeText(model.usagePercent)}%`}</strong></div></div>
     ${usageBar(model)}
-    <div class="storage-card-footer">${note(model)}<div class="storage-links"><a href="${model.ruleHref}" data-filter-link>ルール ${model.ruleCount}</a><a href="${model.reserveHref}" data-filter-link>予約 ${model.reserveCount}</a><a href="${model.recordedHref}" data-filter-link>録画済み ${model.recordedCount}</a></div></div>`;
+    <div class="storage-card-footer">${note(model)}<div class="storage-links"><a href="${model.ruleHref}" data-filter-link>ルール ${model.ruleCount}</a><a href="${model.reserveHref}" data-filter-link>予約 ${model.reserveCount}</a><a href="${model.recordedHref}" data-filter-link>録画済み ${model.recordedCount}</a>${model.importRoots?.length ? `<button type="button" data-storage-import title="この録画先の未登録ファイルを取り込みます">取り込み</button>` : ''}</div></div>`;
 }
 
-export function createStorageCard(model, { onRefresh = null } = {}) {
+export function createStorageCard(model, { onRefresh = null, onImport = null } = {}) {
   let currentModel = model;
   let signature = JSON.stringify(model);
   const article = document.createElement('article');
   article.className = `storage-card is-${model.state.key}${model.state.stale ? ' is-reference' : ''}`;
   article.innerHTML = storageCardMarkup(model, onRefresh);
+  const importButton = article.querySelector('[data-storage-import]');
+  if (onImport === null) importButton?.remove();
+  else importButton?.addEventListener('click', () => onImport(currentModel, importButton));
   if (onRefresh !== null) {
     const button = article.querySelector('.storage-refresh');
     button.addEventListener('click', async () => {

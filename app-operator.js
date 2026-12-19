@@ -523,6 +523,12 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		return recordedAutoAnalysis.summarize(recorded).counts.remaining > 0 ? 'idle' : 'complete';
 	},
 	log: operatorLog,
+	// One entry for a request covering many recordings; the WUI announces it as the user's own work.
+	onBatchCompleted: batch => {
+		rememberPostProcessing(batch.kind, 'まとめて依頼', batch.failed ? 'failed' : 'complete', batch.startedAt || batch.queuedAt, null,
+			[['完了', batch.complete], ['失敗', batch.failed]].filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count}件`).join('・'));
+		recentPostProcessing[0].batch = true;
+	},
 	onCompleted: event => rememberPostProcessing('ts', event.title || recordedTitleForId(event.id),
 		event.status, event.startedAt, event.id, event.mode === 'manual' ? '手動解析' : '自動解析'),
 	canStart: () => !shutdownStarted && !isFolderOrganizing() && !matchLedgerProcess && activeDurationProbes.size === 0 &&
@@ -570,19 +576,17 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 			Number.isFinite(recordedMaintenance.nextRequestedAt())) {
 			throw recordedThumbnailRequestError('postprocessing_busy', 409, '録画後処理・録画保守の処理中です。完了後に再実行してください。');
 		}
-		if (action === 'rename' && (recordedCommandsInFlight || recordedCommandQueue.length)) {
+		if (recordedCommandsInFlight || recordedCommandQueue.length) {
 			throw recordedThumbnailRequestError('recorded_command_busy', 409, '録画後コマンドの完了後に再実行してください。');
 		}
 	},
 	onDone: job => {
-		if (job.action === 'rename') {
-			const results = job.result?.results || [];
-			const changed = results.filter(row => row.status === 'complete').length;
-			const held = results.filter(row => row.status === 'excluded').length;
-			const failed = job.error ? Math.max(0, (job.progress.total || 0) - changed) :
-				results.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length;
-			rememberPostProcessing('rename', job.title || 'ファイル一括リネーム', failed || job.error ? 'failed' : held ? 'held' : 'complete',
-				job.startedAt, null, `変更 ${changed}件・保留 ${held}件・失敗 ${failed}件${job.error ? '・' + job.error.message : ''}`);
+		if (job.status !== 'cancelled') {
+			const counts = fileOrganizeCounts(job);
+			// The job view drops results (compact); keep the one-line counts on the job.
+			job.counts = counts.text;
+			rememberPostProcessing(fileOrganizeType(job), fileOrganizeTitle(job), counts.failed || job.error ? 'failed' : counts.held ? 'held' : 'complete',
+				job.startedAt, null, [counts.text, job.error?.message].filter(Boolean).join('・'));
 		}
 		try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); }
 		catch (error) { operatorLog('WARNING: folder organize ledger reload failed: ' + error.message); }
@@ -1367,7 +1371,7 @@ function runRecordedCommandQueue() {
 		recordedCommandsInFlight--;
 		if (serial) recordedCommandRunning = false;
 		wakeRecordedCommandQueue();
-		// A queued series rename waits for post-recording commands.
+		// Queued file organizing waits for post-recording commands.
 		if (recordedFolderApply.queued()) wakePostProcessing();
 	};
 	try {
@@ -1818,8 +1822,8 @@ function runPostProcessing() {
 			!eligibleMatch && scheduler === null &&
 			!Number.isFinite(recordedMaintenance.nextRequestedAt())) {
 			if (importProbeVerifying) return;
-			// A rename the user queued goes before automatic full-file reads (TS analysis, thumbnails, imports).
-			if (!importsBlocked && startQueuedRename()) return;
+			// File organizing the user queued goes before automatic full-file reads (TS analysis, thumbnails, imports).
+			if (!importsBlocked && startQueuedFileOrganize()) return;
 			if (!importsBlocked && recordedMaintenance.runNextImportMatch?.()) return;
 			const thumbnail = recordedMaintenance.thumbnailSummary().candidate;
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
@@ -1853,11 +1857,11 @@ function runPostProcessing() {
 	}
 }
 
-function startQueuedRename() {
+function startQueuedFileOrganize() {
 	if (!recordedFolderApply.queued() || recordedCommandsInFlight || recordedCommandQueue.length) return false;
 	try { return recordedFolderApply.startQueued() !== null; }
 	catch (error) {
-		if (error.statusCode !== 409) operatorLog('WARNING: queued series rename could not start: ' + error.message);
+		if (error.statusCode !== 409) operatorLog('WARNING: queued file organizing could not start: ' + error.message);
 		return false;
 	}
 }
@@ -4643,8 +4647,8 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	const grouped = [];
 	const queue = item => { queued.push(item); return item; };
 	const run = item => { running.push(item); return item; };
-	const group = (type, title, state, note, time) => {
-		const item = { type, title, state, note };
+	const group = (type, title, state, note, time, extra = {}) => {
+		const item = { type, title, state, note, ...extra };
 		if (state === 'running') run({ ...item, startedAt: time });
 		else grouped.push({ ...item, queuedAt: time });
 	};
@@ -4697,15 +4701,17 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 			importHeld ? `前回の取り込みで未登録 ${importHeld}件` : '');
 	if (importing) group('folder-import', importTask.folder || '全録画先', importState, importNote, importTask.startedAt);
 
-	const renaming = rename?.action === 'rename' && ['queued', 'running'].includes(rename.status);
+	// Renames and moves share one job; the kind shown follows the job.
+	const renaming = Boolean(rename) && ['queued', 'running'].includes(rename.status);
 	const renameRemaining = renaming && Number.isFinite(rename.progress.total) ?
 		Math.max(0, rename.progress.total - rename.progress.processed) : renaming ? null : 0;
 	const renameWaiting = renaming && (rename.status === 'queued' || rename.waiting);
-	const renameNote = !renaming ? '' : renameWaiting ? renameWaitReason() :
-		Number.isFinite(rename.progress.total) ? `${rename.progress.processed} / ${rename.progress.total}件` : '';
+	const renameNote = !renaming ? '' : renameWaiting ? fileOrganizeWaitReason() :
+		Number.isFinite(rename.progress.total) ? `${rename.progress.processed} / ${rename.progress.total}件` :
+			rename.progress.phase || '';
 	if (renaming) {
-		group('rename', rename.title || 'シリーズのファイル名整理', renameWaiting ? 'waiting' : 'running',
-			renameNote, rename.startedAt || rename.queuedAt);
+		group(fileOrganizeType(rename), fileOrganizeTitle(rename), renameWaiting ? 'waiting' : 'running',
+			renameNote, rename.startedAt || rename.queuedAt, fileOrganizeCancel(rename));
 	}
 	// Count the same target only once across planned, queued and running work.
 	const key = item => item.type + ':' + (item.id ?? item.file);
@@ -4721,8 +4727,18 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	const active = unique(running);
 	queued.sort((a, b) => (a.queuedAt || 0) - (b.queuedAt || 0));
 	const waiting = unique(queued);
+	// A request for many recordings (from the ledger check) counts its items not yet run.
+	const batch = recordedMaintenance.batchStatus?.() || null;
+	const batchOpen = Boolean(batch) && ['queued', 'running'].includes(batch.status);
+	if (batchOpen) for (const id of batch.pendingIds) remaining[batch.kind].add(String(id));
+	const batchCancel = batchOpen && batch.status === 'queued' ? { batchId: batch.id, cancellable: true } : {};
+	if (batchOpen) {
+		group(batch.kind, 'まとめて依頼', 'waiting', [importRecordingBlocked() ? '録画優先' : '',
+			`${batch.complete + batch.failed} / ${batch.total}件`].filter(Boolean).join('・'), batch.queuedAt, { ...batchCancel, batch: true });
+	}
 	const stateFor = (type, autoEnabled) => active.some(item => item.type === type) ? 'running' :
-		waiting.some(item => item.type === type && item.state !== 'held') || remaining[type].size && autoEnabled ?
+		waiting.some(item => item.type === type && item.state !== 'held') || remaining[type].size && autoEnabled ||
+			batchOpen && batch.kind === type ?
 			'waiting' : remaining[type].size ? 'held' : 'idle';
 	const ffprobeState = stateFor('ffprobe', false);
 	const thumbnailState = stateFor('thumbnail', !autoThumbnail.paused);
@@ -4732,7 +4748,9 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		['ts', tsState, '未解析の録画', auto.paused ? '自動解析を停止中' : !auto.enabled ? '自動解析が無効' :
 			auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '']
 	]) {
-		if (state === 'waiting' && !waiting.some(item => item.type === type)) group(type, title, state, note);
+		if (state === 'waiting' && !waiting.some(item => item.type === type) && !(batchOpen && batch.kind === type)) {
+			group(type, title, state, note);
+		}
 	}
 	const visibleWaiting = grouped.concat(waiting.slice(0, 5));
 	const taskStatus = [
@@ -4743,13 +4761,14 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 				retryableProbes.length ? `再試行待ち ${retryableProbes.length}件` : ''].filter(Boolean).join('・') },
 		{ type: 'thumbnail', state: thumbnailState,
 			remaining: autoThumbnail.remaining === null ? null : remaining.thumbnail.size,
-			note: autoThumbnail.paused ? '自動補完を停止中' : '' },
+			note: autoThumbnail.paused ? '自動補完を停止中' : '', ...(batch?.kind === 'thumbnail' ? batchCancel : {}) },
 		{ type: 'ts', state: tsState, remaining: remaining.ts.size,
 			note: !auto.enabled ? '自動解析が無効' : auto.paused ? '自動解析を停止中' :
-				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '' },
+				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '',
+			...(batch?.kind === 'ts' ? batchCancel : {}) },
 		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote, unregistered: importHeld },
-		{ type: 'rename', state: renaming ? renameWaiting ? 'waiting' : 'running' : 'idle',
-			remaining: renameRemaining, note: renameNote }
+		{ type: fileOrganizeType(rename), state: renaming ? renameWaiting ? 'waiting' : 'running' : 'idle',
+			remaining: renameRemaining, note: renameNote, ...fileOrganizeCancel(rename) }
 	];
 	if (postProcessingHold.held()) {
 		for (const row of taskStatus) {
@@ -4803,23 +4822,58 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		auto,
 		autoThumbnail,
 		currentTs,
+		// Counts let the WUI tell the user what an import added once it completes.
 		folderImport: importTask ? { id: importTask.id, all: importTask.all, phase: importTask.phase,
-			paused: importTask.paused, scanFailures: importTask.scanFailures, reasons: importTask.reasons } : null,
+			paused: importTask.paused, scanFailures: importTask.scanFailures, reasons: importTask.reasons,
+			startedAt: importTask.startedAt || null,
+			ended: importTask.ended === true, error: importTask.error || null, registered: importTask.registered || 0,
+			libraryRegistered: importTask.libraryRegistered || 0, held: importTask.held || 0 } : null,
 		importProbeRetry: followUp.canRetryProbes === true
 	};
 }
 
-// Why a queued (or paused) series rename is not moving. Shown to the user.
-function renameWaitReason() {
+// Why queued (or paused) file organizing is not moving. Shown to the user.
+function fileOrganizeWaitReason() {
 	if (postProcessingHold.held()) return '後処理の一時停止中';
 	if (importRecordingBlocked()) return '録画優先';
 	if (recordedCommandsInFlight || recordedCommandQueue.length) return '録画後コマンドの完了待ち';
 	return '他の後処理の完了待ち';
 }
 
-function renameJobView(job) {
-	if (job?.action !== 'rename' || !(job.status === 'queued' || job.status === 'running' && job.waiting)) return job;
-	return { ...job, waitReason: renameWaitReason() };
+// Kinds of post-processing: 'rename' (series file names) and 'move' (sorting into folders).
+function fileOrganizeType(job) {
+	return job?.action === 'run' ? 'move' : 'rename';
+}
+
+// Only a job that has not started can be cancelled; the panel offers it there.
+function fileOrganizeCancel(job) {
+	return job?.status === 'queued' ? { jobId: job.id, cancellable: true } : {};
+}
+
+function fileOrganizeTitle(job) {
+	return job?.action === 'rename' ? job.title || 'ファイル名整理' : '録画ファイルの振り分け';
+}
+
+// One line of counts for the task panel, the history and notifications:
+// only the kinds that happened, in a fixed order, e.g. "移動 30件・リネーム 12件".
+function fileOrganizeCounts(job) {
+	const rows = job?.result?.results || [];
+	const done = action => rows.filter(row => row.status === 'complete' && row.action === action).length;
+	const counts = { move: done('move'), repair: done('repair'), rename: done('rename'),
+		held: rows.filter(row => row.status === 'excluded').length,
+		failed: rows.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length };
+	if (job?.error && job.action === 'rename') counts.failed = Math.max(counts.failed, (job.progress?.total || 0) - counts.rename);
+	counts.text = [['移動', counts.move], ['パス修正', counts.repair], ['リネーム', counts.rename], ['保留', counts.held], ['失敗', counts.failed]]
+		.filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count}件`).join('・') ||
+		(job?.status === 'complete' ? '変更なし' : '');
+	return counts;
+}
+
+function fileOrganizeJobView(job) {
+	if (!job) return job;
+	const view = { ...job, kind: fileOrganizeTitle(job) };
+	if (job.status === 'queued' || job.status === 'running' && job.waiting) view.waitReason = fileOrganizeWaitReason();
+	return view;
 }
 
 function handleRecordedThumbnailRequest(request) {
@@ -4840,8 +4894,8 @@ function handleRecordedThumbnailRequest(request) {
 		return { accepted: true, status: 'stopping' };
 	}
 	if (request && request.folderOrganize === true) {
-		if (request.action === 'state') return { version: 1, seriesRename: true, renameQueue: true, busy: isFolderOrganizing(),
-			queued: recordedFolderApply.queued(), job: renameJobView(recordedFolderApply.get()), pending: recordedFolderApply.pending() };
+		if (request.action === 'state') return { version: 1, seriesRename: true, renameQueue: true, organizeQueue: true, busy: isFolderOrganizing(),
+			queued: recordedFolderApply.queued(), job: fileOrganizeJobView(recordedFolderApply.get()), pending: recordedFolderApply.pending() };
 		if (request.action === 'rename-cancel') {
 			const job = recordedFolderApply.cancel(String(request.jobId || ''));
 			wakePostProcessing();
@@ -4851,13 +4905,10 @@ function handleRecordedThumbnailRequest(request) {
 		const input = { requestId: request.requestId,
 			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
 			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined };
-		if (request.action === 'rename') {
-			// Queued: runPostProcessing starts it before automatic full-file reads.
-			const job = recordedFolderApply.enqueue('rename', input);
-			wakePostProcessing();
-			return { version: 1, job: renameJobView(job) };
-		}
-		return { version: 1, job: recordedFolderApply.start(request.action, input) };
+		// Queued: runPostProcessing starts it before automatic full-file reads.
+		const job = recordedFolderApply.enqueue(request.action, input);
+		wakePostProcessing();
+		return { version: 1, job: fileOrganizeJobView(job) };
 	}
 	// Allowed while a rename runs: holding is how the user stops the rest of the pipeline.
 	if (request?.maintenance === true && ['postprocess-hold', 'postprocess-release'].includes(request.maintenanceAction)) {

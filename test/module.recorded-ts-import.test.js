@@ -163,9 +163,10 @@ function importStartButton(fetch) {
       return dialog;
     }
   };
-  vm.runInNewContext(source.replace(/^export /gm, '') + '\nbindTsImportStart(button, feedback);',
-    { fetch, button, feedback, document, window: { location } });
-  return { click, button, feedback, location,
+  const notices = [];
+  vm.runInNewContext(source.replace(/^import .*\n/gm, '').replace(/^export /gm, '') + '\nbindTsImportStart(button, feedback);',
+    { fetch, button, feedback, document, window: { location }, announceTask: notice => notices.push(notice) });
+  return { click, button, feedback, location, notices,
     confirm: () => dialog.querySelector('[data-start]').handlers.click(),
     cancel: () => dialog.querySelector('[data-cancel]').handlers.click() };
 }
@@ -1134,7 +1135,9 @@ test('one WUI start imports all destinations, resumes work and exposes saved res
   entry.click();
   await entry.confirm();
   assert.deepEqual(submissions, [{ action: 'start-all' }]);
-  assert.equal(entry.location.hash, '#log?tab=task');
+  // The page stays; the notice from the post-processing icon says it was registered.
+  assert.equal(entry.location.hash, '#storage');
+  assert.equal(entry.notices.length, 1);
   await verifyRecordingPriority();
   const journal = path.join(f.root, 'data', 'ts-folder-import.jsonl');
   await until(() => fs.readFileSync(journal, 'utf8').trim().split('\n')
@@ -1328,8 +1331,9 @@ test('both WUI entries share one confirmation and the task table preserves contr
   const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   for (const page of ['storage', 'recorded']) {
     const code = source('next-web/pages/' + page + '-page.js');
-    assert.match(code, /bindTsImportStart\(.*querySelector\('\[data-ts-folder-import\]'\)/);
-    assert.match(code, /data-ts-folder-import type="button">ファイル取り込み<\/button>/);
+    // One dialog (ts-folder-import-client.js) for every entry: the page buttons and the storage cards.
+    assert.match(code, /(bindTsImportStart|openTsImportDialog)\(/);
+    assert.match(code, /data-ts-folder-import[^>]*>ファイル取り込み<\/button>/);
   }
   const monitor = source('next-web/pages/postprocess-page.js');
   const extract = (first, next) => monitor.slice(monitor.indexOf(first), monitor.indexOf(next, monitor.indexOf(first)));

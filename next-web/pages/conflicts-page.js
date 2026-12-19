@@ -19,6 +19,7 @@ import { MOBILE_QUERY } from '../components/mobile-layout.js';
 import { ruleAction } from '../services/program-detail-model.js';
 
 const reservationDescription = '競合が予測された予約の前後と、指定日時の予約状況を表示します。時間帯別の収容超過は対応放送波から推定し、実際のチューナー割当は再現していません。';
+const historyDescription = '録画履歴に保存されたチューナー情報を使用します。';
 
 const HOUR_MS = 60 * 60 * 1000;
 function timelineDuration() { return (window.matchMedia(MOBILE_QUERY).matches ? 2 : 3) * HOUR_MS; }
@@ -220,10 +221,13 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, bi
 
   const wrapper = document.createElement('section');
   wrapper.className = 'conflicts-timeline-section';
+  const heading = document.createElement('div');
+  heading.className = 'conflicts-timeline-heading';
   const title = document.createElement('h4');
+  heading.append(title);
   title.textContent = `${actual ? 'チューナー別録画実績' : general === null ? '競合周辺の予約タイムライン' : '通常の予約タイムライン'}（${duration / HOUR_MS}時間表示）`;
   const legend = document.createElement('p');
-  legend.className = 'conflicts-timeline-note';
+  legend.className = 'conflicts-timeline-note conflicts-timeline-legend';
   legend.textContent = actual ? 'バーは番組表（EPG）の放送時刻です。Operatorの録画開始・終了時刻は番組にカーソルを合わせるか、番組詳細で確認できます。' : tuners !== null
     ? '赤い予約バー：Schedulerの競合判定。薄赤の背景・赤い本数帯：GR・BS・CSなどの対応放送波と共用関係を考慮した収容超過の推定区間。録画不能の確定ではありません。'
     : '赤い予約バー：Schedulerの競合判定。チューナー情報を取得できないため、時間帯別の収容超過は判定できません。';
@@ -271,14 +275,14 @@ function createTimeline(programs, target, targetPeriod, offsetHours, onShift, bi
   const explanationTitle = document.createElement('summary');
   explanationTitle.textContent = '表示の説明';
   explanation.append(explanationTitle);
-  if (!actual && general !== null) {
+  if (general !== null) {
     const description = document.createElement('p');
-    description.className = 'conflicts-mobile-description conflicts-timeline-note';
-    description.textContent = reservationDescription;
+    description.className = 'conflicts-timeline-note';
+    description.textContent = actual ? historyDescription : reservationDescription;
     explanation.append(description);
   }
   explanation.append(legend);
-  wrapper.append(title, explanation, controls);
+  wrapper.append(heading, explanation, controls);
 
   const scroller = document.createElement('div');
   scroller.className = 'conflicts-timeline-scroll';
@@ -533,36 +537,30 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     mode = value;
     tabs.querySelectorAll('button').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.mode === mode)));
     content.hidden = overview.hidden = mode === 'history';
-    count.hidden = mode === 'history';
-    heading.textContent = mode === 'history' ? '録画実績タイムライン' : '予約タイムライン';
-    description.textContent = mode === 'history'
-      ? '録画履歴に保存されたチューナー情報を使用します。'
-      : reservationDescription;
     historyHost.hidden = mode !== 'history';
     if (mode === 'history') { renderHistory(); void refreshHistory(); }
     else render();
+    placeStatus();
   }
 
   const page = document.createElement('div');
   page.className = 'conflicts-page';
   const programHover = createProgramHover(page);
-  const intro = document.createElement('section');
-  intro.className = 'panel conflicts-intro';
-  const heading = document.createElement('h2');
-  heading.textContent = '予約タイムライン';
+  // The conflict count and the notice of a switched tab sit under the heading of the timeline shown.
   const count = document.createElement('strong');
   count.className = 'conflicts-count';
   count.textContent = '確認中';
-  const introHeading = document.createElement('div');
-  introHeading.className = 'conflicts-intro-heading';
-  introHeading.append(heading, count);
-  const description = document.createElement('p');
-  description.textContent = reservationDescription;
   // Says why the tab changed when moving the start switched it.
   const modeNotice = document.createElement('p');
   modeNotice.className = 'conflicts-mode-notice';
   modeNotice.setAttribute('role', 'status');
-  intro.append(introHeading, description, modeNotice);
+  function placeStatus() {
+    const heading = (mode === 'history' ? historyHost : overview).querySelector('.conflicts-timeline-heading');
+    if (!heading) return;
+    if (mode === 'history') count.remove();
+    else if (count.parentElement !== heading) heading.append(count);
+    if (heading.nextElementSibling !== modeNotice) heading.after(modeNotice);
+  }
   const content = document.createElement('div');
   content.className = 'conflicts-content';
   const status = document.createElement('p');
@@ -574,7 +572,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   const historyHost = document.createElement('section');
   historyHost.className = 'panel conflicts-history';
   historyHost.hidden = true;
-  page.append(intro, content, overview, historyHost);
+  page.append(content, overview, historyHost);
   container.replaceChildren(page);
 
   function changeOverviewStart(timestamp) {
@@ -644,7 +642,10 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
         onReset: () => changeOverviewStart(Math.floor(Date.now() / HOUR_MS) * HOUR_MS),
         onCalendarCreated: calendar => { historyCalendar = calendar; }
       });
-    if (!current) historyHost.replaceChildren(incoming);
+    if (!current) {
+      historyHost.replaceChildren(incoming);
+      placeStatus();
+    }
     else {
       const chart = current.querySelector('.conflicts-timeline-chart');
       const key = row => row.dataset.historyRow || row.className;
@@ -672,7 +673,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       }
       current.querySelector('.conflicts-timeline-range-label').textContent = incoming.querySelector('.conflicts-timeline-range-label').textContent;
       current.querySelectorAll('.conflicts-timeline-nav')[1].disabled = incoming.querySelectorAll('.conflicts-timeline-nav')[1].disabled;
-      current.querySelector('.conflicts-timeline-note').textContent = incoming.querySelector('.conflicts-timeline-note').textContent;
+      current.querySelector('.conflicts-timeline-legend').textContent = incoming.querySelector('.conflicts-timeline-legend').textContent;
       current.querySelector('.conflicts-timeline-footer').textContent = incoming.querySelector('.conflicts-timeline-footer').textContent;
       current.querySelector('h4').textContent = incoming.querySelector('h4').textContent;
       if (historyHost.dataset.start !== String(overviewStart)) historyCalendar.setValue(new Date(overviewStart));
@@ -878,6 +879,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
         onCalendarCreated: calendar => { overviewCalendar = calendar; }
       }, tuners));
       overviewSignature = nextOverviewSignature;
+      placeStatus();
     }
 
     const endTimes = programs.map(program => interval(program)?.end).filter(end => end > now);

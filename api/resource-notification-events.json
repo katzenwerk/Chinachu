@@ -1,0 +1,3 @@
+{
+  "/": { "script": "notification-events", "methods": ["get"], "types": ["json"] }
+}

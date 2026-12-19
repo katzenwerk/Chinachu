@@ -1,3 +1,4 @@
+import { announceFileOrganize } from '../services/task-notice.js';
 let currentDialog = null;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const ACTIONS = { move: 'ファイル移動', repair: '録画履歴のパス修正', rename: 'ファイル名整理の復旧' };
@@ -24,7 +25,7 @@ export function openRecordedFolderDialog() {
       const result = await request();
       if (sequence !== refreshSequence) return;
       // Adopt an already running job, but never a previously completed result.
-      if (displayJobId === null && result.busy && result.job?.status === 'running') displayJobId = result.job.id;
+      if (displayJobId === null && result.busy && ['queued', 'running'].includes(result.job?.status)) displayJobId = result.job.id;
       state = result; error = '';
     } catch (failure) { if (sequence === refreshSequence) error = failure.message; }
     if (!dialog.isConnected || sequence !== refreshSequence) return;
@@ -41,8 +42,9 @@ export function openRecordedFolderDialog() {
     render();
     try {
       const started = await request({ action: 'run' });
-      displayJobId = started.job.id;
-      await refresh();
+      dialog.close();
+      announceFileOrganize(started.job);
+      return;
     } catch (failure) {
       await refresh();
       error = failure.message;
@@ -77,7 +79,10 @@ export function openRecordedFolderDialog() {
   function render() {
     const busy = sending || state?.busy;
     const preparing = state?.seriesReady !== true;
-    const statusMessage = busy ? `振り分け中… ${sending ? '開始中' : state?.job?.progress?.phase || '開始中'}。閉じても処理は継続します。` :
+    const job = state?.job;
+    const waiting = !sending && (job?.status === 'queued' || job?.waiting);
+    const statusMessage = waiting ? `移動を後処理に登録しました。順番が来ると始まります（待機中：${job.waitReason || '他の後処理の完了待ち'}）。閉じても処理は続きます。` :
+      busy ? `振り分け中… ${sending ? '後処理に登録しています' : job?.progress?.phase || '開始中'}。閉じても処理は続きます。` :
       preparing ? state ? 'シリーズ情報を準備しています。準備が完了すると実行できます。' : '実行条件を確認しています…' : '';
     dialog.innerHTML = `<header class="cleaner-dialog-header"><div><h2 id="recorded-folder-title">録画ファイルの振り分け</h2></div></header>
       <div class="cleaner-dialog-body"><p>録画先に作品名などのサブフォルダをあらかじめ作成しておくと、フォルダ名に合う録画ファイルをまとめて振り分けられます。</p>

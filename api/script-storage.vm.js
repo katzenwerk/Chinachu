@@ -7,12 +7,16 @@
 			var cleanupThresholdMB = storageThresholds.cleanupThresholdMB;
 			var warningThresholdMB = storageThresholds.warningThresholdMB;
 			var configured = storageHealth.getDestinations(config);
-			var runtimeState = storageRuntimeState.readCompatibleSnapshot(fs, define.STORAGE_STATE_FILE, {
+			var currentThresholds = {
 				action: action,
 				cleanupMB: cleanupThresholdMB,
 				warningMB: warningThresholdMB,
 				warningEnabled: warningEnabled
-			});
+			};
+			var snapshot = storageRuntimeState.readSnapshot(fs, define.STORAGE_STATE_FILE, currentThresholds);
+			var runtimeState = snapshot ? snapshot.state : null;
+			// Thresholds changed but the Operator has not been restarted: show its capacity, judged by the current thresholds.
+			var operatorOutdated = !!(snapshot && snapshot.outdated);
 
 			var observedByToken = {};
 			if (runtimeState) {
@@ -58,6 +62,7 @@
 				storage.recorded = null;
 				storage.capacityStale = storage.safetyBlocked === true ? false :
 					!storage.capacityCheckedAt || now - storage.capacityCheckedAt > currentWindowMs;
+				if (operatorOutdated && observed) storageRuntimeState.reclassify(storage, currentThresholds);
 				storage.observedStatus = storage.status;
 				storage.observedLowSpacePhase = storage.lowSpacePhase || null;
 				storage.lowSpaceCurrent = storage.status === 'low-space' && !storage.capacityStale;
@@ -87,7 +92,9 @@
 					action: action,
 					configuredAction: typeof config.storageLowSpaceAction === 'string' ? config.storageLowSpaceAction : null,
 					warningIntervalMinutes: storageLow.resolvePositiveNumber(config.storageLowSpaceWarningIntervalMinutes, 180),
-					criticalIntervalMinutes: storageLow.resolvePositiveNumber(config.storageLowSpaceCriticalNotifyIntervalMinutes, 180)
+					criticalIntervalMinutes: storageLow.resolvePositiveNumber(config.storageLowSpaceCriticalNotifyIntervalMinutes, 180),
+					operatorOutdated: operatorOutdated,
+					operatorThresholds: operatorOutdated ? (runtimeState.thresholds ? Object.assign({ action: runtimeState.action || null }, runtimeState.thresholds) : { action: runtimeState.action || null }) : null
 				},
 				// File totals are intentionally not recomputed here: doing so would wake every recording filesystem.
 				recorded: null,

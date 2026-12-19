@@ -1,6 +1,7 @@
 import { createAppShell } from './components/app-shell.js';
 import { createPageScrollHistory } from './components/page-scroll.js';
 import { initializeUiScale } from './services/ui-scale.js';
+import './lib/tv-event-log.js'; // 一時的な確認用。コミットしない
 import { installProgramDetailDialogLinks } from './components/program-detail-dialog.js';
 import { renderHomePage } from './pages/home-page.js';
 import { renderRecordingPage } from './pages/recording-page.js';
@@ -19,12 +20,15 @@ import { renderRulesPage } from './pages/rules-page.js';
 import { renderSeriesPage } from './pages/series-page.js';
 import { renderLibraryPage } from './pages/library-page.js';
 import { invalidateResources, loadResource } from './services/api-client.js';
-import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications } from './services/realtime-client.js';
+import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications, subscribeSeriesNotifications } from './services/realtime-client.js';
+import { loadSeriesStatus } from './services/series-client.js';
 import { receiveRecordedDeletionProgress, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from './services/recorded-delete-action.js';
 import { subscribeRecordingData } from './services/recording-store.js';
 import { loadTaskMonitor } from './services/auto-ts-analysis-client.js';
 import { loadRecordedResultsCounts } from './services/recorded-results-client.js';
-import { pushSystemActivity, subscribeNotificationCenter } from './services/notification-store.js';
+import { pushSystemActivity, recordSystemActivity, subscribeNotificationCenter } from './services/notification-store.js';
+import { subscribeTaskNotices } from './services/task-notice.js';
+import { postprocessTypeName } from './services/postprocess-labels.js';
 import {
   checkWuiConnectionNow,
   connectionActivityForTransition,
@@ -56,6 +60,49 @@ const unsubscribeBroadcastClock = subscribeBroadcastClock(state => shell.setServ
 let autoTsActive = true;
 let taskPollTimer = null;
 let taskPolling = false;
+// Post-processing the user started. Its completion is announced even when the
+// dialog that registered it was closed.
+const USER_TASK_TYPES = new Set(['rename', 'move']);
+let seenCompletedTasks = null;
+let lastTaskMonitor = null;
+let lastFolderImport;
+const taskMonitorSince = Date.now();
+// File import (TS・MP4) is not in the completed list; announce when its job reaches the end.
+function announceFolderImport(monitor) {
+  const task = monitor.folderImport || null;
+  const previous = lastFolderImport;
+  lastFolderImport = task ? { id: task.id, done: task.phase === 'complete' } : null;
+  if (previous === undefined || !task || task.phase !== 'complete') return;
+  // The same job finishing, or a new one that started and finished between two reads.
+  const finished = previous?.id === task.id ? !previous.done : Number(task.startedAt) >= taskMonitorSince;
+  if (!finished) return;
+  const counts = [['TS', task.registered], ['MP4', task.libraryRegistered], ['未登録', task.held]]
+    .filter(([, count]) => Number(count) > 0).map(([label, count]) => `${label} ${count}件`).join('・');
+  const name = postprocessTypeName('folder-import');
+  const heading = task.error ? `${name}で完了できなかったものがあります` : task.ended ? `${name}を終了しました` : `${name}が完了しました`;
+  const detail = task.error || counts || '新しいファイルはありませんでした';
+  shell.showTaskNotice({ heading, detail, level: task.error || task.held > 0 ? 'warning' : 'activity' });
+  recordSystemActivity(task.error ? 'task-failed' : 'task-complete', `${heading}（${detail}）`, '#log?tab=task');
+}
+function announceCompletedTasks(monitor) {
+  const key = item => `${item.type}:${item.finishedAt}:${item.title}`;
+  // Renames and moves, and requests for many recordings (batch) from the ledger check.
+  const done = (monitor.completed || []).filter(item => USER_TASK_TYPES.has(item?.type) || item?.batch === true);
+  if (seenCompletedTasks === null) {
+    seenCompletedTasks = new Set(done.map(key));
+    return;
+  }
+  for (const item of done.slice().reverse()) {
+    if (seenCompletedTasks.has(key(item))) continue;
+    seenCompletedTasks.add(key(item));
+    const name = postprocessTypeName(item.type);
+    const failed = item.status === 'failed';
+    const heading = failed ? `${name}で完了できなかったものがあります` : `${name}が完了しました`;
+    shell.showTaskNotice({ heading, detail: item.detail || item.title, level: failed ? 'warning' : 'activity' });
+    recordSystemActivity(failed ? 'task-failed' : 'task-complete',
+      `${heading}${item.detail ? `（${item.detail}）` : ''}`, '#log?tab=task');
+  }
+}
 async function refreshTaskStatus() {
   if (!autoTsActive || taskPolling) return;
   clearTimeout(taskPollTimer);
@@ -64,7 +111,13 @@ async function refreshTaskStatus() {
   try {
     const monitor = await loadTaskMonitor();
     shell.setTaskStatus(monitor);
-    if ((monitor.queues || []).some(row => row?.state === 'running') || monitor.auto?.state === 'running') nextDelay = 4000;
+    lastTaskMonitor = monitor;
+    announceCompletedTasks(monitor);
+    announceFolderImport(monitor);
+    // Watch closely while work runs, and while user-started work waits so its completion is not late.
+    if ((monitor.queues || []).some(row => row?.state === 'running' ||
+        (USER_TASK_TYPES.has(row?.type) || row?.type === 'folder-import') && row.state === 'waiting') ||
+        monitor.auto?.state === 'running' || (monitor.waiting || []).some(item => item?.batch === true)) nextDelay = 4000;
   } catch (_) {
     nextDelay = 120000; // An older Operator may not offer the monitor.
   } finally {
@@ -78,6 +131,13 @@ let taskNotifyTimer = null;
 const unsubscribeAutoTsRecorded = subscribeRecordedNotifications(() => {
   clearTimeout(taskNotifyTimer);
   taskNotifyTimer = setTimeout(refreshTaskStatus, 1500);
+});
+const unsubscribeTaskNotices = subscribeTaskNotices(notice => {
+  // Registered while everything is held: say it will not start yet.
+  const held = notice.registered && lastTaskMonitor?.hold?.held === true;
+  shell.showTaskNotice(held ? { ...notice, detail: '一時停止中のため、再開後に始まります', level: 'warning' } : notice);
+  clearTimeout(taskNotifyTimer);
+  taskNotifyTimer = setTimeout(refreshTaskStatus, 300);
 });
 window.addEventListener('chinachu-auth-state', event => shell.setAuthentication(event.detail?.enabled === true, logout));
 const uninstallProgramDetailDialogLinks = installProgramDetailDialogLinks();
@@ -150,16 +210,38 @@ refreshRecordedCount();
 let recordedCountConnected = false;
 const unsubscribeRecordedCountReconnect = subscribeRealtimeConnection(connectionState => {
   if (connectionState.status !== 'connected') return;
-  if (recordedCountConnected) refreshRecordedCount();
+  if (recordedCountConnected) {
+    refreshRecordedCount();
+    refreshSeriesAttentionCount();
+  }
   recordedCountConnected = true;
 });
+let seriesAttentionRefresh = null;
+let seriesAttentionQueued = false;
+function refreshSeriesAttentionCount() {
+  seriesAttentionQueued = true;
+  if (seriesAttentionRefresh !== null) return seriesAttentionRefresh;
+  seriesAttentionRefresh = (async () => {
+    while (seriesAttentionQueued) {
+      seriesAttentionQueued = false;
+      try {
+        const state = await loadSeriesStatus();
+        const usable = !['disabled', 'unavailable'].includes(state?.availability?.status);
+        shell.setSeriesAttentionCount(usable ? state?.summary?.unassigned : null);
+      } catch (_) {}
+    }
+  })().finally(() => { seriesAttentionRefresh = null; });
+  return seriesAttentionRefresh;
+}
+const unsubscribeSeriesAttention = subscribeSeriesNotifications(refreshSeriesAttentionCount);
+refreshSeriesAttentionCount();
 let lastToastId = null;
 const unsubscribeNotifications = subscribeNotificationCenter(state => {
   shell.setNotifications(state);
   if (state.toast?.id && state.toast.id !== lastToastId) {
     lastToastId = state.toast.id;
     const recordingEvent = state.toast.kind === 'recording-start' || state.toast.kind === 'recording-complete';
-    shell.showToast(recordingEvent && state.toast.kind === 'recording-complete' ? state.toast : state.toast.text,
+    shell.showToast(state.toast.toastObject || (recordingEvent && state.toast.kind === 'recording-complete' ? state.toast : state.toast.text),
       recordingEvent ? 4000 : 10000, state.toast.level);
   }
 });
@@ -346,7 +428,7 @@ async function route() {
     return;
   }
   if (name === 'storage') {
-    disposeCurrentPage = renderStoragePage(page);
+    disposeCurrentPage = renderStoragePage(page, { setHeaderActions: shell.setPageActions });
     return;
   }
   if (name === 'log') {
@@ -399,6 +481,8 @@ window.addEventListener('pagehide', event => {
   unsubscribeReservationCount();
   unsubscribeRecordedCount();
   unsubscribeRecordedCountReconnect();
+  unsubscribeSeriesAttention();
+  unsubscribeTaskNotices();
   unsubscribeNotifications();
   unsubscribeWuiConnection();
   unsubscribeRestartState();

@@ -5,6 +5,7 @@ const recordedDeletionListeners = new Set();
 const matchListeners = new Set();
 const scheduleListeners = new Set();
 const seriesListeners = new Set();
+const eventListeners = new Set();
 const connectionListeners = new Set();
 let socket = null;
 let authRefreshPending = false;
@@ -18,7 +19,7 @@ function emitConnection(status, reason = null) {
 
 function disconnectIfUnused() {
   if (recordingListeners.size !== 0 || reservationListeners.size !== 0 || recordedListeners.size !== 0 || recordedDeletionListeners.size !== 0 || matchListeners.size !== 0 || scheduleListeners.size !== 0
-      || seriesListeners.size !== 0 || connectionListeners.size !== 0 || socket === null) return;
+      || seriesListeners.size !== 0 || eventListeners.size !== 0 || connectionListeners.size !== 0 || socket === null) return;
   socket.off('notify-recording');
   socket.off('notify-reserves');
   socket.off('notify-recorded');
@@ -27,6 +28,7 @@ function disconnectIfUnused() {
   socket.off('notify-schedule');
   socket.off('notify-series');
   socket.off('notify-series-status');
+  socket.off('notify-events');
   socket.off('connect');
   socket.off('disconnect');
   socket.off('auth-expired');
@@ -64,6 +66,7 @@ function connect() {
     });
     socket.on('notify-series', update => seriesListeners.forEach(listener => listener(update)));
     socket.on('notify-series-status', () => seriesListeners.forEach(listener => listener({ statusOnly: true })));
+    socket.on('notify-events', () => eventListeners.forEach(listener => listener()));
     socket.on('connect', () => emitConnection('connected'));
     socket.on('disconnect', reason => {
       if (reason === 'io server disconnect' && authRefreshPending) {
@@ -105,6 +108,16 @@ export function refreshRealtimeData() {
     ...matchListeners, ...scheduleListeners
   ]);
   listeners.forEach(listener => listener());
+}
+
+// Recording failures, aborts and TS analysis findings (the external notifications' moments).
+export function subscribeEventNotifications(listener) {
+  eventListeners.add(listener);
+  connect();
+  return () => {
+    eventListeners.delete(listener);
+    disconnectIfUnused();
+  };
 }
 
 export function subscribeSeriesNotifications(listener) {

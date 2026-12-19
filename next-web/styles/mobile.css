@@ -278,10 +278,6 @@
   /* Keep the timeline readable while scrolling time beside fixed station labels. */
   .header-heading > .conflicts-mode-tabs { flex: 0 0 auto; gap: 2px; }
   .header-heading > .conflicts-mode-tabs .button { min-height: 36px; padding: 4px 8px; font-size: 12px; }
-  .conflicts-intro { padding: 0; border: 0; background: transparent; box-shadow: none; }
-  .conflicts-intro > p { display: none; }
-  .conflicts-intro h2 { font-size: 14px; }
-  .conflicts-mobile-description { display: block; }
   .conflicts-timeline-section { gap: 4px; }
   .conflicts-timeline-chart { width: 100%; min-width: 0; box-sizing: border-box; overflow: visible; }
   .conflicts-timeline-row { grid-template-columns: 92px minmax(0,1fr); }
@@ -308,15 +304,17 @@
   .storage-refresh { width: 34px; height: 34px; min-height: 34px !important; }
   .storage-primary-metric { align-items: center; gap: 10px; margin: 4px 0; }
   .storage-primary-metric > div { display: flex; align-items: baseline; gap: 5px; }
-  .storage-primary-metric strong { margin-top: 0; font-size: 16px; }
+  .storage-primary-metric strong { margin-top: 0; font-size: 16px; white-space: nowrap; }
+  /* Same as the wide card: the value alone, its label kept for screen readers, so nothing wraps. */
+  .storage-primary-metric span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .storage-usage-bar { height: 7px; }
   .storage-card-footer { padding-top: 5px; }
   .storage-note { margin: 0; padding: 4px 7px; font-size: 11px !important; line-height: 1.25; }
   .storage-card .storage-links { display: flex; gap: 6px; padding-top: 6px; }
   .storage-card .storage-card-footer { padding-top: 4px; }
-  .storage-card .storage-links a { flex: 1 1 auto; text-align: center; }
+  .storage-card .storage-links :is(a,button) { flex: 1 1 auto; text-align: center; }
   .storage-card-ident p { white-space: normal; overflow-wrap: anywhere; }
-  .storage-card :is(p,small,time,.storage-status-badge,.storage-primary-metric span,.storage-note,.storage-links a) { font-size: 13px; }
+  .storage-card :is(p,small,time,.storage-status-badge,.storage-primary-metric span,.storage-note,.storage-links a,.storage-links button) { font-size: 13px; }
   .storage-management-row,.settings-intro,.settings-service-controls,.settings-actions { flex-wrap: wrap; }
   .settings-tabs { min-width: 0; }
   .settings-field-title { flex-direction: column; font-size: 15px; }
