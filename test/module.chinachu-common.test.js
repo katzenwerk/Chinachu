@@ -139,6 +139,17 @@ describe("formatRecordedName", function() {
 });
 
 describe("programMatchesRule title conditions", function() {
+	it("limits the duration by whichever bound a rule gives, including the exact length", function() {
+		var base = { fullTitle: "作った番組", detail: "", start: 0, flags: [], channel: { id: "channel-a", channel: "27", type: "GR", sid: 1 } };
+		var matches = function (duration, seconds) {
+			return chinachu.programMatchesRule(duration === undefined ? {} : { duration: duration }, Object.assign({}, base, { seconds: seconds, end: seconds * 1000 }));
+		};
+		assert.deepStrictEqual([300, 360, 1800].map(s => matches(undefined, s)), [true, true, true]);
+		assert.deepStrictEqual([300, 360, 1800].map(s => matches({ min: 360 }, s)), [false, true, true]);
+		assert.deepStrictEqual([300, 600, 1800].map(s => matches({ max: 600 }, s)), [true, true, false]);
+		assert.deepStrictEqual([300, 360, 600, 1800].map(s => matches({ min: 360, max: 600 }, s)), [false, true, true, false]);
+	});
+
 	it("keeps absent/OR behavior and requires every title condition only in AND mode", function() {
 		var program = {
 			fullTitle: "新番組　ドラマ Special",

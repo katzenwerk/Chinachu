@@ -35,8 +35,11 @@ export function programMatchesRulePreview(rule, program, normalizationForm, epgT
     } else if (ruleStart > programStart || ruleEnd < programEnd) return false;
   }
 
-  if (rule.duration && rule.duration.min !== undefined && rule.duration.max !== undefined
-    && (rule.duration.min > program.seconds || rule.duration.max < program.seconds)) return false;
+  // Same as programDurationMatchesRule in common/lib/chinachu-common.js: a missing side is not limited.
+  const duration = rule.duration && typeof rule.duration === 'object' ? rule.duration : null;
+  const bound = value => value === undefined || value === null || !Number.isFinite(Number(value)) ? null : Number(value);
+  if (duration && bound(duration.min) !== null && program.seconds < bound(duration.min)) return false;
+  if (duration && bound(duration.max) !== null && program.seconds > bound(duration.max)) return false;
 
   if (rule.reserve_titles) {
     const requireAll = rule.reserve_titles_mode === 'and';

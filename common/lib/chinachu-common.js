@@ -579,6 +579,17 @@ exports.isMatchedProgram = function (rules, program, nf, epgTitleHalfWidthEnable
 };
 
 // 単体のルールとのマッチ判定
+// A rule's duration (seconds) may give only min or only max; a missing side is
+// not limited. Both bounds include the exact length.
+exports.programDurationMatchesRule = function (rule, seconds) {
+	var duration = rule && rule.duration;
+	if (!duration || typeof duration !== 'object') return true;
+	var min = Number(duration.min), max = Number(duration.max);
+	if (duration.min !== undefined && duration.min !== null && Number.isFinite(min) && seconds < min) return false;
+	if (duration.max !== undefined && duration.max !== null && Number.isFinite(max) && seconds > max) return false;
+	return true;
+};
+
 exports.programMatchesRule = function (rule, program, nf, fullTitle_norm, detail_norm, epgTitleHalfWidthEnabled) {
 	var i, j, l, m, isFound;
 
@@ -662,9 +673,7 @@ exports.programMatchesRule = function (rule, program, nf, fullTitle_norm, detail
 	}
 
 	// duration
-	if (rule.duration && (typeof rule.duration.min !== 'undefined') && (typeof rule.duration.max !== 'undefined')) {
-		if ((rule.duration.min > program.seconds) || (rule.duration.max < program.seconds)) { return false; }
-	}
+	if (!exports.programDurationMatchesRule(rule, program.seconds)) { return false; }
 
 	// reserve_titles
 	if (rule.reserve_titles) {

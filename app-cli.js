@@ -800,7 +800,7 @@ async function chinachuRule() {
 						else if ((typeof r[i][j] === 'number') && (r[i][j] === -1)) delete r[i][j];
 					}
 					if (i === 'hour' && (typeof r[i].start === 'undefined' || typeof r[i].end === 'undefined')) delete r[i];
-					if (i === 'duration' && (typeof r[i].min === 'undefined' || typeof r[i].max === 'undefined')) delete r[i];
+					if (i === 'duration' && typeof r[i].min === 'undefined' && typeof r[i].max === 'undefined') delete r[i];
 				}
 			}
 
@@ -1244,9 +1244,7 @@ function isMatchedProgram(program) {
 		}
 
 		// duration
-		if (rule.duration && (typeof rule.duration.min !== 'undefined') && (typeof rule.duration.max !== 'undefined')) {
-			if ((rule.duration.min > program.seconds) || (rule.duration.max < program.seconds)) return;
-		}
+		if (!chinachu.programDurationMatchesRule(rule, program.seconds)) return;
 
 		var title_norm = chinachu.normalizeTitleForMatch(program.title, nf, config.epgTitleHalfWidthEnabled), detail_norm;
 		if (nf) {

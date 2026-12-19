@@ -95,6 +95,19 @@ function formNumber(form, name) {
   return value === '' || value === undefined ? undefined : Number(value);
 }
 
+// Rules store the duration in seconds (rules.json, CLI, external scripts);
+// the editor shows minutes. An unchanged field keeps its stored seconds.
+function minutesText(seconds) {
+  return Number.isFinite(Number(seconds)) ? String(Number((Number(seconds) / 60).toFixed(2))) : '';
+}
+
+function formSeconds(form, name, stored) {
+  const value = form.elements[name]?.value;
+  if (value === '' || value === undefined) return undefined;
+  if (stored !== undefined && value === minutesText(stored)) return stored;
+  return Math.round(Number(value) * 60);
+}
+
 function buildPayload(form, original) {
   const payload = structuredClone(original || {});
   payload.isDisabled = form.elements.isEnabled.checked !== true;
@@ -108,8 +121,8 @@ function buildPayload(form, original) {
   const hourEnd = formNumber(form, 'hour_end');
   if (hourStart === undefined && hourEnd === undefined) delete payload.hour;
   else payload.hour = { start: hourStart ?? 0, end: hourEnd ?? 24 };
-  const durationMin = formNumber(form, 'duration_min');
-  const durationMax = formNumber(form, 'duration_max');
+  const durationMin = formSeconds(form, 'duration_min', original?.duration?.min);
+  const durationMax = formSeconds(form, 'duration_max', original?.duration?.max);
   if (durationMin === undefined && durationMax === undefined) delete payload.duration;
   else payload.duration = { ...(durationMin === undefined ? {} : { min: durationMin }), ...(durationMax === undefined ? {} : { max: durationMax }) };
   const recordedDirId = text(form.elements.recordedDirId.value);
@@ -367,12 +380,12 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
 
     const hours = fieldset('時間帯', '0〜24時の既存判定を使用します。');
     hours.innerHTML += '<div class="rule-compact-range"><span>開始</span><label><input type="number" name="hour_start" min="0" max="24" step="1"><span>時</span></label><span>〜 終了</span><label><input type="number" name="hour_end" min="0" max="24" step="1"><span>時</span></label></div>';
-    const duration = fieldset('番組の長さ', '空欄の扱いと単位は既存仕様を維持します。');
-    duration.innerHTML += '<div class="rule-compact-range"><span>最短</span><label><input type="number" name="duration_min" min="0" step="1"><span>秒</span></label><span>〜 最長</span><label><input type="number" name="duration_max" min="0" step="1"><span>秒</span></label></div>';
+    const duration = fieldset('番組の長さ', '空欄の側は制限しません。指定した長さちょうどの番組も含みます（最短6分なら6分の番組も対象）。');
+    duration.innerHTML += '<div class="rule-compact-range"><span>最短</span><label><input type="number" name="duration_min" min="0" step="any"><span>分</span></label><span>〜 最長</span><label><input type="number" name="duration_max" min="0" step="any"><span>分</span></label></div>';
     hours.querySelector('[name="hour_start"]').value = original.hour?.start ?? 0;
     hours.querySelector('[name="hour_end"]').value = original.hour?.end ?? 24;
-    duration.querySelector('[name="duration_min"]').value = original.duration?.min ?? '';
-    duration.querySelector('[name="duration_max"]').value = original.duration?.max ?? '';
+    duration.querySelector('[name="duration_min"]').value = original.duration?.min === undefined ? '' : minutesText(original.duration.min);
+    duration.querySelector('[name="duration_max"]').value = original.duration?.max === undefined ? '' : minutesText(original.duration.max);
     advanced.append(pairedFields(hours, duration));
 
     const output = fieldset('録画オプション');
