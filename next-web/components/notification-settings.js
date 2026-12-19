@@ -169,7 +169,17 @@ export function createNotificationSettings({ signal, getSettings, getSaved, getL
       wrap.append(input, document.createTextNode(label)); row.append(wrap);
     }
   }
-  panel.refresh = () => { routes(); events(); };
+  const cards = panel.querySelectorAll('.settings-card');
+  const unavailable = document.createElement('section');
+  unavailable.className = 'settings-card panel';
+  unavailable.innerHTML = '<header><h2>外部通知</h2></header><div class="settings-card-body"><p>通知設定を読み込めませんでした。サーバーで <code>./chinachu installer verify</code> を実行すると、原因と直し方が表示されます。</p><p class="settings-muted">直すまで、ここでは通知設定を変更できません。ほかの設定は保存できます。通知設定は変わりません。</p></div>';
+  panel.prepend(unavailable);
+  panel.refresh = () => {
+    const loaded = !!getSettings();
+    unavailable.hidden = loaded;
+    cards.forEach(card => { card.hidden = !loaded; });
+    if (loaded) { routes(); events(); }
+  };
   panel.refresh();
   return panel;
 }

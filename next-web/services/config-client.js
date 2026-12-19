@@ -9,10 +9,16 @@ async function parseJsonResponse(response) {
   return value;
 }
 
+// Notification settings live in their own file; when the server cannot read it,
+// the rest of the settings stay usable and externalNotifications is left out,
+// so saving never sends (and overwrites) notification settings.
 export async function loadConfig(signal) {
-  const responses = await Promise.all([CONFIG_PATH, '/api/notification.json'].map(url =>
-    fetch(url, { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store', signal }).then(parseJsonResponse)));
-  return { ...responses[0], externalNotifications: responses[1] };
+  const read = url => fetch(url, { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store', signal }).then(parseJsonResponse);
+  const [config, externalNotifications] = await Promise.all([read(CONFIG_PATH), read('/api/notification.json').catch(error => {
+    if (error.name === 'AbortError') throw error;
+    return undefined;
+  })]);
+  return externalNotifications ? { ...config, externalNotifications } : config;
 }
 
 export async function loadClockRuntime(signal) {
