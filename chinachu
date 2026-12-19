@@ -1786,6 +1786,64 @@ verify_runtime_permissions () {
     test_path_as_runtime_user -w "$target" || installer_error "$BOOTSTRAP_RUNTIME_USER に $target の書き込み権限がありません。"
   done
   installer_success "config.json・rules.json・data 内の実行用 JSON の読み取り・書き込み権限を確認しました。"
+  verify_runtime_private_files
+}
+
+# Settings that hold secrets are refused by the WUI unless only their owner can
+# read them, and files copied during a migration often lose that mode or owner.
+verify_runtime_private_files () {
+  local runtime_uid
+
+  if [ "$(id -u)" -ne 0 ]; then
+    runtime_uid=$(id -u) || return 1
+  else
+    runtime_uid=$(id -u "$BOOTSTRAP_RUNTIME_USER") || return 1
+  fi
+
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const fs = require("fs");
+    const path = require("path");
+    const [root, uid, user] = [process.argv[1], Number(process.argv[2]), process.argv[3]];
+    const errors = [];
+    const fix = (file, stat) => (stat.uid !== uid ? `sudo chown ${user} ${file} && ` : "") + `chmod 600 ${file}`;
+    const lstat = file => { try { return fs.lstatSync(path.join(root, file)); } catch (error) { if (error.code === "ENOENT") return null; throw error; } };
+
+    for (const [file, label] of [["data/external-notification.json", "通知設定"], ["data/wui-auth.json", "ログイン設定"]]) {
+      const stat = lstat(file);
+      if (!stat) continue;
+      if (!stat.isFile()) { errors.push(`${label}（${file}）が通常のファイルではありません。`); continue; }
+      if (stat.uid !== uid || (stat.mode & 0o077)) {
+        errors.push(`${label}（${file}）は ${user} だけが読み書きできる状態にする必要があります。WUI はこのままでは読み込みません。\n  直し方: ${fix(file, stat)}`);
+      }
+    }
+
+    if (lstat("data/external-notification.json") && !errors.length) {
+      try { require(path.join(root, "lib/external-notification")).read(root); }
+      catch (error) {
+        const route = { mail: "メール", slack: "Slack", pushover: "Pushover", command: "コマンド" }[error.route];
+        errors.push(`通知設定（data/external-notification.json）を読み込めません（${route ? route + "の通知: " : ""}${error.message}）。WUI の設定画面で通知設定を開けません。\n  ファイルを別名に退避すると通知設定は初期状態に戻り、設定画面から入れ直せます。`);
+      }
+    }
+
+    const foreign = [];
+    const walk = file => {
+      const stat = lstat(file);
+      if (!stat) return;
+      if (stat.uid !== uid) foreign.push(file);
+      if (stat.isDirectory()) for (const name of fs.readdirSync(path.join(root, file))) walk(path.join(file, name));
+    };
+    for (const file of ["config.json", "rules.json", "data", "log"]) walk(file);
+    if (foreign.length) {
+      console.error(`警告: ${user} 以外が所有するファイルが ${foreign.length} 件あります。移行やコピーで所有者が変わると、書き込みや読み込みに失敗することがあります。`);
+      for (const file of foreign.slice(0, 10)) console.error(`  ${file}`);
+      if (foreign.length > 10) console.error(`  ほか ${foreign.length - 10} 件`);
+      console.error(`  直し方: sudo chown -R ${user} config.json rules.json data log`);
+    }
+
+    if (errors.length) { for (const message of errors) console.error(`エラー: ${message}`); process.exit(1); }
+  ' "$PWD" "$runtime_uid" "$BOOTSTRAP_RUNTIME_USER" ||
+    installer_error "通知設定・ログイン設定の権限または内容に問題があります。上の直し方を実行してから、もう一度 installer verify を実行してください。"
+  installer_success "通知設定・ログイン設定の権限と内容、data・log の所有者を確認しました。"
 }
 
 chinachu_installer_verify () {
