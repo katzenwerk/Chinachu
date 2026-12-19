@@ -1,7 +1,6 @@
 import { createAppShell } from './components/app-shell.js';
 import { createPageScrollHistory } from './components/page-scroll.js';
 import { initializeUiScale } from './services/ui-scale.js';
-import './lib/tv-event-log.js'; // 一時的な確認用。コミットしない
 import { installProgramDetailDialogLinks } from './components/program-detail-dialog.js';
 import { renderHomePage } from './pages/home-page.js';
 import { renderRecordingPage } from './pages/recording-page.js';
