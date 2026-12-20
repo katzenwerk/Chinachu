@@ -26,7 +26,7 @@ test('Upgrade validates the target before restoration and only recovers an uncha
 	fs.writeFileSync(path.join(root, 'package.json'), '{"version":"1.0.0"}');
 	fs.writeFileSync(path.join(root, 'package-lock.json'), '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}');
 	for (const scenario of ['runtime', 'docs', 'same', 'same-activation-failure', 'prepare-failure', 'stop-failure', 'merge-unapplied',
-		'merge-dirty', 'merge-applied', 'merge-wrong-head', 'activate-failure', 'bootstrap-failure', 'verify-failure']) {
+		'merge-dirty', 'merge-applied', 'merge-wrong-head', 'activate-failure', 'bootstrap-failure', 'verify-failure', 'busy']) {
 		const result = shell(root, String.raw`
 scenario="$3"; : > calls; echo head > current-head; : > tracked-diff
 id() { [ "$1" = -u ] && echo 0; }
@@ -82,9 +82,10 @@ upgrade_prepare_target() {
 upgrade_revalidate_pm2_manager() { return 0; }
 upgrade_activity_snapshot() { printf '0\tnone\n'; }
 upgrade_show_activity() { return 0; }
-service_setup_guard_activity() { return 0; }
+service_setup_guard_activity() { [ "$scenario" != busy ] || { echo '録画中のためサービス操作を中止します（録画の終了：12/20 23:26）。' >&2; return 1; }; }
 service_setup_check_startup() { return 0; }
 upgrade_confirm() { echo confirm >> calls; }
+upgrade_confirm_activity() { echo confirm-activity >> calls; }
 service_setup_pm2_as_user() {
  case "$2" in
   stop) echo "stop:$3" >> calls; echo "intermediate PM2 table"; [ "$scenario" != stop-failure ];;
@@ -128,10 +129,10 @@ printf '%s\n' "$scenario" > scenario
 chinachu_upgrade --allow-source-build
 `, [scenario, path.join(__dirname, '../lib/service-setup.sh')]);
 		const events = fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-		assert.equal(result.status, ['runtime', 'docs', 'same'].includes(scenario) ? 0 : 1,
+		assert.equal(result.status, ['runtime', 'docs', 'same', 'busy'].includes(scenario) ? 0 : 1,
 			scenario + ': ' + result.stdout + result.stderr);
 		assert.doesNotMatch(result.stdout, /intermediate PM2 table/);
-		assert.equal((result.stdout.match(/final PM2 table/g) || []).length, scenario === 'runtime' ? 1 : 0);
+		assert.equal((result.stdout.match(/final PM2 table/g) || []).length, ['runtime', 'busy'].includes(scenario) ? 1 : 0);
 		if (scenario === 'runtime') {
 			assert.match(result.stdout, /Chinachu バージョン　1\.0\.0 → 1\.0\.1/);
 			assert.match(result.stdout, /指定の Node\.js　v25\.0\.0 → v27\.12\.0/);
@@ -158,16 +159,17 @@ chinachu_upgrade --allow-source-build
 		]);
 		else {
 			const expected = ['prepare:27.12.0:true:true:--allow-source-build'];
-			if (scenario !== 'prepare-failure') expected.push('confirm', 'stop:chinachu-operator');
+			// Recording does not stop the upgrade; it is said and asked about on its own (thorn.34).
+			if (scenario !== 'prepare-failure') expected.push(scenario === 'busy' ? 'confirm-activity' : 'confirm', 'stop:chinachu-operator');
 			if (!['prepare-failure', 'stop-failure'].includes(scenario)) expected.push('merge');
 			if (['stop-failure', 'merge-unapplied'].includes(scenario)) expected.push('restart:27.12.0:chinachu-operator');
-			if (['activate-failure', 'bootstrap-failure', 'verify-failure', 'runtime'].includes(scenario)) {
+			if (['activate-failure', 'bootstrap-failure', 'verify-failure', 'runtime', 'busy'].includes(scenario)) {
 				expected.push('node:27.12.0', 'dependencies-publish:27.12.0');
 				if (scenario === 'activate-failure') expected.push('restore-links:27.12.0');
 				else {
 					expected.push('bootstrap:LOCAL');
 					if (scenario !== 'bootstrap-failure') expected.push('verify:LOCAL');
-				if (scenario === 'runtime') expected.push('restart:27.12.0:chinachu-operator', 'status');
+				if (['runtime', 'busy'].includes(scenario)) expected.push('restart:27.12.0:chinachu-operator', 'status');
 				}
 			}
 			assert.deepEqual(events, expected, scenario);

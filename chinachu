@@ -1034,6 +1034,18 @@ upgrade_confirm () {
   confirm_installer_action "稼働中の Chinachu サービスを停止し、準備した更新を適用しますか？"
 }
 
+# Recording or a reservation about to start does not stop the upgrade (decided in thorn.34): it is said,
+# and applying the update then needs its own answer. The Operator resumes an interrupted recording after
+# the restart where it can.
+upgrade_confirm_activity () {
+  confirm_installer_action "録画中・直近の予約がありますが、サービスを停止して更新を適用しますか？"
+}
+
+# Returns 0 when there is nothing to protect. upgrade_show_activity has already said what there is.
+upgrade_activity_busy () {
+  service_setup_guard_activity 2>/dev/null
+}
+
 upgrade_stop_services () {
   [ -n "$online_names" ] || return 0
   upgrade_services_stopped=true
@@ -1268,9 +1280,19 @@ chinachu_upgrade () (
       activity=$(upgrade_activity_snapshot) || return 1
       IFS=$'\t' read -r recording_count next_reservation <<< "$activity"
       upgrade_show_activity "$recording_count" "$next_reservation"
-      service_setup_guard_activity && upgrade_confirm || return 1
+      local busy_confirmed=false
+      if upgrade_activity_busy; then
+        upgrade_confirm || return 1
+      else
+        upgrade_confirm_activity || return 1
+        busy_confirmed=true
+      fi
       before_stop=$(upgrade_pre_switch_fingerprint) || before_stop=''
-      upgrade_revalidate_pm2_manager && service_setup_guard_activity || return 1
+      upgrade_revalidate_pm2_manager || return 1
+      if [ "$busy_confirmed" = false ] && ! upgrade_activity_busy; then
+        printf '確認を待つあいだに録画または直近の予約が始まりました。\n'
+        upgrade_confirm_activity || return 1
+      fi
       if ! upgrade_stop_services; then
         if [ -n "$before_stop" ] && [ "$(upgrade_pre_switch_fingerprint)" = "$before_stop" ]; then
           upgrade_restore_services "$current_version" || true
