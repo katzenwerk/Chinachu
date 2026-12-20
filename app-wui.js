@@ -402,6 +402,7 @@ const recordedFolderJobs = require('./lib/recorded-folder-service').createServic
 	},
 	getSeriesDetail: id => seriesService.getCurrentSeries(id),
 	getRenameCandidates: () => seriesService.getCurrentRenameCandidates(),
+	getMp4RenameCandidates: seriesId => seriesService.getCurrentMp4RenameCandidates(seriesId),
 	cleanerBusy: () => ledgerCleanerJobs.get()?.status === 'running',
 	onChanged: () => { seriesService.invalidate({ retain: true }); ios.emit('notify-recorded'); ios.emit('notify-match'); }
 });

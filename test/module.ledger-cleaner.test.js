@@ -756,10 +756,23 @@ test('bulk series rename previews the whole library and applies only current eli
 	});
 	const candidates = [entry(oversized, '長'.repeat(100)), entry(eligible, '副題'), entry(changed, '旧副題'),
 		entry(unchanged, '副題'), entry(missingUnchanged, '副題')];
+	// Linked MP4s: one shares its name with a TS and follows it; one is named on its own.
+	const mp4Path = name => path.join(fixture.recordings, name);
+	fs.writeFileSync(mp4Path('short.mp4'), 'sibling mp4');
+	fs.writeFileSync(mp4Path('other.mp4'), 'own mp4');
+	const libraryRow = (id, name, extra) => {
+		const real = fs.realpathSync(mp4Path(name)), stat = fs.statSync(real);
+		return { id, path: mp4Path(name), fingerprint: { path: real, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs },
+			name: { base: path.basename(name, '.mp4') }, ...extra };
+	};
+	writeJson(path.join(fixture.data, 'library-mp4.json'), [libraryRow('mp4-a', 'short.mp4'),
+		libraryRow('mp4-b', 'other.mp4', { program: { id: 'own' } })]);
+	const mp4Candidates = [{ id: 'mp4-a', kind: 'mp4', key: 'ep:2', title: '作品', epgSubtitle: null, episodes: [{ number: 2, subtitle: '副題' }] },
+		{ id: 'mp4-b', kind: 'mp4', key: 'ep:3', title: '作品', epgSubtitle: null, episodes: [{ number: 3, subtitle: '三' }] }];
 	let cleanerBusy = true;
 	const operator = createJobs({ root: fixture.root, compact: true });
 	const service = createService({
-		root: fixture.root, getRenameCandidates: () => candidates,
+		root: fixture.root, getRenameCandidates: () => candidates, getMp4RenameCandidates: async id => id === null ? mp4Candidates : [],
 		getSeriesDetail: id => ({ id, title: '作品', episodes: [{ key: 'ep:2', confirmed: true, number: 2,
 			dictionarySubtitle: '副題', events: [{ key: cleaner.canonicalKey(eligible),
 				recordings: [{ recordedId: eligible.id, current: true }] }] }] }),
@@ -777,7 +790,9 @@ test('bulk series rename previews the whole library and applies only current eli
 	const single = await service.request({ action: 'rename-preview', seriesId: 'syobocal:1' });
 	assert.deepStrictEqual(single.rows.map(row => row.before), ['short.m2ts']);
 	const preview = await service.request({ action: 'rename-preview', scope: 'all' });
-	assert.strictEqual(preview.count, 2);
+	assert.strictEqual(preview.count, 4);
+	assert.deepStrictEqual(preview.rows.slice(5).map(row => [row.kind, row.after]),
+		[['mp4', '作品 #02「副題」 short.mp4'], ['mp4', '作品 #03「三」 own.mp4']]);
 	assert.strictEqual(preview.rows[0].status, 'excluded');
 	assert.match(preview.rows[0].reason, /255バイト/);
 	assert.strictEqual(preview.rows[0].after, undefined);
@@ -804,7 +819,11 @@ test('bulk series rename previews the whole library and applies only current eli
 	const completed = await waitForJob(operator, 5000);
 	assert.strictEqual(completed.status, 'complete', completed.error?.message);
 	const state = await service.request({ action: 'rename-state', jobId: started.job.id });
-	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed', 'unchanged', 'excluded']);
+	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed', 'unchanged', 'excluded', 'complete', 'complete']);
+	assert.deepStrictEqual(reservationStore.readArray(path.join(fixture.data, 'library-mp4.json')).map(row => [row.id, path.basename(row.path), path.basename(row.fingerprint.path)]),
+		[['mp4-a', '作品 #02「副題」 short.mp4', '作品 #02「副題」 short.mp4'], ['mp4-b', '作品 #03「三」 own.mp4', '作品 #03「三」 own.mp4']]);
+	assert.strictEqual(fs.readFileSync(mp4Path('作品 #02「副題」 short.mp4'), 'utf8'), 'sibling mp4');
+	assert.strictEqual(fs.existsSync(mp4Path('short.mp4')), false);
 	assert.strictEqual(fs.readFileSync(oversized.recorded, 'utf8'), 'fixture');
 	assert.strictEqual(fs.readFileSync(changed.recorded, 'utf8'), 'changed fixture');
 	assert.strictEqual(fs.readFileSync(unchanged.recorded, 'utf8'), 'unchanged fixture');

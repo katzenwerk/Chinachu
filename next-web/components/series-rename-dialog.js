@@ -18,7 +18,7 @@ export function openSeriesRenameDialog(series, trigger) {
     <button class="button" type="button" data-retry hidden>候補を再確認</button>
     <button class="button primary button-with-spinner" type="button" data-run>ファイル名を変更</button></footer>`;
   if (!series) dialog.querySelector('h2').textContent = 'シリーズのファイル名を一括整理';
-  dialog.querySelector('[data-series]').textContent = series?.title || 'シリーズと話数が確定した録画が対象です。';
+  dialog.querySelector('[data-series]').textContent = series?.title || 'シリーズと話数が確定した録画と、そこに紐づいたMP4が対象です。';
   const status = dialog.querySelector('[data-status]');
   const list = dialog.querySelector('ul');
   const run = dialog.querySelector('[data-run]');
@@ -44,6 +44,12 @@ export function openSeriesRenameDialog(series, trigger) {
     const page = rows.slice(displayed, displayed + 100);
     list.append(...page.map(row => {
       const item = document.createElement('li');
+      if (row.kind === 'mp4') {
+        const kind = document.createElement('span');
+        kind.className = 'series-rename-kind';
+        kind.textContent = 'MP4';
+        item.append(kind);
+      }
       if (row.before) {
         const name = document.createElement('code');
         name.textContent = row.before;
@@ -139,7 +145,7 @@ export function openSeriesRenameDialog(series, trigger) {
       if (closed) return;
       if (result.job) return void watch(result.job);
       preview = result;
-      status.textContent = preview.blocked || (preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できる録画ファイルはありません。');
+      status.textContent = preview.blocked || (preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できるファイルはありません。');
       if (preview.blocked) retry.hidden = false;
       display(preview.rows);
     } catch (error) {
