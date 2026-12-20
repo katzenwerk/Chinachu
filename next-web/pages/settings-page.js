@@ -51,7 +51,6 @@ const PLAYBACK_SETTING_LABEL = '再生方式';
 const PLAYBACK_RESUME_LABEL = '続きから再生';
 const PLAYBACK_ENGINE_DESCRIPTIONS = {
   lotsumi: 'LoTSumi：端末のブラウザでTSを直接復号します。サーバーの負荷は小さく、端末の性能が必要です。',
-  mpeg2toh264: 'mpeg2toh264：ブラウザでH.264に変換して再生します。',
   transcode: 'トランスコード：サーバーのFFmpegで変換します。古い端末でも再生しやすい反面、サーバーの負荷が大きく、字幕・文字スーパーは表示されません。'
 };
 const SERIES_TITLE_LABELS = { detail: '詳細', reserves: '予約済み', recorded: '録画済み' };

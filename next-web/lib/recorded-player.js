@@ -1,5 +1,5 @@
 // Recorded and chase playback: the shared player frame (player-shell.js) plus recorded engines.
-import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
+import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
 import { createPlaybackEngine, preparePlaybackEngine } from './engines/index.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
 import { createPlayerShell, formatPlaybackTime } from './player-shell.js';
@@ -35,7 +35,6 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	// Set while the engine was opened again by the viewer: it then never falls back on its own.
 	let reopened = false;
 	let requestedUrl = null;
-	let resumeTime = 0;
 	let savedAt = -Infinity;
 	const positionKey = recordedId && !chase ? 'chinachu:recorded-position:' + recordedId : null;
 	// Set from the playback settings in load(): without resume, positions are neither kept nor used.
@@ -106,11 +105,6 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 			onError(error);
 			return;
 		}
-		if (source === 'media' && current.type === ENGINE_MPEG2TOH264) {
-			// The chase watchdog owns the recovery deadline, including native stalls.
-			if (!chase) onError(new Error('ブラウザが映像を再生できませんでした (' + error.message + ')'));
-			return;
-		}
 		if (chase) retryButton.hidden = false;
 		onError(error);
 	}
@@ -135,9 +129,6 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 		});
 		current.addEventListener('reopen', event => { if (engine === current && !destroyed) void reopenLotsumi(event.detail); });
 		if (chase) {
-			current.addEventListener('timeupdate', () => {
-				if (engine === current && current.currentTime > 0) resumeTime = current.currentTime;
-			});
 			current.addEventListener('chase', event => {
 				const text = event.detail.phase === 'reconnecting' ? '再接続中…' : '';
 				setStatus(text);
@@ -165,7 +156,6 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	function createEngine(type) {
 		switch (type) {
 		case ENGINE_LOTSUMI: return createPlaybackEngine(type, { picture: shell.picture, captions, label: '録画映像', chaseStatusUrl, telecineHint });
-		case ENGINE_MPEG2TOH264: return createPlaybackEngine(type, { video, captions, chaseStatusUrl });
 		default: return createPlaybackEngine(type, { video, recordingStart: chaseRecordingStart });
 		}
 	}
@@ -206,7 +196,6 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 			engineFailed(current, error, 'engine', started());
 			return;
 		}
-		if (current.type === ENGINE_MPEG2TOH264) setStatus('');
 		try {
 			await current.play();
 			if (!destroyed && engine === current) shell.focusPicture();
@@ -235,10 +224,11 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 			await reopenLotsumi(positionOf(engine));
 			return;
 		}
-		if (engine?.type !== ENGINE_MPEG2TOH264) return;
+		if (!engine) return;
 		retryButton.hidden = true;
 		onStatus('');
-		await engine.reload(requestedUrl, resumeTime);
+		tried = new Set();
+		await startEngine(engine.type, { startSeconds: positionOf(engine) }).catch(reportError);
 	};
 
 	function destroy() {

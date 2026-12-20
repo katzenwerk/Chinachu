@@ -11,7 +11,7 @@
  *   setPlaybackRate(rate), selectAudioTrack(pid) -> boolean, destroy() -> Promise|undefined.
  * Events: play, pause, playing, timeupdate, durationchange, seeking, seeked, ended,
  *   resize, audiotracks, audiochannels, status (detail: text),
- *   error (detail: { error, source: 'engine' | 'media' }), chase (detail from mpeg2toh264).
+ *   error (detail: { error, source: 'engine' | 'media' }), chase (detail from LoTSumi chase playback).
  */
 export class PlaybackEngine extends EventTarget {
 	#disposers = [];

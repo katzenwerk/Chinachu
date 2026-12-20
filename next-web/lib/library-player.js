@@ -1,5 +1,5 @@
 // Library MP4 playback: the shared player frame with the browser's own decoder.
-// MP4 needs no LoTSumi or mpeg2toh264. When the browser cannot play the file's
+// MP4 needs no LoTSumi. When the browser cannot play the file's
 // format, the server transcode (the same as for recordings) takes over.
 import { createPlayerOverlay, createPlayerShell } from './player-shell.js';
 import { setControlLabel } from './player-control-icons.js';

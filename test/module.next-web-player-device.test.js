@@ -35,23 +35,22 @@ describe('next-web player device rules', () => {
 
 	it('tries the configured engine first, then the others in a fixed order', async () => {
 		const { choosePlaybackEngines } = await load();
-		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: IPHONE }), ['lotsumi', 'mpeg2toh264', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME }), ['lotsumi', 'mpeg2toh264', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID }), ['lotsumi', 'mpeg2toh264', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: FIRE_TV }), ['transcode', 'lotsumi', 'mpeg2toh264']);
-		const preferences = { pc: 'mpeg2toh264', android: 'lotsumi', tv: 'unknown' };
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME, preferences }), ['mpeg2toh264', 'lotsumi', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, preferences }), ['lotsumi', 'mpeg2toh264', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: FIRE_TV, preferences }), ['transcode', 'lotsumi', 'mpeg2toh264']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, transcode: false }), ['lotsumi', 'mpeg2toh264']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: IPHONE }), ['lotsumi', 'transcode']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: FIRE_TV }), ['transcode', 'lotsumi']);
+		// An engine no longer offered (mpeg2toh264) or unknown reads as the device default.
+		const preferences = { pc: 'mpeg2toh264', android: 'transcode', tv: 'unknown' };
+		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME, preferences }), ['lotsumi', 'transcode']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, preferences }), ['transcode', 'lotsumi']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: FIRE_TV, preferences }), ['transcode', 'lotsumi']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, transcode: false }), ['lotsumi']);
 	});
 
 	it('plays chase recordings with the configured engine first, like recordings', async () => {
 		const { choosePlaybackEngines } = await load();
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: IPHONE, preferences: { ios: 'transcode' } }), ['transcode', 'lotsumi', 'mpeg2toh264']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: FIRE_TV }), ['transcode', 'lotsumi', 'mpeg2toh264']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: WINDOWS_CHROME }), ['lotsumi', 'mpeg2toh264', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: FIRE_TV, transcode: false }), ['lotsumi', 'mpeg2toh264']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: IPHONE, preferences: { ios: 'transcode' } }), ['transcode', 'lotsumi']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
+		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: FIRE_TV, transcode: false }), ['lotsumi']);
 	});
 
 	it('offers transcoding and asks Chromium-based browsers for MPEG-TS HLS segments', async () => {

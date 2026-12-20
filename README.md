@@ -67,6 +67,12 @@ Node.js and npm required by Chinachu are provided by the Installer through Nave 
 
 PM2 service management is optional. If you plan to use PM2, make an independent Node.js and npm environment available to the PM2 user. The Installer can install PM2 if needed.
 
+### Browsers
+
+The web interface needs a browser from 2022 or later: Safari 15.4 or later (including iOS / iPadOS 15.4 or later), or Chrome, Edge or Firefox 98 or later.
+
+Playback in the browser (LoTSumi) also uses WebAssembly, WebGL2 and Web Audio, which these browsers provide. Where LoTSumi cannot play, for example with WebGL2 turned off by disabled hardware acceleration, in some virtual machines or over remote desktop, playback switches to the server transcode. TVs such as Fire TV use the transcode by default.
+
 ## Installation
 
 ```sh

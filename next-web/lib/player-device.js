@@ -4,15 +4,13 @@ export function isIPhoneOrIPad(nav) {
 }
 
 export const ENGINE_LOTSUMI = 'lotsumi';
-export const ENGINE_MPEG2TOH264 = 'mpeg2toh264';
 export const ENGINE_TRANSCODE = 'transcode';
 /** Library MP4 played by the browser's own decoder (not a choice for broadcasts). */
 export const ENGINE_DIRECT = 'direct';
 /** Fixed fallback order after the configured engine. */
-export const PLAYBACK_ENGINES = Object.freeze([ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE]);
+export const PLAYBACK_ENGINES = Object.freeze([ENGINE_LOTSUMI, ENGINE_TRANSCODE]);
 export const PLAYBACK_ENGINE_LABELS = Object.freeze({
 	[ENGINE_LOTSUMI]: 'LoTSumi',
-	[ENGINE_MPEG2TOH264]: 'mpeg2toh264',
 	[ENGINE_TRANSCODE]: 'トランスコード',
 	[ENGINE_DIRECT]: 'ブラウザ'
 });

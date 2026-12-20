@@ -1,4 +1,4 @@
-import { Controller, MPEGTSFeeder, SVGDOMRenderer } from './mpeg2toh264/aribb24.js';
+import { Controller, MPEGTSFeeder, SVGDOMRenderer } from '../vendor/aribb24.js'; // aribb24.js 2.0.25 (MIT), see vendor/aribb24.LICENSE.txt
 
 export function createPlayerCaptions(picture) {
 	const entries = [];

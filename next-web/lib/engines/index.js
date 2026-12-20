@@ -1,6 +1,5 @@
-import { ENGINE_LOTSUMI, ENGINE_MPEG2TOH264, ENGINE_TRANSCODE } from '../player-device.js';
+import { ENGINE_LOTSUMI, ENGINE_TRANSCODE } from '../player-device.js';
 import { loadLotsumi, LotsumiEngine } from './lotsumi-engine.js';
-import { Mpeg2TsEngine } from './mpeg2toh264-engine.js';
 import { TranscodeEngine } from './transcode-engine.js';
 
 /**
@@ -11,7 +10,6 @@ import { TranscodeEngine } from './transcode-engine.js';
 export function createPlaybackEngine(type, options) {
 	switch (type) {
 	case ENGINE_LOTSUMI: return new LotsumiEngine(options);
-	case ENGINE_MPEG2TOH264: return new Mpeg2TsEngine(options);
 	case ENGINE_TRANSCODE: return new TranscodeEngine(options);
 	default: throw new Error('未対応の再生エンジンです: ' + type);
 	}

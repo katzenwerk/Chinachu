@@ -21,7 +21,7 @@ describe('WUI config playback engines', () => {
 		assert.deepEqual(updated.playbackEngines, { pc: 'lotsumi', ios: 'lotsumi', android: 'transcode', tv: 'transcode' });
 		assert.equal(wuiConfig.read(file).timetable.channelWidth, 170);
 		fs.writeFileSync(file, JSON.stringify({ playbackEngines: { pc: 'flash', tv: 'mpeg2toh264' } }));
-		assert.deepEqual(wuiConfig.read(file).playbackEngines, { pc: 'lotsumi', ios: 'lotsumi', android: 'lotsumi', tv: 'mpeg2toh264' });
+		assert.deepEqual(wuiConfig.read(file).playbackEngines, { pc: 'lotsumi', ios: 'lotsumi', android: 'lotsumi', tv: 'transcode' });
 	});
 
 	it('rejects unknown device classes and engines', () => {
