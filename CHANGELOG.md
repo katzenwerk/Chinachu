@@ -1,3 +1,32 @@
+# Chinachu 0.10.7-thorn.52
+
+## Playback
+
+- mpeg2toh264 is removed. LoTSumi now plays correctly on the devices where its picture used to break up. Playback tries the chosen method and then the other one (LoTSumi or transcoding), and a device set to mpeg2toh264 uses its default.
+- Transcoding can now use VA-API. Choose standard (CPU, as before), VA-API, or VA-API at 60p in Settings → Basic → Video processing. VA-API also works with the graphics built into Intel CPUs. Before use, a short sample is converted; when the GPU cannot deinterlace, only that step runs on the CPU, and when it cannot convert at all, the standard method is used. "Try this method" runs the check before saving. This is still being tried out; the help lists the drivers to install.
+
+## Programme Actions
+
+- The detail dialog and the right-click menus offer one series item: "Link to series" or "Fix series and episode".
+- Wikipedia search is removed. Google search uses the title without episode numbers, subtitles, enclosed characters and leading brackets, or the series name when the programme is linked to one.
+- Copy the title with an icon beside it in the detail dialog. Copy the file path from the dialog and the right-click menus (on computers only). Copying from the dialog now works over plain HTTP.
+- Downloads are saved under the recording's file name instead of the same name every time. `recorded/:id/file` adds `filename*` with the file name to `Content-Disposition`; the former `filename` stays for older clients.
+
+## Series
+
+- Renaming a series also renames the MP4 files placed on its confirmed episodes, in the same format. An MP4 with the same name as a recording takes the recording's new name, so they stay linked.
+
+## Notifications
+
+- smartmontools' smartd can report disk problems (SMART warnings) through the routes set up in the WUI, as a new "disk problem" event. Register `tools/smartd-notify` with smartd once; the notification tab and the help explain how. It sends directly, so the WUI and the Operator need not be running.
+- Disk problems also appear as a notice, on the home page and on the storage page, which keeps them until they are marked as checked.
+
+## Miscellaneous
+
+- A rule with only a minimum or only a maximum duration now applies that limit. Before, a duration was checked only when both were set. The rule editor takes minutes.
+- The side menu's series count is shown in a neutral colour and opens the series that need a check. The recorded counts explain themselves and open the list narrowed to what they count. The menu item opens the recorded list unfiltered; the result-kind filter is no longer kept in the browser.
+- The `test` CLI command and the `operTweeter` and `storageLowSpaceNotifyTo` warnings are removed; they no longer did anything.
+
 # Chinachu 0.10.7-thorn.51
 
 ## Playback
