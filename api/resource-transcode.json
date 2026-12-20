@@ -1,0 +1,7 @@
+{
+  "/check": {
+    "script" : "transcode",
+    "methods": ["post"],
+    "types"  : ["json"]
+  }
+}

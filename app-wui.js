@@ -408,7 +408,8 @@ const recordedFolderJobs = require('./lib/recorded-folder-service').createServic
 });
 const mediaDelivery = mediaDeliveryModule.createMediaDelivery({
 	mirakurun: mirakurun,
-	log: util.log
+	log: util.log,
+	getConfig: () => JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
 });
 
 // etc.

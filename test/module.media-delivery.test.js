@@ -346,3 +346,51 @@ it('gives a recording in progress a seekable VOD playlist of its planned length'
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+it('uses a VA-API profile only after its check passes, and falls back to software otherwise', async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-profile-'));
+	let failEncode = 'all';
+	const spawn = (_command, args) => {
+		const child = new EventEmitter();
+		child.stderr = new PassThrough();
+		child.kill = () => true;
+		const output = args.at(-1);
+		if (output !== '-') fs.writeFileSync(output, 'sample');
+		const gpuDeinterlace = args.some(arg => String(arg).startsWith('deinterlace_vaapi'));
+		const code = output === '-' && (failEncode === 'all' || failEncode === 'vbr' && args.includes('VBR') ||
+			failEncode === 'gpu-deinterlace' && gpuDeinterlace) ? 1 : 0;
+		setImmediate(() => {
+			if (code) child.stderr.write('Failed to create processing pipeline config: 12 (the requested VAProfile is not supported).\n');
+			child.emit('exit', code, null);
+		});
+		return child;
+	};
+	const manager = mediaModule.createMediaDelivery({ root: path.join(root, 'media'), spawn,
+		getConfig: () => ({ transcodeProfile: 'vaapi', vaapiDevice: '/dev/dri/renderD129' }) });
+	try {
+		assert.equal((await manager.resolveEncoding()).name, 'software');
+		assert.match((await manager.checkTranscode('vaapi', { device: '/dev/dri/renderD129' })).reason, /not supported/);
+		// A driver without VBR still converts, with a constant quantizer.
+		failEncode = 'vbr';
+		assert.equal((await manager.checkTranscode('vaapi', { device: '/dev/dri/renderD129', force: true })).rateControl, 'cqp');
+		assert.ok((await manager.resolveEncoding()).codec.includes('CQP'));
+		// A driver without GPU deinterlacing deinterlaces on the CPU and still encodes on the GPU.
+		failEncode = 'gpu-deinterlace';
+		assert.equal((await manager.checkTranscode('vaapi', { device: '/dev/dri/renderD129', force: true })).deinterlace, 'cpu');
+		assert.ok((await manager.resolveEncoding()).codec.some(arg => arg.startsWith('yadif')));
+		failEncode = 'none';
+		const passed = await manager.checkTranscode('vaapi', { device: '/dev/dri/renderD129', force: true });
+		assert.equal(passed.rateControl, 'vbr');
+		const encoding = await manager.resolveEncoding();
+		assert.equal(encoding.name, 'vaapi');
+		assert.ok(encoding.codec.includes('VBR'));
+		// Device and hardware decoding go before the input; the encoder replaces x264.
+		const args = mediaModule.buildLiveHlsArgs(root, 'fmp4', encoding);
+		assert.ok(args.indexOf('/dev/dri/renderD129') < args.indexOf('-i'));
+		assert.ok(args.includes('h264_vaapi') && !args.includes('-crf'));
+		assert.ok(!mediaModule.buildLiveHlsArgs(root).includes('-vaapi_device'));
+	} finally {
+		manager.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

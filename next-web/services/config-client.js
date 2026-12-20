@@ -49,6 +49,17 @@ export async function saveConfig(config, signal, original) {
   return { ...saved, externalNotifications: saved.externalNotifications || externalNotifications };
 }
 
+// Tries a transcode profile on a short sample on the server; the answer says whether it works there.
+export async function checkTranscodeProfile(profile, device) {
+  const response = await fetch('/api/transcode/check.json', { method: 'POST', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, ...(device ? { device } : {}) }) });
+  let value = null;
+  try { value = await response.json(); } catch (_) {}
+  if (response.status === 404) throw new Error('WUIを再起動してから試してください。');
+  if (!response.ok || !value) throw new Error(value?.message || `HTTP ${response.status}`);
+  return value;
+}
+
 export async function loadRuntimeMode(signal) {
   try {
     const response = await fetch('/api/service-control.json', { headers: { Accept: 'application/json' }, cache: 'no-store', signal });

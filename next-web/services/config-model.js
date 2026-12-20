@@ -16,7 +16,7 @@ const KNOWN_KEYS = new Set([
   'recordedFormat', 'recordedSeriesTitleEnabled', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
   'recordedThumbnailAutoEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
-  'vaapiEnabled', 'vaapiDevice', 'recordingBoundaryPolicy', 'recordingPriority', 'conflictedPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
+  'vaapiEnabled', 'vaapiDevice', 'transcodeProfile', 'recordingBoundaryPolicy', 'recordingPriority', 'conflictedPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
   'recordedStorageWakeupBeforeSec', ...STORAGE_THRESHOLD_KEYS,
   'storageLowSpaceWarningIntervalMinutes', 'storageLowSpaceAction',
   'storageLowSpaceCriticalNotifyIntervalMinutes', 'notificationCommand', 'matchRetentionDays',
@@ -104,7 +104,8 @@ const CONFIG_APPLICATION = {
   normalizationForm: application(['wui', 'scheduler', 'history'], value => value || null),
   epgTitleHalfWidthEnabled: application(['epg'], enabled),
   vaapiEnabled: application(['wui'], enabled),
-  vaapiDevice: application(['wui'], (value, config) => config.vaapiEnabled === true ? value || '/dev/dri/renderD128' : null),
+  vaapiDevice: application(['wui', 'transcode'], (value, config) => config.vaapiEnabled === true || /^vaapi/.test(config.transcodeProfile || '') ? value || '/dev/dri/renderD128' : null),
+  transcodeProfile: application(['transcode'], value => value || 'software'),
   recordingBoundaryPolicy: application(['operator'], value => value === 'start' ? 'start' : 'end'),
   recordingPriority: application(['operator'], value => value || 2),
   conflictedPriority: application(['operator'], value => value || 1),
@@ -171,6 +172,7 @@ export function configApplicationMessages(effects) {
   if (effects.epg) messages.push(`${prefix}次回EPG取得時に反映されます。`);
   if (effects.history) messages.push(`${prefix}次回履歴・照合処理時に反映されます。`);
   if (effects.seriesRename) messages.push(`${prefix}次回のシリーズファイル名整理から反映されます。`);
+  if (effects.transcode && !effects.wui) messages.push(`${prefix}次に始めるトランスコードの再生から反映されます。`);
   if (effects.connectionChanged) messages.push('待受IP・ポート・アクセス制限の変更により、WUI再起動後は現在のURLで接続できなくなる可能性があります。');
   if (effects.unknown.length) messages.push(`反映条件を確認できない設定：${effects.unknown.join(', ')}`);
   return messages;

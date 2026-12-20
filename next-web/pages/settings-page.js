@@ -1,7 +1,7 @@
 import { getPageScroll } from '../components/page-scroll.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createNotificationSettings } from '../components/notification-settings.js';
-import { loadClockRuntime, loadConfig, loadDramaDictionaryStatus, loadMirakurunServices, loadRuntimeMode, saveConfig } from '../services/config-client.js';
+import { checkTranscodeProfile, loadClockRuntime, loadConfig, loadDramaDictionaryStatus, loadMirakurunServices, loadRuntimeMode, saveConfig } from '../services/config-client.js';
 import { loadSeriesStatus } from '../services/series-client.js';
 import { seriesTitleDisplayEnabled } from '../services/program-title.js';
 import { loadPlaybackEngines, loadSeriesTitleDisplay, savePlaybackEngines, saveSeriesTitleDisplay, SERIES_TITLE_DEFAULTS } from '../services/wui-config-client.js';
@@ -58,6 +58,11 @@ const SERIES_TITLE_LABELS = { detail: '詳細', reserves: '予約済み', record
 const FIELD = {
   mirakurunPath: { label: 'Mirakurun接続先', type: 'text', required: true },
   vaapiDevice: { label: 'VA-APIデバイス', type: 'text', empty: 'string', inputSize: 'medium' },
+  transcodeProfile: { label: 'トランスコードの変換方式', type: 'text', select: [
+    { value: 'software', label: '標準（CPUで変換）' },
+    { value: 'vaapi', label: 'VA-API（GPUで変換。おすすめ）' },
+    { value: 'vaapi-60p', label: 'VA-API・60p（動きがなめらか。GPUの負荷は約2倍）' }
+  ] },
   recordedDir: { label: 'デフォルト録画先', type: 'text', required: true },
   recordedFormat: { label: '録画ファイル名の書式', type: 'text', required: true },
   seriesRenameFormat: { label: 'シリーズ整理時のファイル名の書式', type: 'text' },
@@ -405,11 +410,39 @@ export function renderSettingsPage(container) {
     });
     connection.body.append(identityGrid, privilege);
 
-    const video = card('動画処理', '対応する視聴・動画変換処理でGPUを利用し、CPU負荷を軽減します。新しいHLS配信には適用されません。');
-    const vaapi = bindBoolean('vaapiEnabled', 'VA-API', '対応する従来の視聴・動画変換処理でVA-APIを使用します。利用するには対応GPUとドライバーが必要です。');
+    const video = card('動画処理', 'サーバーで変換して配信する再生（トランスコード）の変換方法と、GPUの利用を設定します。GPUを使うと、変換中のCPUの負荷を抑えられます。');
+    const profile = bindValueField('transcodeProfile', 'GPUが使えるならVA-APIの方式がおすすめです。CPUの負荷が小さく、画質も標準より良くなります。VA-APIの方式は、使う前に短い映像で動くかを確かめます。GPUがインターレース解除に対応していなければその部分だけCPUで行い、GPUで変換できなければ標準の方式で変換します。画質はGPUの世代でも変わるので、実際に再生して見比べてください。', { defaultValue: 'software' });
+    const tryRow = document.createElement('div');
+    tryRow.className = 'settings-service-controls';
+    const tryButton = document.createElement('button');
+    tryButton.className = 'button';
+    tryButton.type = 'button';
+    tryButton.textContent = 'この方式を試す';
+    const tryResult = document.createElement('p');
+    tryResult.className = 'settings-muted';
+    tryResult.setAttribute('role', 'status');
+    tryButton.addEventListener('click', async () => {
+      tryButton.disabled = true;
+      tryResult.textContent = '短い映像を変換して確かめています…';
+      try {
+        const result = await checkTranscodeProfile(draft.transcodeProfile || 'software', draft.vaapiDevice || '');
+        tryResult.textContent = !result.ok ? `この方式では変換できません：${result.reason}` : ['この方式で変換できます。',
+          result.deinterlace === 'cpu' ? 'このGPUはインターレース解除に対応していないため、インターレース解除だけCPUで行います。' : '',
+          result.rateControl === 'cqp' ? 'このGPUではビットレートの上限を設けられないため、画質を一定にして変換します。' : ''].join('')
+      } catch (error) {
+        tryResult.textContent = `確かめられませんでした：${error.message}`;
+      } finally { tryButton.disabled = false; }
+    });
+    profile.input.addEventListener('change', () => { tryResult.textContent = ''; });
+    tryRow.append(tryButton, tryResult);
+    profile.control.append(tryRow);
+    const vaapi = bindBoolean('vaapiEnabled', 'VA-API（従来の視聴API）', '外部のアプリなどから使う従来の視聴・動画変換処理で、VA-APIを使用します。画面の再生には影響しません。利用するには対応GPUとドライバーが必要です。');
     const device = bindValueField('vaapiDevice', '動画変換に使用するGPUデバイスを指定します。通常は変更する必要はありません。', { placeholder: '例: /dev/dri/renderD128' });
-    dependentUpdates.push(() => { device.input.disabled = draft.vaapiEnabled !== true; device.wrap.classList.toggle('is-disabled', device.input.disabled); });
-    video.body.append(vaapi.wrap, device.wrap);
+    dependentUpdates.push(() => {
+      device.input.disabled = draft.vaapiEnabled !== true && !/^vaapi/.test(draft.transcodeProfile || '');
+      device.wrap.classList.toggle('is-disabled', device.input.disabled);
+    });
+    video.body.append(profile.wrap, vaapi.wrap, device.wrap);
     tab.append(connection.section, video.section, createPlaybackCard().section);
     return tab;
   }
