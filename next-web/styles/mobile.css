@@ -343,6 +343,8 @@
   .program-modal-channel { grid-template-columns: minmax(0,1fr); gap: 8px; }
   .program-modal-title { flex-wrap: wrap; }
   .program-modal-channel h2 { font-size: 18px; }
+  .program-modal-title-line .program-modal-copy { top: -4px; width: 30px; height: 30px; }
+  .program-modal-title-line .program-modal-copy .icon { width: 22px; height: 22px; }
   .program-modal-body { grid-template-columns: minmax(0,1fr); overflow: visible; }
   .program-modal-description,.program-modal-right { overflow: visible; padding: 14px; }
   .program-detail-dialog > article > footer { grid-template-columns: minmax(0,1fr); padding: 14px; }
