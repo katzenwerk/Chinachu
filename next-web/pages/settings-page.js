@@ -1789,7 +1789,8 @@ export function renderSettingsPage(container) {
     });
     notificationView = createNotificationSettings({ signal: controller.signal,
       getSettings: () => draft.externalNotifications, getSaved: () => original.externalNotifications,
-      getLegacyCommand: () => draft.notificationCommand || draft.storageLowSpaceCommand || null, onChange: markChanged });
+      getLegacyCommand: () => draft.notificationCommand || draft.storageLowSpaceCommand || null, onChange: markChanged,
+      chinachuRoot: clockRuntime.chinachuRoot });
     notificationView.hidden = activeTab !== 'notification';
     content.append(createBasicTab(), createRecordingTab(), createStorageTab(), createHistoryTab(), createServicesTab(), createSeriesTab(), createAuthTab(), createClockTab(), notificationView, createAdvancedTab());
     arrangeSettingRows(content);

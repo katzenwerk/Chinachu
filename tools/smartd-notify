@@ -1,0 +1,15 @@
+#!/bin/sh
+# Called by smartd (directly with -M exec, or from /etc/smartmontools/run.d via smartd-runner).
+# Runs as root there, so it switches to the owner of the Chinachu folder before reading the settings.
+script=$(readlink -f -- "$0") || exit 3
+tools_dir=$(dirname -- "$script")
+chinachu_dir=$(dirname -- "$tools_dir")
+node="$chinachu_dir/.nave/node"
+[ -x "$node" ] || { echo "Nave Node.js is unavailable; run ./chinachu installer node first." >&2; exit 3; }
+if [ "$(id -u)" = 0 ]; then
+	owner=$(stat -c %U -- "$chinachu_dir/data") || exit 3
+	if [ "$owner" != root ]; then
+		exec runuser -u "$owner" -- "$node" "$tools_dir/smartd-notify.js"
+	fi
+fi
+exec "$node" "$tools_dir/smartd-notify.js"

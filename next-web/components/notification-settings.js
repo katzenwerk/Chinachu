@@ -1,6 +1,6 @@
 const LABELS = { mail: 'メール', slack: 'Slack', pushover: 'Pushover', command: 'コマンド' };
 const EVENTS = { conflict: '予約競合', failure: '録画失敗', abort: '録画中止', storageWarning: 'ストレージ容量低下', storage: 'ストレージ容量不足',
-  analysis: 'TS解析異常・DROP疑い', start: '録画開始', complete: '録画完了' };
+  disk: 'ディスクの異常', analysis: 'TS解析異常・DROP疑い', start: '録画開始', complete: '録画完了' };
 const FIELDS = {
   command: [['command', '実行コマンド（実行ファイルまたはJSON配列）', 'command']],
   slack: [['webhook', 'Incoming Webhook URL', 'password']],
@@ -9,7 +9,7 @@ const FIELDS = {
     ['username', 'SMTPユーザー名', 'text'], ['password', 'SMTPパスワード', 'password'],
     ['from', '送信元メールアドレス', 'email'], ['to', '送信先メールアドレス', 'email']]
 };
-export function createNotificationSettings({ signal, getSettings, getSaved, getLegacyCommand = () => null, onChange }) {
+export function createNotificationSettings({ signal, getSettings, getSaved, getLegacyCommand = () => null, onChange, chinachuRoot = '' }) {
   const panel = document.createElement('section');
   panel.className = 'settings-tab-panel settings-notifications';
   panel.dataset.tab = 'notification';
@@ -18,6 +18,7 @@ export function createNotificationSettings({ signal, getSettings, getSaved, getL
   const legacy = document.createElement('p');
   legacy.className = 'settings-muted settings-notification-legacy';
   panel.querySelector('.settings-card').append(legacy);
+  panel.querySelector('[data-message]').before(smartGuide(chinachuRoot));
   function report(error) { if (error.name !== 'AbortError') status.textContent = error.message; }
   function button(text, action) {
     const node = document.createElement('button');
@@ -182,4 +183,52 @@ export function createNotificationSettings({ signal, getSettings, getSaved, getL
   };
   panel.refresh();
   return panel;
+}
+
+function shellPath(value) {
+  return /^[\w./-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+// How to have smartd report disk problems through these routes. The registration
+// itself is outside Chinachu (root), so this only explains it, like the clock tab does.
+function smartGuide(chinachuRoot) {
+  const root = typeof chinachuRoot === 'string' && chinachuRoot ? chinachuRoot : '';
+  const script = shellPath((root || '/path/to/Chinachu') + '/tools/smartd-notify');
+  const section = document.createElement('section');
+  section.className = 'settings-card panel';
+  const header = document.createElement('header');
+  const heading = document.createElement('h2'); heading.textContent = 'ディスクの異常（SMART）について';
+  const lead = document.createElement('p');
+  lead.textContent = 'ディスクの劣化や故障の兆しを smartmontools の smartd が見つけたときに、上の経路で「ディスクの異常」として通知します。録画先のディスクなら、どの録画先かも書きます。smartd への登録は Chinachu の外で一度だけ行います。';
+  header.append(heading, lead);
+  const body = document.createElement('div'); body.className = 'settings-card-body';
+  const notes = document.createElement('details'); notes.className = 'settings-clock-guide';
+  const summary = document.createElement('summary'); summary.textContent = 'smartd に登録する';
+  const add = (tag, text) => { const node = document.createElement(tag); node.textContent = text; notes.append(node); return node; };
+  notes.append(summary);
+  add('h3', '1. smartmontools を入れる');
+  add('p', 'smartd はディスクの状態（SMART）を定期的に調べ、異常があれば知らせるプログラムです。Debian・Ubuntu では、入れると smartd も動き始めます。');
+  add('pre', 'sudo apt install smartmontools');
+  add('h3', '2. 通知スクリプトを登録する（Debian・Ubuntu の初期設定のまま）');
+  add('p', '初期設定の smartd は、異常を見つけると /etc/smartmontools/run.d の中のスクリプトを順に動かします。そこへ Chinachu のスクリプトをつなぎます。' +
+    (root ? '表示中の例には、この Chinachu の実際のパスを反映しています。' : '/path/to/Chinachu は Chinachu のフォルダに置き換えてください。'));
+  add('pre', 'sudo ln -s ' + script + ' /etc/smartmontools/run.d/50chinachu');
+  add('p', '登録をやめるときは、このリンクを消します。');
+  add('pre', 'sudo rm /etc/smartmontools/run.d/50chinachu');
+  add('h3', '3. 試す');
+  add('p', '/etc/smartd.conf の DEVICESCAN（または監視するディスク）の行の末尾に -M test を一時的に足し、smartd を再起動すると、テストの通知が届きます。届いたら -M test を外して、もう一度再起動します。');
+  add('pre', 'sudo systemctl restart smartd');
+  const custom = document.createElement('details');
+  const customSummary = document.createElement('summary'); customSummary.textContent = '管理者向け：smartd.conf を自分で書いている場合';
+  const customLead = document.createElement('p');
+  customLead.textContent = 'run.d を使わない設定では、監視するディスクの行に次の指定を足します。-M exec は -m と一緒に書く必要があります。';
+  const customExample = document.createElement('pre');
+  customExample.textContent = '/dev/sda -a -m root -M exec ' + script;
+  custom.append(customSummary, customLead, customExample);
+  notes.append(custom);
+  const caution = add('p', '通知が届くのは smartd が異常を見つけたときだけで、間隔は smartd の設定に従います。WUI や Operator が止まっていても届きます。「通知イベント」の「ディスクの異常」をオフにすると届きません。');
+  caution.className = 'settings-clock-caution';
+  body.append(notes);
+  section.append(header, body);
+  return section;
 }

@@ -98,7 +98,7 @@ describe('notification behavior contracts', function() {
 
 		const routes = prepareSettings(temporaryDir);
 		let view = external.publicSettings(external.read(temporaryDir));
-		assert.deepStrictEqual(view.events, { conflict: true, failure: true, abort: true, storageWarning: true, storage: true, analysis: true, start: false, complete: false });
+		assert.deepStrictEqual(view.events, { conflict: true, failure: true, abort: true, storageWarning: true, storage: true, disk: true, analysis: true, start: false, complete: false });
 		assert.ok(['mail', 'slack', 'pushover'].every(name => view.routes[name].configured && !view.routes[name].enabled));
 		assert.strictEqual(view.routes.command.configured, false);
 		assert.strictEqual(external.isCommandManaged(temporaryDir), false);
