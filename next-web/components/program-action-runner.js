@@ -14,8 +14,8 @@ import { seriesEventHref } from '../services/series-event-model.js';
 export function runProgramAction(action, target, { onChanged = () => {}, onMp4SeriesAction = null, onSeriesAction = null, onError = () => {} } = {}) {
   const { model, seriesContext = null, mp4 = null } = target;
   const title = model?.title || '';
-  if (action === 'copy-title') {
-    copyProgramTitle(title).catch(onError);
+  if (action === 'copy-title' || action === 'copy-path') {
+    copyProgramTitle(action === 'copy-path' ? model?.recordingPath?.copyValue : title).catch(onError);
     return true;
   }
   if (action === 'download') {

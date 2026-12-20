@@ -43,10 +43,16 @@ export async function copyProgramTitle(title) {
   input.setAttribute('readonly', '');
   input.style.position = 'fixed';
   input.style.opacity = '0';
-  document.body.append(input);
+  // Over http the Clipboard API is missing. While a modal dialog is open everything outside it is
+  // inert, so the field goes inside the dialog, or nothing would be selected and copied.
+  const focused = document.activeElement;
+  (focused?.closest?.('dialog[open]') || document.querySelector('dialog[open]') || document.body).append(input);
+  input.focus();
   input.select();
-  const copied = document.execCommand('copy');
+  // An inert field takes no focus, and copying would succeed with nothing in it.
+  const copied = document.activeElement === input && document.execCommand('copy');
   input.remove();
+  focused?.focus?.({ preventScroll: true });
   if (!copied) throw new Error('クリップボードへコピーできませんでした。');
 }
 
@@ -109,7 +115,7 @@ const ACTION_LABELS = {
   rule: 'ルール', maintenance: 'メンテナンス',
   'series-view': 'シリーズを見る', 'series-change': 'シリーズ・話数を修正', 'series-link': 'シリーズに紐づけ',
   'series-episode': '話数を修正', 'series-remove': '手動指定を解除',
-  'copy-title': 'タイトルをコピー', 'search-google': 'Google検索',
+  'copy-title': 'タイトルをコピー', 'copy-path': 'ファイルパスをコピー', 'search-google': 'Google検索',
   stop: '録画中止', delete: '削除…'
 };
 
@@ -122,7 +128,8 @@ export function programActionLabel(action) {
  * target: { model, seriesContext, mp4 } where model is buildProgramDetailModel or
  * buildMp4DetailModel output and mp4 the library's series state for an MP4
  * ({ file, series, manualGeneration }).
- * Each item: { action, label, group, disabled, danger, title }.
+ * Each item: { action, label, group, disabled, danger, title, pcOnly }. pcOnly items are left out
+ * on touch screens: a path on the server is for work on a PC.
  * Without a model (an event known only to the series view) only series items are listed.
  */
 export function programActionItems({ model = null, seriesContext = null, mp4 = null } = {}) {
@@ -156,6 +163,7 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
 
   if (typeof model?.title === 'string' && model.title.trim()) {
     add('copy-title', 'search');
+    if (model.recordingPath?.copyValue) add('copy-path', 'search', { pcOnly: true });
     add('search-google', 'search');
   }
 

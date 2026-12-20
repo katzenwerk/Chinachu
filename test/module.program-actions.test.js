@@ -9,14 +9,15 @@ const names = items => items.map(item => item.action);
 
 test('a recording lists what its detail dialog offers, in group order', async () => {
   const { programActionItems } = await load();
-  const model = { title: '番組', phase: { key: 'recorded' },
+  const model = { title: '番組', phase: { key: 'recorded' }, recordingPath: { copyValue: '/rec/番組.ts' },
     media: { playable: true, downloadUrl: '/f.m2ts' },
     actions: { rule: { mode: 'edit', label: 'ルール #2' }, recordedMaintenance: { recordedId: 'r1' }, deleteRecording: { recordedId: 'r1' }, stopRecording: null } };
   const seriesContext = { seriesId: 'syobocal:1', tidConfirmed: true, manual: true, event: { key: 'e1' } };
   const items = programActionItems({ model, seriesContext });
   assert.deepEqual(names(items), ['play', 'download', 'rule', 'maintenance', 'series-view', 'series-change',
-    'series-remove', 'copy-title', 'search-google', 'delete']);
+    'series-remove', 'copy-title', 'copy-path', 'search-google', 'delete']);
   assert.equal(items.find(item => item.action === 'delete').danger, true);
+  assert.equal(items.find(item => item.action === 'copy-path').pcOnly, true);
   assert.equal(items.find(item => item.action === 'rule').title, 'ルール #2');
 });
 

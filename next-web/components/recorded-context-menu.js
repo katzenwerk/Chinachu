@@ -38,7 +38,7 @@ export function createRecordedContextMenu({ onAction, prepareItem }) {
     },
     itemsFor: item => programMenuItems(item, { filters: item.hideFilter ? null : recordedFilters(item) }),
     onAction(action, item) {
-      if (['delete', 'maintenance', 'download', 'copy-title', 'search-google'].includes(action)) {
+      if (['delete', 'maintenance', 'download', 'copy-title', 'copy-path', 'search-google'].includes(action)) {
         runProgramAction(action, item, { onChanged: item.refresh, onError: error => window.alert(String(error?.message || error)) });
         return;
       }

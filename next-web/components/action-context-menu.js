@@ -166,7 +166,9 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     const nodes = [];
     let lastGroup = null;
     parentButton = null;
+    const touch = window.matchMedia?.('(hover: none)').matches === true;
     for (const item of [...items].sort((a, b) => order(a.group) - order(b.group))) {
+      if (item.pcOnly && touch) continue;
       if (lastGroup !== null && item.group !== lastGroup) nodes.push(separator());
       lastGroup = item.group;
       const button = itemButton(item);

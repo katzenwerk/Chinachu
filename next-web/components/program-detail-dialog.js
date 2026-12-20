@@ -210,10 +210,11 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
     addFact(facts, '録画時間', model.recordingInfo.actualDuration);
     addFact(facts, 'ファイルパス', model.recordingInfo.path, 'program-modal-file-path');
     // A path on the server, for work on a PC: the icon sits by the label, not in the long value.
-    if (model.recordingInfo.path) {
+    const pathItem = programActionItems({ model }).find(item => item.action === 'copy-path');
+    if (pathItem) {
       const term = facts.lastElementChild.previousElementSibling;
       term.classList.add('program-modal-fact-with-copy');
-      term.append(copyButton(model.recordingInfo.path, 'ファイルパスをコピー', { className: 'program-modal-copy is-pc-only', ...copyFeedback }));
+      term.append(copyButton(model.recordingPath.copyValue, pathItem.label, { className: 'program-modal-copy is-pc-only', ...copyFeedback }));
     }
     addFact(facts, '関連ルール', model.relatedRule || 'なし');
   } else {
