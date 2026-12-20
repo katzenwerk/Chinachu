@@ -160,6 +160,8 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .nav-item:hover .badge-alert,.nav-item.is-active .badge-alert { border-color: #fff; background: #fff; color: #a12638; }
 .nav-count-badge { flex: 0 0 auto; min-width: 22px; height: 22px; padding: 0 6px; pointer-events: none; }
 .nav-count-badge[hidden] { display: none; }
+.nav-count-badge.is-link { pointer-events: auto; cursor: pointer; }
+.nav-count-badge.is-link:hover { text-decoration: underline; }
 .recorded-count-badge { gap: 4px; font-variant-numeric: tabular-nums; }
 .recorded-count-separator { color: var(--muted); }
 .recorded-count-missed { color: var(--warning); }

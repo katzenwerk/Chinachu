@@ -67,7 +67,7 @@ function navItem([route, iconName, label]) {
     ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span><span class="nav-status-dot" id="reservation-status-dot" aria-hidden="true" hidden></span>'
     : '';
   const seriesIndicators = route === 'series'
-    ? '<span class="badge nav-count-badge badge-alert" id="series-attention-badge" title="要確認" hidden></span><span class="nav-status-dot nav-status-dot-alert" id="series-attention-dot" aria-hidden="true" hidden></span>'
+    ? '<span class="badge nav-count-badge is-link" id="series-attention-badge" data-href="#series?tab=attention" hidden></span><span class="nav-status-dot" id="series-attention-dot" aria-hidden="true" hidden></span>'
     : '';
   const timelineIndicator = route === 'conflicts'
     ? '<span class="timeline-conflict-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
@@ -602,6 +602,12 @@ export function createAppShell(root) {
   drawerBackdrop.addEventListener('click', () => closeDrawer(true));
   root.querySelector('.mobile-drawer-close').addEventListener('click', () => closeDrawer(true));
   sidebar.addEventListener('click', event => {
+    // A count that names its own list (the series' 要確認) opens that list, not the page's first view.
+    const count = event.target.closest('.nav-count-badge[data-href]');
+    if (count) {
+      event.preventDefault();
+      window.location.hash = count.dataset.href;
+    }
     if (mobile.matches && event.target.closest('a')) closeDrawer(true);
   });
   document.addEventListener('keydown', event => {
@@ -1241,6 +1247,7 @@ export function createAppShell(root) {
       if (!badge || !link) return;
       const visible = Number.isInteger(count) && count > 0;
       badge.textContent = visible ? String(count) : '';
+      badge.title = visible ? `シリーズに割り当てられていない録画 ${count}件（クリックで「要確認」を開く）` : '';
       badge.hidden = !visible;
       dot.hidden = !visible;
       link.setAttribute('aria-label', visible ? `シリーズ、要確認${count}件` : 'シリーズ');
