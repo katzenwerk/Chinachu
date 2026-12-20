@@ -44,24 +44,18 @@ const RESULT_VALUES = new Set(RESULT_OPTIONS.map(([value]) => value));
 const LIST_PAGE_SIZE = 50;
 const CARD_PAGE_SIZE = 25;
 const VIEW_STORAGE_KEY = 'chinachu.next.recordedView';
-const RESULTS_STORAGE_KEY = 'chinachu.next.recordedResults';
 
 function readStoredView() {
   try { return localStorage.getItem(VIEW_STORAGE_KEY) === 'card' ? 'card' : 'list'; } catch { return 'list'; }
 }
 
+// The kinds shown come only from the link (a side menu count, a notice) and stay in the URL while
+// the page is open; the side menu's 録画結果 opens without them.
 function readSelectedResults(query) {
   if (query.has('results')) {
     return new Set((query.get('results') || '').split(',').filter(value => RESULT_VALUES.has(value)));
   }
-  try {
-    const stored = localStorage.getItem(RESULTS_STORAGE_KEY);
-    if (stored === null) return new Set(DEFAULT_RESULTS);
-    const values = JSON.parse(stored);
-    return new Set(Array.isArray(values) ? values.filter(value => RESULT_VALUES.has(value)) : DEFAULT_RESULTS);
-  } catch {
-    return new Set(DEFAULT_RESULTS);
-  }
+  return new Set(DEFAULT_RESULTS);
 }
 
 function storePreference(key, value) {
@@ -235,7 +229,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     ruleFilter.querySelector('span').textContent = labels.length ? `${labels.join(' / ')} で絞り込み中` : '';
   }
   updateScopedFilters();
-	  storePreference(RESULTS_STORAGE_KEY, JSON.stringify(Array.from(selectedResults)));
 	  cleanerButton.addEventListener('click', openCleanerDialog);
 	  toolbar.querySelector('.recorded-results-organize').addEventListener('click', openRecordedFolderDialog);
 
@@ -697,7 +690,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
 
   filterInputs.forEach(input => input.addEventListener('change', () => {
     selectedResults = new Set(filterInputs.filter(item => item.checked).map(item => item.value));
-    storePreference(RESULTS_STORAGE_KEY, JSON.stringify(Array.from(selectedResults)));
     onResultsFilterChanged();
   }));
   attentionInput.addEventListener('change', () => {

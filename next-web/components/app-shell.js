@@ -61,7 +61,7 @@ function navItem([route, iconName, label]) {
     ? '<span class="badge nav-count-badge" id="recording-count-badge" hidden></span><span class="nav-status-dot" id="recording-status-dot" aria-hidden="true" hidden></span>'
     : '';
   const recordedIndicators = route === 'recorded'
-    ? '<span class="badge nav-count-badge recorded-count-badge" id="recorded-count-badge" title="録画実績 / 未録画" hidden><span class="recorded-count-success"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="recorded-count-missed"></span></span>'
+    ? '<span class="badge nav-count-badge recorded-count-badge" id="recorded-count-badge" hidden><span class="recorded-count-success is-link" data-href="#recorded?results=recorded,deleted,missing"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="recorded-count-missed is-link" data-href="#recorded?results=missed"></span></span>'
     : '';
   const reservationIndicators = route === 'reserves'
     ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span><span class="nav-status-dot" id="reservation-status-dot" aria-hidden="true" hidden></span>'
@@ -602,8 +602,8 @@ export function createAppShell(root) {
   drawerBackdrop.addEventListener('click', () => closeDrawer(true));
   root.querySelector('.mobile-drawer-close').addEventListener('click', () => closeDrawer(true));
   sidebar.addEventListener('click', event => {
-    // A count that names its own list (the series' 要確認) opens that list, not the page's first view.
-    const count = event.target.closest('.nav-count-badge[data-href]');
+    // A count that names its own list (the series' 要確認, the recorded or missed results) opens that list.
+    const count = event.target.closest('.nav-item [data-href]');
     if (count) {
       event.preventDefault();
       window.location.hash = count.dataset.href;
@@ -1232,8 +1232,12 @@ export function createAppShell(root) {
       const recorded = counts?.recorded;
       const missed = counts?.missed;
       const visible = Number.isInteger(recorded) && recorded >= 0 && Number.isInteger(missed) && missed >= 0;
-      badge.querySelector('.recorded-count-success').textContent = visible ? String(recorded) : '';
-      badge.querySelector('.recorded-count-missed').textContent = visible ? String(missed) : '';
+      const success = badge.querySelector('.recorded-count-success');
+      const missedCount = badge.querySelector('.recorded-count-missed');
+      success.textContent = visible ? String(recorded) : '';
+      missedCount.textContent = visible ? String(missed) : '';
+      success.title = visible ? `録画実績 ${recorded}件：録画済み・削除済み・行方不明（クリックで一覧を開く）` : '';
+      missedCount.title = visible ? `未録画・NG ${missed}件（クリックで一覧を開く）` : '';
       badge.hidden = !visible;
       link.setAttribute('aria-label', visible
         ? `録画結果、録画実績${recorded}件、未録画${missed}件`
