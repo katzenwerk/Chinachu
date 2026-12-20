@@ -8,7 +8,7 @@ import { invalidateResources, loadResource } from '../services/api-client.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor-dialog.js';
 import { closeActiveLiveOverlay } from '../services/live-player-adapter.js';
-import { copyProgramTitle, programActionTitle, programSearchUrl } from '../services/program-actions.js';
+import { programActionTitle } from '../services/program-actions.js';
 import { channelDetailText } from '../services/recording-model.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { CONFLICT_DESCRIPTION, ruleAction } from '../services/program-detail-model.js';
@@ -110,10 +110,6 @@ export function createProgramMenu() {
     resolveRule: (item, context) => item.resolveRule(context),
     onAction(action, item) {
       if (action === 'rule') return item.onRule(item.ruleAction);
-      if (action === 'copy-title') return void copyProgramTitle(item.title).catch(error => window.alert(String(error?.message || error)));
-      if (action === 'search-google' || action === 'search-wikipedia') {
-        window.open(programSearchUrl(action === 'search-google' ? 'google' : 'wikipedia', item.title), '_blank', 'noopener');
-      }
     }
   });
 }

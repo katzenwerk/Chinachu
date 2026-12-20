@@ -7,7 +7,7 @@ import { playLibraryFile } from '../services/library-playback.js';
 import { buildMp4DetailModel, buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from '../services/program-detail-model.js';
 import { reserveProgram, setReserveSkip, unreserveProgram } from '../services/timetable-client.js';
 import { openRecordedPlaybackOverlay, openRecordingLiveOverlay, openChasePlaybackOverlay } from '../services/live-player-adapter.js';
-import { copyProgramTitle, programActionItems, programSearchUrl } from '../services/program-actions.js';
+import { copyProgramTitle, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
 import { invalidateResources } from '../services/api-client.js';
 import { subscribeSeriesNotifications, subscribeMatchNotifications, subscribeRecordedNotifications, subscribeRecordingNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
@@ -55,6 +55,27 @@ function searchLink(label, href) {
   link.rel = 'noopener';
   link.textContent = label;
   return link;
+}
+
+// The usual copy icon (the title, the file path); a check shows for a moment once copied.
+function copyButton(value, label, { className = 'program-modal-copy', onCopied = () => {}, onError = () => {} } = {}) {
+  const button = document.createElement('button');
+  button.className = className;
+  button.type = 'button';
+  const show = (icon, text) => {
+    button.innerHTML = `<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-${icon}"></use></svg>`;
+    button.title = text;
+    button.setAttribute('aria-label', text);
+  };
+  show('copy', label);
+  let restore = null;
+  button.addEventListener('click', () => copyProgramTitle(value).then(() => {
+    onCopied();
+    show('check', 'コピーしました');
+    clearTimeout(restore);
+    restore = setTimeout(() => show('copy', label), 1500);
+  }, onError));
+  return button;
 }
 
 function createDescription(model) {
@@ -173,7 +194,7 @@ function seriesDecisionLabel(context, error) {
   return context.episodeConfirmed ? 'TID・EP自動確定' : 'TID自動確定・EP未確定';
 }
 
-function createManagement(model, seriesContext, seriesError, onPlay) {
+function createManagement(model, seriesContext, seriesError, onPlay, copyFeedback = {}) {
   const aside = document.createElement('aside');
   aside.className = 'program-modal-management';
   const heading = document.createElement('h3');
@@ -188,6 +209,12 @@ function createManagement(model, seriesContext, seriesError, onPlay) {
     addFact(facts, '予定時間', model.recordingInfo.plannedDuration);
     addFact(facts, '録画時間', model.recordingInfo.actualDuration);
     addFact(facts, 'ファイルパス', model.recordingInfo.path, 'program-modal-file-path');
+    // A path on the server, for work on a PC: the icon sits by the label, not in the long value.
+    if (model.recordingInfo.path) {
+      const term = facts.lastElementChild.previousElementSibling;
+      term.classList.add('program-modal-fact-with-copy');
+      term.append(copyButton(model.recordingInfo.path, 'ファイルパスをコピー', { className: 'program-modal-copy is-pc-only', ...copyFeedback }));
+    }
     addFact(facts, '関連ルール', model.relatedRule || 'なし');
   } else {
     addFact(facts, '番組状態', model.phase.label);
@@ -721,8 +748,8 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     const previousLogo = logo;
     const article = document.createElement('article');
     const header = document.createElement('header');
-    const headerSignature = JSON.stringify([model.channel, model.dateTime, model.phase, presentation]);
-    header.innerHTML = '<div class="program-modal-channel"><span></span><div><p></p><div class="program-modal-title"><span class="program-modal-status"></span><span class="program-modal-status-reason" hidden></span><div class="program-modal-heading"><h2></h2><small class="program-modal-epg-title" hidden></small></div></div></div></div><button class="guide-close" type="button" aria-label="閉じる">×</button>';
+    const headerSignature = JSON.stringify([model.channel, model.dateTime, model.phase, presentation, model.title]);
+    header.innerHTML = '<div class="program-modal-channel"><span></span><div><p></p><div class="program-modal-title"><span class="program-modal-status"></span><span class="program-modal-status-reason" hidden></span><div class="program-modal-heading"><div class="program-modal-title-line"><h2></h2></div><small class="program-modal-epg-title" hidden></small></div></div></div></div><button class="guide-close" type="button" aria-label="閉じる">×</button>';
     const nextLogo = createChannelLogo({ name: model.channel.name, url: model.channel.logoUrl }, { variant: 'list' });
     header.querySelector('.program-modal-channel > span').replaceWith(nextLogo.element);
     header.querySelector('p').textContent = `${model.channel.name} · ${model.dateTime}`;
@@ -738,6 +765,9 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     epgTitle.hidden = !presentation.epgTitle;
     epgTitle.textContent = presentation.epgTitle || '';
     header.querySelector('.guide-close').addEventListener('click', close);
+    const copyItem = programActionItems({ model }).find(item => item.action === 'copy-title');
+    // Right after the title's last word, where it is looked for.
+    if (copyItem) header.querySelector('h2').after(copyButton(model.title, copyItem.label, { onCopied: () => showFeedback(''), onError: cause => showFeedback(errorText(cause), true) }));
 
     const body = document.createElement('div');
     body.className = 'program-modal-body';
@@ -759,7 +789,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     right.append(thumbnailHost);
     const management = createManagement(model, seriesContext, seriesError, startSeconds => {
       void play(model, startSeconds).catch(error => window.alert(String(error?.message || error)));
-    });
+    }, { onCopied: () => showFeedback(''), onError: cause => showFeedback(errorText(cause), true) });
     const description = createDescription(model);
     right.append(management);
     body.append(description, right);
@@ -815,7 +845,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       const download = document.createElement('a');
       download.className = 'button';
       download.href = model.media.downloadUrl;
-      download.download = libraryFile?.name || '';
+      download.download = model.media.downloadName || '';
       download.textContent = 'ダウンロード';
       primary.append(download);
     }
@@ -883,18 +913,10 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       primary.append(button);
     }
     appendMaintenance();
-    if (programActionItems({ model }).some(item => item.action === 'copy-title')) {
-      const copy = document.createElement('button');
-      copy.className = 'button';
-      copy.type = 'button';
-      copy.textContent = 'タイトルをコピー';
-      copy.addEventListener('click', () => copyProgramTitle(model.title).catch(cause => showFeedback(errorText(cause), true)));
-      search.append(copy);
+    // The same search items as the context menus; copying the title sits by the title.
+    for (const { action, label } of programActionItems({ model, seriesContext }).filter(item => item.group === 'search')) {
+      if (action === 'search-google') search.append(searchLink(label, programSearchUrl(programSearchTitle(model, seriesContext))));
     }
-    search.append(
-      searchLink('Google検索', programSearchUrl('google', model.title)),
-      searchLink('Wikipedia検索', programSearchUrl('wikipedia', model.title))
-    );
     if (model.actions.stopRecording !== null) {
       const stop = document.createElement('button');
       stop.type = 'button';

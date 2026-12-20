@@ -1,6 +1,6 @@
 import { openProgramDetailDialog } from './program-detail-dialog.js';
 import { openRecordedMaintenanceDialog } from './recorded-maintenance-dialog.js';
-import { copyProgramTitle, programActionItems, programSearchUrl } from '../services/program-actions.js';
+import { copyProgramTitle, downloadProgramFile, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
 import { deleteRecordedFromContext, isRecordedDeletionPending } from '../services/recorded-delete-action.js';
 import { seriesEventHref } from '../services/series-event-model.js';
 
@@ -18,8 +18,12 @@ export function runProgramAction(action, target, { onChanged = () => {}, onMp4Se
     copyProgramTitle(title).catch(onError);
     return true;
   }
-  if (action === 'search-google' || action === 'search-wikipedia') {
-    window.open(programSearchUrl(action === 'search-google' ? 'google' : 'wikipedia', title), '_blank', 'noopener');
+  if (action === 'download') {
+    downloadProgramFile(model?.media);
+    return true;
+  }
+  if (action === 'search-google') {
+    window.open(programSearchUrl(programSearchTitle(model, seriesContext)), '_blank', 'noopener');
     return true;
   }
   if (action.startsWith('series-') && mp4) {

@@ -27,11 +27,12 @@ async function requestFile(range, options = {}) {
 	response.setHeader = (name, value) => { headers[name.toLowerCase()] = String(value); };
 	response.head = value => { status = value; };
 	response.error = value => { status = value; response.end(); };
-	const program = { id: 'fixture', recorded: '/fixture.m2ts', start: 1760194800000, end: 1760196600000, seconds: 1800, channel: { id: 'channel-a' } };
+	const program = { id: 'fixture', recorded: '/架空 番組(1).ts', start: 1760194800000, end: 1760196600000, seconds: 1800, channel: { id: 'channel-a' } };
 	const matchItems = options.match || [{ key: 'channel-a|1760194800000|1800', recordingResult: program }];
 	const context = {
 		request: { method: 'GET', type: 'm2ts', param: { id: 'fixture' }, headers: { range, ...options.headers } },
 		response,
+		path,
 		data: { recorded: options.fallback ? [] : [program], reserves: [], schedule: [], status: { feature: { filer: true } } },
 		define: { MATCH_DATA_FILE: '/match.json', RESERVES2_DATA_FILE: '/reserves2.json' },
 		chinachu: { getProgramById: () => options.fallback ? null : program },
@@ -303,7 +304,9 @@ it('normal downloads and ignored Range forms preserve attachment and file conten
 		const result = await requestFile(range);
 		assert.equal(result.status, 200);
 		assert.equal(result.headers['content-range'], undefined);
-		assert.equal(result.headers['content-disposition'], 'attachment; filename="fixture.m2ts"');
+		// The file's own name for saving, with the ID name for clients that read only filename.
+		assert.equal(result.headers['content-disposition'],
+			"attachment; filename=\"fixture.m2ts\"; filename*=UTF-8''%E6%9E%B6%E7%A9%BA%20%E7%95%AA%E7%B5%84%281%29.ts");
 		assert.deepEqual(result.body, bytes);
 	}
 	assert.equal((await requestFile('bytes=0-1', { headers: { 'if-range': '"unknown"' } })).status, 200);

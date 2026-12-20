@@ -234,7 +234,11 @@ async function deleteRecordedProgram(id) {
 					response.setHeader('content-range', 'bytes ' + start + '-' + end + '/' + fstat.size);
 				}
 				response.setHeader('content-length', end - start + 1);
-				response.setHeader('content-disposition', 'attachment; filename="' + program.id + '.m2ts"');
+				// The ID name stays for clients that only read filename; filename* carries the file's own
+				// name (as the settings named the recording, or as renamed), so several downloads keep apart.
+				var downloadName = encodeURIComponent(path.basename(program.recorded))
+					.replace(/['()*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); });
+				response.setHeader('content-disposition', 'attachment; filename="' + program.id + '.m2ts"; filename*=UTF-8\'\'' + downloadName);
 				response.head(status);
 				if (fstat.size === 0) return response.end();
 

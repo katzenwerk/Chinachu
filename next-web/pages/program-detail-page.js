@@ -417,7 +417,7 @@ function renderMedia(model) {
     const download = document.createElement('a');
     download.className = 'button';
     download.href = model.media.downloadUrl;
-    download.download = '';
+    download.download = model.media.downloadName || '';
     download.textContent = 'ダウンロード';
     actions.append(download);
   }

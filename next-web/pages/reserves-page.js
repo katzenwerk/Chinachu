@@ -346,7 +346,6 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
   });
 
 
-  const showContextError = error => window.alert(`操作できませんでした: ${String(error?.message || error)}`);
 
   function resolveContextRule(item, context) {
     // 古いruleIdやタイトルの曖昧一致から編集するルールを推測しない。
@@ -392,20 +391,6 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     ruleDialog = editor;
   }
 
-  async function copyContextTitle(title) {
-    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(title);
-    const field = document.createElement('textarea');
-    field.value = title;
-    field.setAttribute('readonly', '');
-    field.style.position = 'fixed';
-    field.style.opacity = '0';
-    document.body.append(field);
-    field.select();
-    const copied = document.execCommand('copy');
-    field.remove();
-    if (!copied) throw new Error('クリップボードへのコピーに失敗しました');
-  }
-
   function applyContextFilter(action, item) {
     const program = item?.program;
     if (action === 'filter-title') {
@@ -445,14 +430,6 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     onAction(action, item) {
       if (!isActive()) return;
       if (action.startsWith('filter-')) return applyContextFilter(action, item);
-      if (action === 'copy-title') return void copyContextTitle(item.title).catch(showContextError);
-      if (action === 'search-google' || action === 'search-wikipedia') {
-        const url = action === 'search-google'
-          ? `https://www.google.com/search?q=${encodeURIComponent(item.title)}`
-          : `https://ja.wikipedia.org/wiki/${encodeURIComponent(item.title)}`;
-        window.open(url, '_blank', 'noopener');
-        return;
-      }
       if (action === 'rule') {
         if (item.ruleAction?.mode === 'unavailable') {
           openProgramDetailDialog({ id: item.id, onChanged: () => requestRefresh(true) });

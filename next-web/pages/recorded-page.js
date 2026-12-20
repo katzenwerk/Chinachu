@@ -662,17 +662,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         }).catch(showContextError);
         return;
       }
-      if (action === 'download') {
-        // 通常の詳細画面と同じ録画ファイルAPI。HDDアクセスは利用者の操作時だけ。
-        const link = document.createElement('a');
-        link.href = `/api/recorded/${encodeURIComponent(item.recordedId)}/file.m2ts`;
-        link.download = '';
-        link.hidden = true;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        return;
-      }
       runProgramAction(action, item, { onChanged: requestDynamicRefresh, onError: showContextError });
     }
   });

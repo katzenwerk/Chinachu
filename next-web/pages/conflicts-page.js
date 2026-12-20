@@ -7,7 +7,7 @@ import { reservationTags } from '../services/reservation-model.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { bindContextMenu } from '../components/action-context-menu.js';
-import { loadProgramActionContext, copyProgramTitle, programActionTitle, programSearchUrl } from '../services/program-actions.js';
+import { loadProgramActionContext, programActionTitle } from '../services/program-actions.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { seriesEventHref } from '../services/series-event-model.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
@@ -731,11 +731,6 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
       if (action === 'play') {
         void openRecordedPlaybackOverlay({ playable: true, recordedId: item.recordedId,
           title: item.fullTitle || item.title }).catch(menuError);
-      } else if (action === 'download') {
-        const anchor = document.createElement('a');
-        anchor.href = `/api/recorded/${encodeURIComponent(item.recordedId)}/file.m2ts`;
-        anchor.download = ''; anchor.hidden = true;
-        document.body.append(anchor); anchor.click(); anchor.remove();
       } else if (action === 'series-view') {
         const href = seriesEventHref(item.seriesContext);
         if (href) location.hash = href;
@@ -748,10 +743,6 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
         if (action === 'filter-channel' && item.channel?.id) params.set('channelId', item.channel.id);
         if (action === 'filter-rule' && item.ruleUid) params.set('ruleUid', item.ruleUid);
         location.hash = `#recorded${params.size ? '?' + params : ''}`;
-      } else if (action === 'copy-title') {
-        void copyProgramTitle(item.fullTitle || item.title).catch(menuError);
-      } else if (action === 'search-google' || action === 'search-wikipedia') {
-        window.open(programSearchUrl(action === 'search-google' ? 'google' : 'wikipedia', item.fullTitle || item.title), '_blank', 'noopener');
       }
     }
   });

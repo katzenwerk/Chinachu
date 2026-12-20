@@ -75,7 +75,7 @@ function reservationFilters(item) {
 /**
  * item: { id, title, program, seriesContext, refresh }. After opening, item.actionContext
  * holds { detail, model, seriesContext } and item.ruleAction the rule action resolveRule chose.
- * onAction receives rule, copy-title, search-* and filter-* actions.
+ * onAction receives rule and filter-* actions.
  */
 export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilter = false }) {
   async function prepareItem(item) {
@@ -124,17 +124,7 @@ export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilt
       if (action === 'play') {
         return void openRecordedPlaybackOverlay({ playable: true, recordedId: model.media.recordedId, title: model.title }).catch(fail);
       }
-      if (action === 'download') {
-        const anchor = document.createElement('a');
-        anchor.href = model.media.downloadUrl;
-        anchor.download = '';
-        anchor.hidden = true;
-        document.body.append(anchor);
-        anchor.click();
-        anchor.remove();
-        return;
-      }
-      if (action === 'rule' || action.startsWith('filter-') || action === 'copy-title' || action.startsWith('search-')) {
+      if (action === 'rule' || action.startsWith('filter-')) {
         return onAction(action, item);
       }
       runProgramAction(action, { ...target, recordedId: target.recordedId ?? item.id }, { onChanged: item.refresh, onError: fail });

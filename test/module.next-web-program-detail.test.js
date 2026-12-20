@@ -504,7 +504,11 @@ test('common programme detail maps reservation, rule and recorded actions withou
 	const { buildProgramDetailModel, seriesCorrectionActions } = await import('../next-web/services/program-detail-model.js');
 	const localActions = seriesCorrectionActions({ event: { key: 'local-fixture' }, seriesId: 'local:' + 'a'.repeat(24), manual: true, tidConfirmed: false });
 	assert.deepStrictEqual(localActions.map(item => item.action), ['series-change', 'series-remove']);
-	assert.ok(seriesCorrectionActions({ event: { key: 'tid-fixture' }, seriesId: 'syobocal:1', tidConfirmed: true }).some(item => item.action === 'series-episode'));
+	// The correction dialog holds both the series and the episode, so there is one item.
+	assert.deepStrictEqual(seriesCorrectionActions({ event: { key: 'tid-fixture' }, seriesId: 'syobocal:1', tidConfirmed: true })
+		.map(item => [item.action, item.label]), [['series-change', 'シリーズ・話数を修正']]);
+	assert.deepStrictEqual(seriesCorrectionActions({ event: { key: 'unlinked-fixture' }, seriesId: null })
+		.map(item => [item.action, item.label]), [['series-change', 'シリーズに紐づけ']]);
 	// A conflicting live candidate must not override resolved history.
 	const { loadProgramDetail } = await import('../next-web/services/program-detail-client.js');
 	const { invalidateResources } = await import('../next-web/services/api-client.js');

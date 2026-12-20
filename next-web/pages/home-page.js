@@ -823,34 +823,10 @@ export function renderHomePage(container, options = {}) {
     ruleDialog = editor;
   }
 
-  async function copyTitle(title) {
-    if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(title);
-    const input = document.createElement('textarea');
-    input.value = title;
-    input.setAttribute('readonly', '');
-    input.style.position = 'fixed';
-    input.style.opacity = '0';
-    document.body.append(input);
-    input.select();
-    const copied = document.execCommand('copy');
-    input.remove();
-    if (!copied) throw new Error('クリップボードへのコピーに失敗しました');
-  }
-
-  function searchWeb(action, title) {
-    if (!title) return;
-    const url = action === 'search-google'
-      ? `https://www.google.com/search?q=${encodeURIComponent(title)}`
-      : `https://ja.wikipedia.org/wiki/${encodeURIComponent(title)}`;
-    window.open(url, '_blank', 'noopener');
-  }
-
   const homeProgramMenu = createHomeProgramContextMenu({
     resolveRule: resolveHomeRule,
     onAction(action, item) {
       if (!isActive()) return;
-      if (action === 'copy-title') return void copyTitle(item.title).catch(showActionError);
-      if (action === 'search-google' || action === 'search-wikipedia') return searchWeb(action, item.title);
       if (action === 'rule') {
         if (item.ruleAction?.mode === 'unavailable') return openDetail(item.id, null, null, item.refresh);
         return openHomeRuleEditor(item);
@@ -875,12 +851,6 @@ export function renderHomePage(container, options = {}) {
         if (href) window.location.hash = href;
         return;
       }
-      if (action === 'copy-title') {
-        return void copyTitle(String(item.fullTitle || item.title || '').trim()).catch(showActionError);
-      }
-      if (action === 'search-google' || action === 'search-wikipedia') {
-        return searchWeb(action, String(item.title || item.fullTitle || ''));
-      }
       if (['detail', 'rule', 'series-change', 'series-episode', 'series-remove'].includes(action)) {
         return openDetail(item.recordedId || null, item.key || null,
           action === 'detail' ? null : action, item.refresh);
@@ -891,15 +861,6 @@ export function renderHomePage(container, options = {}) {
           playable: true, recordedId: item.recordedId, category: item.category,
           title: item.fullTitle || item.title || 'タイトル未取得'
         }).catch(showActionError);
-      }
-      if (action === 'download') {
-        const link = document.createElement('a');
-        link.href = `/api/recorded/${encodeURIComponent(item.recordedId)}/file.m2ts`;
-        link.download = '';
-        link.hidden = true;
-        document.body.append(link);
-        link.click();
-        link.remove();
       }
     }
   });

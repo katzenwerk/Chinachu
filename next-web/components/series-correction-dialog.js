@@ -644,7 +644,7 @@ export function openMp4SeriesCorrection({ file, series, episode, focusEpisode, o
   dialog.className = 'series-correction-dialog';
   const form = document.createElement('form');
   const heading = document.createElement('h2');
-  heading.textContent = !series ? 'シリーズに紐づけ' : focusEpisode ? '話数を修正' : 'シリーズを変更';
+  heading.textContent = !series ? 'シリーズに紐づけ' : 'シリーズ・話数を修正';
   const target = document.createElement('p');
   target.className = 'series-correction-target';
   target.textContent = file.name;

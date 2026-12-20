@@ -16,7 +16,8 @@ function recordedFilters(item) {
 /**
  * item: a recorded result ({ recordedId, key, title, fullTitle, channel, ruleUid, seriesContext,
  * hideFilter }). prepareItem may add to it first. The menu reads the recording's details for
- * the action list unless prepareItem supplied model. Delete and maintenance run here; onAction
+ * the action list unless prepareItem supplied model. Delete, maintenance, download, copying the
+ * title and searching run here; onAction
  * receives every other action with the prepared item.
  */
 export function createRecordedContextMenu({ onAction, prepareItem }) {
@@ -37,7 +38,7 @@ export function createRecordedContextMenu({ onAction, prepareItem }) {
     },
     itemsFor: item => programMenuItems(item, { filters: item.hideFilter ? null : recordedFilters(item) }),
     onAction(action, item) {
-      if (action === 'delete' || action === 'maintenance') {
+      if (['delete', 'maintenance', 'download', 'copy-title', 'search-google'].includes(action)) {
         runProgramAction(action, item, { onChanged: item.refresh, onError: error => window.alert(String(error?.message || error)) });
         return;
       }

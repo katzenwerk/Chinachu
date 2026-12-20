@@ -1279,16 +1279,6 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     onAction: handleSeriesAction
   });
   const showMenuError = error => window.alert(String(error?.message || error));
-  function copyEventTitle(title) {
-    if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(title).catch(showMenuError);
-    else window.prompt('タイトルをコピー', title);
-  }
-  function searchEventTitle(action, title) {
-    const url = action === 'search-google'
-      ? `https://www.google.com/search?q=${encodeURIComponent(title)}`
-      : `https://ja.wikipedia.org/wiki/${encodeURIComponent(title)}`;
-    window.open(url, '_blank', 'noopener');
-  }
   let detailRequest = 0;
   async function openMp4Detail(item) {
     const { file } = item;
@@ -1336,14 +1326,6 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         void openRecordedPlaybackOverlay({ playable: true, recordedId: item.recordedId,
           title: item.fullTitle || item.title || 'タイトル未取得',
           startSeconds: episodePlaybackStart(item.seriesContext, item) }).catch(showMenuError);
-      } else if (action === 'download') {
-        const anchor = document.createElement('a');
-        anchor.href = `/api/recorded/${encodeURIComponent(item.recordedId)}/file.m2ts`;
-        anchor.download = '';
-        anchor.hidden = true;
-        document.body.append(anchor);
-        anchor.click();
-        anchor.remove();
       } else {
         runProgramAction(action, item, { onChanged: () => scheduleRefresh(0), onError: showMenuError,
           onSeriesAction: (seriesAction, context) => handleSeriesAction(seriesAction, context) });
@@ -1354,9 +1336,6 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     onAction(action, item) {
       if (action === 'rule') openProgramDetailDialog({ id: item.id, initialAction: 'rule',
         onChanged: () => scheduleRefresh(0) });
-      else if (action === 'copy-title') copyEventTitle(item.title || '');
-      else if (action === 'search-google' || action === 'search-wikipedia')
-        searchEventTitle(action, item.title || '');
     }
   });
   const refreshFromMenu = () => scheduleRefresh(0);

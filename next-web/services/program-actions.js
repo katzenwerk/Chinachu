@@ -47,14 +47,55 @@ export async function copyProgramTitle(title) {
   input.select();
   const copied = document.execCommand('copy');
   input.remove();
-  if (!copied) throw new Error('copy failed');
+  if (!copied) throw new Error('クリップボードへコピーできませんでした。');
 }
 
-export function programSearchUrl(provider, title) {
-  const query = encodeURIComponent(validTitle(title));
-  if (provider === 'google') return `https://www.google.com/search?q=${query}`;
-  if (provider === 'wikipedia') return `https://ja.wikipedia.org/w/index.php?search=${query}`;
-  throw new Error(`Unsupported program search provider: ${provider}`);
+// Broadcast notes around a title: [字], ＜字幕＞, 【独占】 and the like. Only a leading 【】 is a note;
+// a trailing one often holds what is searched for (an artist on a music programme).
+const LEADING_NOTE = /^(?:【[^】]*】|[＜<][^＞>]*[＞>]|[［\[][^］\]]*[］\]])\s*/u;
+const TRAILING_NOTE = /\s*(?:[＜<][^＞>]*[＞>]|[［\[][^］\]]*[］\]])$/u;
+
+function stripNotes(value) {
+  let title = value.trim();
+  for (let previous = null; previous !== title;) {
+    previous = title;
+    const stripped = title.replace(LEADING_NOTE, '').replace(TRAILING_NOTE, '').trim();
+    if (stripped) title = stripped;
+  }
+  return title;
+}
+
+/** The words to search a programme by: its series' title when linked, else its title without broadcast notes. */
+export function programSearchTitle(model, seriesContext = null) {
+  const series = seriesContext?.seriesId && seriesContext.seriesTitle !== '作品名未取得' ? seriesContext.seriesTitle : model?.seriesTitle;
+  if (typeof series === 'string' && series.trim()) return series.trim();
+  const original = String(model?.shortTitle || model?.title || '');
+  let title = stripNotes(original.replace(/[\u{1F100}-\u{1F2FF}\uE000-\uF8FF]/gu, ''));
+  // ▽ ▼ ◆ ◇ start the episode's contents; a short part before one is a genre mark (韓◆).
+  const parts = title.split(/[▽▼◆◇]/u).map(part => part.trim());
+  while (parts.length > 1 && parts[0].length <= 2) parts.shift();
+  if (parts[0]) title = stripNotes(parts[0]);
+  title = title.replace(/\s+(?:#\s*\d|第\s*\d+\s*話).*$/u, '')
+    .replace(/[（(](?:字幕|吹替|日本語吹替|二か国語)(?:版|スーパー)?[）)]$/u, '')
+    .replace(/\s+出演[：:].*$/u, '')
+    .replace(/\s+/gu, ' ').trim();
+  return validTitle(title || original);
+}
+
+/** Downloads a recording or MP4 (media from the detail model). A recording's name comes from the server. */
+export function downloadProgramFile(media) {
+  if (!media?.downloadUrl) return;
+  const anchor = document.createElement('a');
+  anchor.href = media.downloadUrl;
+  anchor.download = media.downloadName || '';
+  anchor.hidden = true;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+export function programSearchUrl(title) {
+  return `https://www.google.com/search?q=${encodeURIComponent(validTitle(title))}`;
 }
 
 // One list of what can be done with a programme, recording or library MP4, built from the
@@ -66,9 +107,9 @@ export const PROGRAM_ACTION_GROUPS = ['primary', 'manage', 'series', 'search', '
 const ACTION_LABELS = {
   live: 'LIVE視聴', chase: '追っかけ再生', play: '再生', download: 'ダウンロード',
   rule: 'ルール', maintenance: 'メンテナンス',
-  'series-view': 'シリーズを見る', 'series-change': 'シリーズを変更', 'series-link': 'シリーズに紐づけ',
+  'series-view': 'シリーズを見る', 'series-change': 'シリーズ・話数を修正', 'series-link': 'シリーズに紐づけ',
   'series-episode': '話数を修正', 'series-remove': '手動指定を解除',
-  'copy-title': 'タイトルをコピー', 'search-google': 'Google検索', 'search-wikipedia': 'Wikipedia検索',
+  'copy-title': 'タイトルをコピー', 'search-google': 'Google検索',
   stop: '録画中止', delete: '削除…'
 };
 
@@ -106,7 +147,6 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
     if (Number.isSafeInteger(mp4.manualGeneration)) {
       if (mp4.series) add('series-view', 'series');
       add('series-change', 'series', mp4.series ? {} : { label: programActionLabel('series-link') });
-      if (mp4.series) add('series-episode', 'series');
       if (mp4.file?.linkSource === 'manual') add('series-remove', 'series');
     }
   } else {
@@ -117,7 +157,6 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
   if (typeof model?.title === 'string' && model.title.trim()) {
     add('copy-title', 'search');
     add('search-google', 'search');
-    add('search-wikipedia', 'search');
   }
 
   if (actions.stopRecording) add('stop', 'danger', { disabled: actions.stopRecording.requested === true });

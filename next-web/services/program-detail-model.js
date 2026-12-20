@@ -18,9 +18,10 @@ export function reservationActionLabel(action) {
 
 export function seriesCorrectionActions(context) {
   if (!context?.event?.key) return [];
+  // One item: the correction dialog holds both the series and the episode.
+  const label = !context.seriesId ? 'シリーズに紐づけ' : context.seriesId.startsWith('local:') ? 'シリーズを変更' : 'シリーズ・話数を修正';
   return [
-    { action: 'series-change', label: context.tidConfirmed || context.seriesId?.startsWith('local:') ? 'シリーズを変更' : 'シリーズに紐づけ' },
-    ...(!context.seriesId?.startsWith('local:') ? [{ action: 'series-episode', label: '話数を修正' }] : []),
+    { action: 'series-change', label },
     ...(context.manual === true ? [{ action: 'series-remove', label: '手動指定を解除' }] : [])
   ];
 }
@@ -248,7 +249,7 @@ export function buildMp4DetailModel(file, context = null) {
     ],
     actions: { stopRecording: null },
     media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: file.thumbnailUrl,
-      downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4' }
+      downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4', downloadName: file.name || '' }
   };
 }
 

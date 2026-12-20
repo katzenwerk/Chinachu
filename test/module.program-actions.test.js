@@ -15,7 +15,7 @@ test('a recording lists what its detail dialog offers, in group order', async ()
   const seriesContext = { seriesId: 'syobocal:1', tidConfirmed: true, manual: true, event: { key: 'e1' } };
   const items = programActionItems({ model, seriesContext });
   assert.deepEqual(names(items), ['play', 'download', 'rule', 'maintenance', 'series-view', 'series-change',
-    'series-episode', 'series-remove', 'copy-title', 'search-google', 'search-wikipedia', 'delete']);
+    'series-remove', 'copy-title', 'search-google', 'delete']);
   assert.equal(items.find(item => item.action === 'delete').danger, true);
   assert.equal(items.find(item => item.action === 'rule').title, 'ルール #2');
 });
@@ -27,10 +27,29 @@ test('an unlinked MP4 offers linking; a manual one also offers removal', async (
   assert.deepEqual(names(unlinked.filter(item => item.group === 'series')), ['series-change']);
   assert.equal(unlinked.find(item => item.action === 'series-change').label, 'シリーズに紐づけ');
   const manual = programActionItems({ model, mp4: { file: { linkSource: 'manual' }, series: { id: 's' }, manualGeneration: 3 } });
-  assert.deepEqual(names(manual.filter(item => item.group === 'series')), ['series-view', 'series-change', 'series-episode', 'series-remove']);
+  assert.deepEqual(names(manual.filter(item => item.group === 'series')), ['series-view', 'series-change', 'series-remove']);
+  assert.equal(manual.find(item => item.action === 'series-change').label, 'シリーズ・話数を修正');
   // Without the series worker only the file and the title remain.
   assert.deepEqual(names(programActionItems({ model, mp4: { file: {} } })),
-    ['play', 'download', 'copy-title', 'search-google', 'search-wikipedia']);
+    ['play', 'download', 'copy-title', 'search-google']);
+});
+
+test('search uses the linked series title, else the title without broadcast notes', async () => {
+  const { programSearchTitle, programSearchUrl } = await load();
+  const search = (title, shortTitle = null) => programSearchTitle({ title, shortTitle });
+  assert.equal(search('架空の物語 #11 🈑', '架空の物語'), '架空の物語');
+  assert.equal(search('【独占】【連日放送】架空の紀行：南の島'), '架空の紀行：南の島');
+  assert.equal(search('［初］韓◆架空の恋［字］'), '架空の恋');
+  assert.equal(search('架空ヒッツ▼出演者 他'), '架空ヒッツ');
+  assert.equal(search('＜土曜サスペンス＞架空の事件簿（字幕版）'), '架空の事件簿');
+  assert.equal(search('🅊架空刑事3 出演：誰か'), '架空刑事3');
+  // A trailing 【】 often names what is searched for, and 「」 or ☆ belong to titles.
+  assert.equal(search('Artist Clip【架空バンド】'), 'Artist Clip【架空バンド】');
+  assert.equal(search('映画「架空☆の旅」'), '映画「架空☆の旅」');
+  assert.equal(search('【告知】'), '【告知】');
+  assert.equal(programSearchTitle({ title: 'x #1' }, { seriesId: 'syobocal:1', seriesTitle: '架空の作品' }), '架空の作品');
+  assert.equal(programSearchTitle({ title: 'x', seriesTitle: '架空MP4作品' }), '架空MP4作品');
+  assert.equal(programSearchUrl('架空 作品'), 'https://www.google.com/search?q=%E6%9E%B6%E7%A9%BA%20%E4%BD%9C%E5%93%81');
 });
 
 test('reservation and stop items come from the same model for the menus that follow', async () => {
