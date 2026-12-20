@@ -163,7 +163,7 @@ button.program-modal-thumbnail.is-empty span { top: 50%; left: 50%; transform: t
 .program-modal-title-line h2 { display: inline; }
 /* Sized to the title (22px): the icon about as tall as its letters' line. */
 .program-modal-title-line .program-modal-copy { position: relative; top: -5px; width: 34px; height: 34px; margin-left: 4px; }
-.program-modal-title-line .program-modal-copy .icon { width: 26px; height: 26px; }
+.program-modal-title-line .program-modal-copy .icon { width: 21px; height: 21px; }
 /* The path is a Linux path on the server; copying it is for a PC. */
 @media (hover: none) { .program-modal-copy.is-pc-only { display: none; } }
 .program-modal-file-path { font-family: ui-monospace,SFMono-Regular,Consolas,monospace; font-size: 11px; word-break: break-all; }
