@@ -1,4 +1,9 @@
 (function() {
+	function readSmart() {
+		try { return diskSmartState.read(define.REPOSITORY_ROOT); }
+		catch (e) { return []; }
+	}
+
 	switch (request.method) {
 		case 'GET':
 			var storageThresholds = storageLow.resolveStorageThresholds(config);
@@ -100,7 +105,9 @@
 				recorded: null,
 				size: defaultStorage.total === undefined ? null : defaultStorage.total,
 				used: defaultStorage.used === undefined ? null : defaultStorage.used,
-				avail: defaultStorage.available === undefined ? null : defaultStorage.available
+				avail: defaultStorage.available === undefined ? null : defaultStorage.available,
+				// Disks smartd warned about (tools/smartd-notify.js); a WUI started before this knows none.
+				smart: typeof diskSmartState === 'undefined' ? [] : readSmart()
 			};
 
 			response.head(200);
@@ -108,6 +115,14 @@
 			return;
 
 		case 'POST':
+			if (/^\/api\/storage\/smart\.json(?:\?|$)/.test(request.url)) {
+				var device = request.query && request.query.device;
+				var marked = typeof diskSmartState !== 'undefined' && typeof device === 'string' &&
+					diskSmartState.acknowledge(define.REPOSITORY_ROOT, device);
+				response.head(marked ? 200 : 404);
+				response.end(JSON.stringify(marked ? { ok: true } : { error: 'not_found', message: 'このディスクの記録はありません。' }));
+				return;
+			}
 			var refreshRequest = request.query || {};
 			storageRefreshIpc.request({
 				socketPath: define.STORAGE_REFRESH_SOCKET,

@@ -437,4 +437,19 @@ describe('notification behavior contracts', function() {
 		assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), '{invalid');
 	});
 
+	it('keeps a disk warning until it is seen, and shows it again when smartd warns again', function() {
+		const diskSmartState = require('../lib/disk-smart-state');
+		fs.mkdirSync(path.join(temporaryDir, 'data'));
+		const warning = { device: '/dev/sdz [SAT]', failType: 'CurrentPendingSector', label: '読み取れないセクタがある', destinations: ['./recorded/'] };
+		diskSmartState.record(temporaryDir, warning, 1000);
+		diskSmartState.record(temporaryDir, { ...warning, device: '/dev/sdy' }, 1500);
+		assert.strictEqual(diskSmartState.acknowledge(temporaryDir, '/dev/sdz [SAT]', 2000), true);
+		assert.strictEqual(diskSmartState.acknowledge(temporaryDir, '/dev/none', 2000), false);
+		assert.strictEqual(diskSmartState.read(temporaryDir).find(entry => entry.device === '/dev/sdz [SAT]').seenAt, 2000);
+		diskSmartState.record(temporaryDir, warning, 3000);
+		const [latest, other] = diskSmartState.read(temporaryDir);
+		assert.deepStrictEqual([latest.device, latest.firstAt, latest.lastAt, latest.count, latest.seenAt], ['/dev/sdz [SAT]', 1000, 3000, 2, null]);
+		assert.strictEqual(other.device, '/dev/sdy');
+	});
+
 });

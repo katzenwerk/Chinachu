@@ -8,7 +8,7 @@ import { ruleAction } from '../services/program-detail-model.js';
 import { buildNextReservationTimelineView, nextReservationDisplayBoundaryDelay } from '../services/reservation-model.js';
 import { subscribeMatchNotifications, subscribeReservationNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 import { subscribeStorageData } from '../services/storage-store.js';
-import { buildStorageWarnings, buildHomeStorageWarning } from '../services/storage-model.js';
+import { buildSmartWarnings, buildStorageWarnings, buildHomeStorageWarning } from '../services/storage-model.js';
 import { mountRecordingList } from '../components/recording-list.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createChannelLogo } from '../components/channel-logo.js';
@@ -876,32 +876,36 @@ export function renderHomePage(container, options = {}) {
   const unsubscribeStorageSafety = subscribeStorageData(state => {
     if (!active || !page.isConnected || state.data === null) return;
     updateCapacityWarning(buildHomeStorageWarning(state.data, state.status === 'error'));
-    const issues = buildStorageWarnings(state.data).filter(issue =>
-      issue.code === 'system-filesystem' || issue.code === 'storage-safety-unknown'
-    );
-    if (issues.length === 0) {
-      storageSafetyHost.replaceChildren();
-      return;
-    }
-    const alert = document.createElement('section');
-    alert.className = 'home-storage-safety-alert';
-    alert.setAttribute('role', 'alert');
-    const body = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = '録画先エラー：録画を禁止しています';
-    const list = document.createElement('ul');
-    issues.forEach(issue => {
-      const item = document.createElement('li');
-      const target = issue.path ? `${issue.name}（${issue.path}）` : issue.name;
-      item.textContent = `${target}：${issue.detail}`;
-      list.append(item);
-    });
-    const link = document.createElement('a');
-    link.href = '#storage';
-    link.textContent = 'Storageを確認';
-    body.append(title, list);
-    alert.append(body, link);
-    storageSafetyHost.replaceChildren(alert);
+    const warnings = buildStorageWarnings(state.data);
+    const safety = warnings.filter(issue => issue.code === 'system-filesystem' || issue.code === 'storage-safety-unknown');
+    const smart = buildSmartWarnings(state.data).filter(warning => !warning.seen);
+    const alert = (heading, lines) => {
+      const section = document.createElement('section');
+      section.className = 'home-storage-safety-alert';
+      section.setAttribute('role', 'alert');
+      const body = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = heading;
+      const list = document.createElement('ul');
+      lines.forEach(line => {
+        const item = document.createElement('li');
+        item.textContent = line;
+        list.append(item);
+      });
+      const link = document.createElement('a');
+      link.href = '#storage';
+      link.textContent = 'Storageを確認';
+      body.append(title, list);
+      section.append(body, link);
+      return section;
+    };
+    storageSafetyHost.replaceChildren(...[
+      safety.length && alert('録画先エラー：録画を禁止しています',
+        safety.map(issue => `${issue.path ? `${issue.name}（${issue.path}）` : issue.name}：${issue.detail}`)),
+      // smartd's warnings stay until marked as seen on the storage page.
+      smart.length && alert('ディスクの異常を検知しました（SMART）', smart.map(warning =>
+        `${warning.destinations.length ? `${warning.destinations.join('・')}（${warning.disk}）` : warning.disk}：${warning.label}　${warning.lastAt}`))
+    ].filter(Boolean));
   });
   const customizeStatus = headerSettings.querySelector('.home-layout-customize-status');
   const customizeReset = headerSettings.querySelector('.home-layout-customize-reset');

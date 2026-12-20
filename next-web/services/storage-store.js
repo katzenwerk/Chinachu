@@ -65,6 +65,19 @@ export function retryStorageData() {
   return requestRefresh(true);
 }
 
+/** Marks a disk's SMART warning as seen; it stays in the storage page's history. */
+export async function acknowledgeSmartWarning(device) {
+  const response = await fetch('/api/storage/smart.json', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ device })
+  });
+  let result = null;
+  try { result = await response.json(); } catch (_) {}
+  if (!response.ok) throw new Error(result?.message || `確認済みにできませんでした（HTTP ${response.status}）`);
+  await requestRefresh(true);
+}
+
 export async function refreshStorageCapacity(storageId) {
   const response = await fetch('/api/storage/refresh.json', {
     method: 'POST',

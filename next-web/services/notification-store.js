@@ -2,7 +2,7 @@ import { invalidateResources, loadResource } from './api-client.js';
 import { subscribeEventNotifications, subscribeRecordedNotifications, subscribeReservationNotifications } from './realtime-client.js';
 import { subscribeRecordingData } from './recording-store.js';
 import { buildStorageWarnings } from './storage-model.js';
-import { subscribeStorageData } from './storage-store.js';
+import { retryStorageData, subscribeStorageData } from './storage-store.js';
 import { subscribeBroadcastClock } from './broadcast-clock-store.js';
 import { loadRecordedThumbnailStatus, notifyRecordedThumbnailReady, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
 import { programDetailUrl } from './program-detail-client.js';
@@ -312,12 +312,23 @@ const EVENT_NOTICES = {
   failure: ['録画に失敗しました', 'error'],
   missed: ['未録画を検出しました', 'error'],
   abort: ['録画を中止しました', 'warning'],
-  analysis: ['録画に異常の疑いがあります', 'warning']
+  analysis: ['録画に異常の疑いがあります', 'warning'],
+  disk: ['ディスクの異常を検知しました', 'error']
 };
 
 function announceEvent(entry) {
-  const [heading, level] = EVENT_NOTICES[entry.missed ? 'missed' : entry.event] || [];
+  let [heading, level] = EVENT_NOTICES[entry.missed ? 'missed' : entry.event] || [];
   if (!heading) return;
+  if (entry.event === 'disk') {
+    // smartd's lines: 内容, ディスク, 録画先. A test only shows the route reaches here.
+    const lines = String(entry.detail || '').split('\n').map(line => line.replace(/^[^:：]+[:：]\s*/u, ''));
+    const test = String(entry.detail || '').startsWith('内容: テスト');
+    if (test) [heading, level] = ['smartd のテスト通知を受け取りました', 'activity'];
+    pushActivity('disk-smart', `${heading}：${lines[1] || ''}`, '#storage', `${heading}：${lines[1] || ''}`,
+      { level, toastObject: { heading, title: lines[0] || '', subtitle: lines.slice(1).join('　'), href: '#storage' } });
+    if (!test) retryStorageData();
+    return;
+  }
   const title = String(entry.title || 'タイトル未取得');
   // TS analysis says what it found; the others name the channel.
   const subtitle = entry.event === 'analysis'

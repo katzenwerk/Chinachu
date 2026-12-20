@@ -199,7 +199,7 @@ function smartGuide(chinachuRoot) {
   const header = document.createElement('header');
   const heading = document.createElement('h2'); heading.textContent = 'ディスクの異常（SMART）について';
   const lead = document.createElement('p');
-  lead.textContent = 'ディスクの劣化や故障の兆しを smartmontools の smartd が見つけたときに、上の経路で「ディスクの異常」として通知します。録画先のディスクなら、どの録画先かも書きます。smartd への登録は Chinachu の外で一度だけ行います。';
+  lead.textContent = 'ディスクの劣化や故障の兆しを smartmontools の smartd が見つけたときに、上の経路で「ディスクの異常」として通知します。録画先のディスクなら、どの録画先かも書きます。smartd への登録は Chinachu の外で一度だけ行います。見つかった異常は、ホームとストレージ画面にも表示します。ストレージ画面で「確認済みにする」を押すまで残ります。';
   header.append(heading, lead);
   const body = document.createElement('div'); body.className = 'settings-card-body';
   const notes = document.createElement('details'); notes.className = 'settings-clock-guide';

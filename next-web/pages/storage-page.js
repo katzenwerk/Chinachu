@@ -1,8 +1,8 @@
 import { invalidateResources, loadResources } from '../services/api-client.js';
-import { buildStorageViewModels, resolveRecordedStorage, formatThreshold } from '../services/storage-model.js';
+import { buildSmartWarnings, buildStorageViewModels, resolveRecordedStorage, formatThreshold } from '../services/storage-model.js';
 import { isReservationDisplayTarget } from '../services/reservation-model.js';
 import { loadRecordedResultsWithStoragePaths } from '../services/recorded-results-client.js';
-import { refreshStorageCapacity, retryStorageData, subscribeStorageData } from '../services/storage-store.js';
+import { acknowledgeSmartWarning, refreshStorageCapacity, retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { createStorageCard } from '../components/storage-card.js';
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openTsImportDialog } from '../services/ts-folder-import-client.js';
@@ -61,6 +61,79 @@ export function renderStoragePage(container, { setHeaderActions = () => {} } = {
     }
   }
 
+  // smartd's warnings (tools/smartd-notify.js): open ones first, each with a button to mark it as
+  // seen; seen ones stay below as history. smartd never says a disk has recovered.
+  let smartSignature = null;
+  function renderSmart(section) {
+    const warnings = buildSmartWarnings(storageState.data);
+    const signature = JSON.stringify(warnings);
+    if (signature === smartSignature) return;
+    smartSignature = signature;
+    section.hidden = warnings.length === 0;
+    const open = warnings.filter(warning => !warning.seen);
+    const seen = warnings.filter(warning => warning.seen);
+    const row = warning => {
+      const item = document.createElement('li');
+      item.className = 'storage-smart-item';
+      const text = document.createElement('div');
+      const heading = document.createElement('strong');
+      heading.textContent = warning.label;
+      const where = document.createElement('span');
+      where.textContent = warning.destinations.length ? `録画先：${warning.destinations.join('・')}　ディスク：${warning.disk}` : `ディスク：${warning.disk}`;
+      const when = document.createElement('span');
+      when.textContent = warning.count > 1
+        ? `最初に検出：${warning.firstAt}　最後に検出：${warning.lastAt}（${warning.count}回）`
+        : `検出：${warning.lastAt}`;
+      text.append(heading, where, when);
+      if (warning.message) {
+        const message = document.createElement('span');
+        message.className = 'storage-smart-message';
+        message.textContent = `smartd：${warning.message}`;
+        text.append(message);
+      }
+      item.append(text);
+      if (!warning.seen) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'button';
+        button.textContent = '確認済みにする';
+        button.title = 'この警告を閉じます。同じディスクで再び検出されると、また表示します。';
+        button.addEventListener('click', () => {
+          button.disabled = true;
+          acknowledgeSmartWarning(warning.device).catch(error => {
+            button.disabled = false;
+            window.alert(String(error?.message || error));
+          });
+        });
+        item.append(button);
+      }
+      return item;
+    };
+    const parts = [];
+    const title = document.createElement('h2');
+    title.textContent = open.length ? 'ディスクの異常（SMART）を検知しています' : 'ディスクの異常（SMART）の記録';
+    parts.push(title);
+    if (open.length) {
+      const note = document.createElement('p');
+      note.textContent = 'smartmontools の smartd が見つけた異常です。早めにバックアップを取り、ディスクの交換を検討してください。確認したら「確認済みにする」で閉じられます。';
+      const list = document.createElement('ul');
+      list.append(...open.map(row));
+      parts.push(note, list);
+    }
+    if (seen.length) {
+      const history = document.createElement('details');
+      history.className = 'storage-smart-history';
+      const summary = document.createElement('summary');
+      summary.textContent = `確認済みの記録（${seen.length}件）`;
+      const list = document.createElement('ul');
+      list.append(...seen.map(row));
+      history.append(summary, list);
+      parts.push(history);
+    }
+    section.classList.toggle('is-open', open.length > 0);
+    section.replaceChildren(...parts);
+  }
+
   function render() {
     if (!isActive()) return;
     // Capacity shows as soon as the storage data is here; the rule, reservation and recording
@@ -84,6 +157,7 @@ export function renderStoragePage(container, { setHeaderActions = () => {} } = {
       panel.setAttribute('aria-label', 'ストレージ一覧');
       panel.innerHTML = `
         <div class="storage-snapshot-warning" hidden>Storage情報を更新できないため、最後に取得した情報を表示しています。</div>
+        <section class="storage-smart" data-smart hidden></section>
         <p class="storage-page-note storage-threshold-summary"></p>
         <div class="storage-grid" id="storage-grid"></div>
         <p class="storage-page-note">空き容量は録画中に自動更新されます。録画中以外は、休止中のHDDを起動させないため、概算値を表示しています。<BR>最新の空き容量を確認する場合は、各カード右上の更新ボタンを押してください。※手動更新により、休止中のHDDが起動する場合があります。</p>
@@ -93,6 +167,7 @@ export function renderStoragePage(container, { setHeaderActions = () => {} } = {
       container.replaceChildren(panel);
     }
     panel.querySelector('.storage-snapshot-warning').hidden = storageState.status !== 'error' && !relatedError;
+    renderSmart(panel.querySelector('[data-smart]'));
     const unassigned = panel.querySelector('[data-unassigned]');
     unassigned.hidden = unassignedRecorded === 0;
     const unassignedText = `保存済み情報から登録録画先を特定できない録画済み ${unassignedRecorded}件は、録画先別の件数に含めていません。`;

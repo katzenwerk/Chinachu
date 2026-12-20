@@ -122,6 +122,7 @@ const ledgerCleaner = require('./lib/ledger-cleaner');
 const ledgerCleanerJobsModule = require('./lib/ledger-cleaner-jobs');
 const wuiConfigStore = require('./lib/wui-config');
 const externalNotification = require('./lib/external-notification');
+const diskSmartState = require('./lib/disk-smart-state');
 const wuiAuthModule = require('./lib/wui-auth');
 const wuiRuntime = Object.freeze({
 	instanceId: Date.now().toString(36) + '-' + process.pid.toString(36) + '-' + Math.random().toString(36).slice(2, 10),
@@ -1298,6 +1299,7 @@ function httpServerMain(req, res, query) {
 					}),
 					getDramaDictionaryStatus: dramaDictionary.getStatus,
 					externalNotification: externalNotification,
+					diskSmartState: diskSmartState,
 				define: {
 					REPOSITORY_ROOT   : __dirname,
 					NODE_EXECUTABLE    : process.execPath,

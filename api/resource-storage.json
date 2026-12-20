@@ -5,6 +5,12 @@
     "types"  : ["json"]
   },
 
+  "/smart": {
+    "script" : "storage",
+    "methods": ["post"],
+    "types"  : ["json"]
+  },
+
   "/refresh": {
     "script" : "storage",
     "methods": ["post"],

@@ -226,6 +226,48 @@ function issueForStorage(storage, thresholds, now = Date.now()) {
   return { ...base, level: 'error', priority: 1, message: 'ストレージ情報を取得できません。', detail: '' };
 }
 
+const SMART_DATE = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false };
+
+/**
+ * The disks smartd warned about (storage API `smart`), newest first, each with the names of the
+ * recording destinations on it. A warning stays until marked as seen; seen ones are history.
+ */
+export function buildSmartWarnings(storageData) {
+  const entries = Array.isArray(storageData?.smart) ? storageData.smart : [];
+  const storages = Array.isArray(storageData?.storages) ? storageData.storages : [];
+  return entries.filter(entry => typeof entry?.device === 'string' && entry.device).map(entry => {
+    const destinations = (Array.isArray(entry.destinations) ? entry.destinations : []).map(value => {
+      const storage = storages.find(item => normalizePath(item.configuredPath || item.path) === normalizePath(value));
+      return storage ? String(storage.name || storage.id || 'Default') : String(value);
+    });
+    return {
+      device: entry.device,
+      disk: entry.deviceInfo ? `${entry.device}（${entry.deviceInfo}）` : entry.device,
+      label: String(entry.label || entry.failType || '不明'),
+      message: String(entry.message || ''),
+      destinations,
+      count: Number.isInteger(entry.count) && entry.count > 0 ? entry.count : 1,
+      firstAt: formatCheckedAt(entry.firstAt, SMART_DATE),
+      lastAt: formatCheckedAt(entry.lastAt, SMART_DATE),
+      seen: Number.isFinite(entry.seenAt) && entry.seenAt > 0
+    };
+  }).sort((a, b) => Number(a.seen) - Number(b.seen));
+}
+
+function smartIssues(storageData) {
+  return buildSmartWarnings(storageData).filter(warning => !warning.seen).map(warning => ({
+    id: `smart:${warning.device}`,
+    code: 'smart',
+    name: warning.destinations.join('・') || warning.disk,
+    path: '',
+    level: 'error',
+    priority: 4,
+    message: `ディスクの異常（SMART）：${warning.label}`,
+    detail: `${warning.disk}　最後に検出：${warning.lastAt}`,
+    href: '#storage'
+  }));
+}
+
 export function buildStorageWarnings(storageData, now = Date.now()) {
   if (!storageData || !Array.isArray(storageData.storages)) return [];
   const thresholds = storageData.thresholds || {};
@@ -236,7 +278,8 @@ export function buildStorageWarnings(storageData, now = Date.now()) {
     const current = byIdentity.get(issue.id);
     if (!current || issue.priority > current.priority) byIdentity.set(issue.id, issue);
   });
-  return [...byIdentity.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name, 'ja'));
+  return [...byIdentity.values(), ...smartIssues(storageData)]
+    .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name, 'ja'));
 }
 
 function resolveReservationStorage(storageData, reservation) {

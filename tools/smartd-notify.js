@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const external = require('../lib/external-notification');
+const diskSmartState = require('../lib/disk-smart-state');
 const storageHealth = require('../lib/storage-health');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -81,6 +82,14 @@ async function main() {
 	let destinations = [];
 	try { destinations = env.SMARTD_DEVICE ? affectedDestinations(env.SMARTD_DEVICE) : []; }
 	catch (_) { console.error('WARNING: 録画先とディスクの対応を調べられませんでした。'); }
+	// Kept for the home and storage pages whatever the notification settings are; a test is not a problem.
+	if (env.SMARTD_FAILTYPE !== 'EmailTest') {
+		try {
+			diskSmartState.record(ROOT, { device: env.SMARTD_DEVICESTRING || env.SMARTD_DEVICE, deviceInfo: env.SMARTD_DEVICEINFO,
+				failType: env.SMARTD_FAILTYPE, label: FAILTYPES[env.SMARTD_FAILTYPE] || env.SMARTD_FAILTYPE || '不明',
+				message: env.SMARTD_MESSAGE, destinations });
+		} catch (_) { console.error('WARNING: ディスクの異常を Chinachu の記録に残せませんでした。'); }
+	}
 	const results = await external.send(ROOT, 'disk', null, detailText(env, destinations), { log: line => console.error(line) });
 	if (!results.length) {
 		console.error('通知は送られませんでした。通知イベント「ディスクの異常」がオフか、通知の経路が有効になっていません。');
