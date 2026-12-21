@@ -185,6 +185,40 @@ chinachu_upgrade --allow-source-build
 	}
 });
 
+test('Upgrade skips sudo only when the caller\'s own PM2 runs every Chinachu', t => {
+	const root = fixture(t);
+	fs.mkdirSync(path.join(root, 'lib'));
+	fs.copyFileSync(path.join(__dirname, '../lib/service-setup.sh'), path.join(root, 'lib/service-setup.sh'));
+	for (const [scenario, expected] of [['local', 'local-only'], ['unmanaged', 'sudo'], ['unregistered', 'sudo'], ['legacy', 'sudo']]) {
+		const result = shell(root, String.raw`
+scenario="$3"; : > calls
+id() { case "$1" in -u) echo 1000;; -un) echo fixture;; esac; }
+sudo() { echo sudo >> calls; }
+resolve_bootstrap_node() { return 0; }
+# Runs inside the real service-setup.sh, replacing only what would look at the host.
+source_real=$(cat lib/service-setup.sh)
+cat > lib/service-setup.sh <<EOF
+$source_real
+service_setup_legacy_files() { [ "$scenario" = legacy ]; }
+service_setup_read_unit() { return 0; }
+service_setup_check_startup() { return 0; }
+service_setup_helper() { return 1; }
+service_setup_chinachu_pids() { [ "$scenario" != unmanaged ] || echo 99; }
+service_setup_read_manager() {
+ [ "\$1" = fixture ] || { echo "read:\$1" >> calls; return 1; }
+ manager_pid=10 manager_legacy_pid='' manager_saved='[]' manager_backup='[]' manager_saved_primary=true
+ manager_active='[{"name":"chinachu-wui","pid":11,"pm2_env":{"status":"online","pm_cwd":"$CHINACHU_DIR","pm_exec_path":"app-wui.js","exec_interpreter":".nave/node"}}]'
+ [ "$scenario" != unregistered ] || manager_active='[]'
+}
+EOF
+installer_check_environment() { echo "local-only" >> calls; return 1; }
+status=0; chinachu_upgrade || status=$?
+printf '%s' "$source_real" > lib/service-setup.sh
+`, [scenario]);
+		assert.equal(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim(), expected, scenario + ': ' + result.stderr);
+	}
+});
+
 test('the thorn.44 handoff resumes only the verified Chinachu process', t => {
 	const root = fixture(t);
 	const {resume} = require('../lib/pm2-runtime-client');

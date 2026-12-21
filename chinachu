@@ -1131,6 +1131,17 @@ upgrade_read_chinachu_version () {
   ' 2>/dev/null
 }
 
+# An upgrade needs root only to reach another account's PM2 or repair old units. When every running
+# Chinachu belongs to the caller's own PM2 and nothing old is left there, it can run without sudo.
+upgrade_local_ready () (
+  local SERVICE_SETUP_LOCAL_ONLY=true SERVICE_SETUP_LOCAL_USER rc=0
+  local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]' online_names=''
+  SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) && resolve_bootstrap_node || return 1
+  service_setup_legacy_needed || rc=$?
+  [ "$rc" = 1 ] && service_setup_select_manager &&
+    [ "$manager_prefix" = LOCAL ] && [ "$manager_active" != '[]' ]
+) >/dev/null 2>&1
+
 chinachu_upgrade () (
   local branch upstream remote changed_files upstream_launcher target head file
   local node_needed=false dependencies_needed=false restart_needed=false upgrade_services_stopped=false
@@ -1141,11 +1152,16 @@ chinachu_upgrade () (
   local online_names=''
   local mode="${1:-}"
   case "$mode" in '' | --allow-source-build) ;; *) upgrade_error "不明な更新オプションです（$mode）。"; return 1 ;; esac
-  if [ "$(id -u)" -ne 0 ]; then
-    sudo -- "$CHINACHU_DIR/chinachu" upgrade "$@"
-    return $?
-  fi
+  local SERVICE_SETUP_LOCAL_ONLY=false
   . "$CHINACHU_DIR/lib/service-setup.sh" || return 1
+  if [ "$(id -u)" -ne 0 ]; then
+    if upgrade_local_ready; then
+      SERVICE_SETUP_LOCAL_ONLY=true
+    else
+      sudo -- "$CHINACHU_DIR/chinachu" upgrade "$@"
+      return $?
+    fi
+  fi
   UPGRADE_USER=$(service_setup_origin_user) || { upgrade_error "インストールを行う一般ユーザーを特定できません。"; return 1; }
   installer_check_environment && installer_lifecycle_lock && upgrade_verify_repository_owner || return 1
   SERVICE_SETUP_LOCAL_USER="$UPGRADE_USER"

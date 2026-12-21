@@ -305,6 +305,8 @@ service_setup_select_manager () {
   local manager_backup manager_pid manager_legacy_pid manager_saved_damaged manager_saved_primary
   manager_prefix='' manager_user='' online_names=''
   for prefix in LOCAL ROOT; do
+    # /root cannot be read without sudo. The process check below still finds a Chinachu run elsewhere.
+    [ "$prefix" = LOCAL ] || [ "${SERVICE_SETUP_LOCAL_ONLY:-false}" = false ] || continue
     [ "$action" != remove ] || [ -z "$selected" ] || [ "$prefix" = "$selected" ] || continue
     user="$SERVICE_SETUP_LOCAL_USER"
     [ "$prefix" != ROOT ] || user=root
@@ -563,6 +565,7 @@ service_setup_legacy_needed () {
   local user rc found=false
   service_setup_legacy_files && found=true
   for user in "$SERVICE_SETUP_LOCAL_USER" root; do
+    [ "$user" != root ] || [ "${SERVICE_SETUP_LOCAL_ONLY:-false}" = false ] || continue
     rc=0; service_setup_account_legacy_needed "$user" "${1:-repair}" || rc=$?
     case "$rc" in
       0) found=true; if [ "${2:-}" = report ]; then printf '%s PM2 に旧参照があります。\n' "$user"; fi ;;
@@ -739,7 +742,7 @@ service_setup_validate_runtime () {
 
 service_setup_upgrade_verify () {
   case "$1" in LOCAL | ROOT ) ;; * ) return 1 ;; esac
-  [ "$(id -u)" -eq 0 ] || return 1
+  [ "$(id -u)" -eq 0 ] || [ "$1" = LOCAL ] || return 1
   local SERVICE_SETUP_LOCAL_USER
   SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
   resolve_bootstrap_node && service_setup_validate_runtime "$1"
