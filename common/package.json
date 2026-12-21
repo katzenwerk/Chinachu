@@ -24,10 +24,10 @@
     "url": "https://github.com/kanreisa/Chinachu/issues"
   },
   "dependencies": {
-    "dateformat": "^5.0.3"
+    "dateformat": "^5.0.5"
   },
   "devDependencies": {},
   "engines": {
-    "node": "^26.13.0"
+    "node": "^26.15.1"
   }
 }

@@ -16,7 +16,7 @@ fi
 shopt -s extglob
 
 # variables
-NODE_VER=26.13.0
+NODE_VER=26.15.1
 
 BOOTSTRAP_NODE_COMMAND=""
 BOOTSTRAP_RUNTIME_USER=""
