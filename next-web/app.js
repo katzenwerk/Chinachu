@@ -20,6 +20,8 @@ import { renderSeriesPage } from './pages/series-page.js';
 import { renderLibraryPage } from './pages/library-page.js';
 import { invalidateResources, loadResource } from './services/api-client.js';
 import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications, subscribeSeriesNotifications } from './services/realtime-client.js';
+import { watchReleases } from './services/release-store.js';
+import { openReleaseDialog } from './components/release-dialog.js';
 import { loadSeriesStatus } from './services/series-client.js';
 import { receiveRecordedDeletionProgress, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from './services/recorded-delete-action.js';
 import { subscribeRecordingData } from './services/recording-store.js';
@@ -244,6 +246,7 @@ const unsubscribeNotifications = subscribeNotificationCenter(state => {
       recordingEvent ? 4000 : 10000, state.toast.level);
   }
 });
+const unwatchReleases = watchReleases(report => shell.setRelease(report, () => openReleaseDialog(report)));
 const routeTitles = {
   home: 'ホーム',
   guide: '番組表',
@@ -483,6 +486,7 @@ window.addEventListener('pagehide', event => {
   unsubscribeSeriesAttention();
   unsubscribeTaskNotices();
   unsubscribeNotifications();
+  unwatchReleases();
   unsubscribeWuiConnection();
   unsubscribeRestartState();
   unsubscribeBroadcastClock();

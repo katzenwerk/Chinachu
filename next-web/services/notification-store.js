@@ -185,8 +185,8 @@ function pushActivity(kind, title, href, toastText, details = {}) {
   emit();
 }
 
-export function pushSystemActivity(kind, title, href = '#home', toastText = title) {
-  pushActivity(kind, title, href, toastText);
+export function pushSystemActivity(kind, title, href = '#home', toastText = title, details = {}) {
+  pushActivity(kind, title, href, toastText, details);
 }
 
 // Kept in recent activity only: the caller shows its own notice.

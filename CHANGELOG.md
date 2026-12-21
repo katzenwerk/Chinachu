@@ -1,3 +1,15 @@
+# Chinachu 0.10.7-thorn.53
+
+## Installing and Updating Chinachu
+
+- The WUI tells you when a new version is available. A notice appears once per version in each browser, and a dot stays beside the version in the side menu until you update (on phones, on the menu button and on Settings). Open either one to read the changes. Updating is still done with `./chinachu upgrade`.
+- Choose which releases to be told about in Settings → Services → Chinachu updates: all releases, including pre-releases (the default), or stable releases only.
+- `./chinachu upgrade` no longer asks for sudo when Chinachu runs only under your own PM2. In other setups it asks as before.
+
+## Miscellaneous
+
+- Node.js is updated to 26.15.1, and nodemailer, dateformat and semver are updated. `./chinachu upgrade` installs them.
+
 # Chinachu 0.10.7-thorn.52
 
 ## Playback

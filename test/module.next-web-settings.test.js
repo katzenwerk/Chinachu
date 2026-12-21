@@ -44,7 +44,8 @@ test('settings model preserves unknown and untouched values while validating exp
 		['excludeServices', [211], ['scheduler']], ['serviceOrder', [211], ['scheduler']],
 		['matchRetentionDays', 30, ['history']], ['reserves2RetentionDays', 0, ['history']],
 		['recordedHistoryRetentionDays', 90, ['history']], ['recordingResultCsvEnabled', true, ['history']],
-		['externalNotifications', { routes: {}, events: {} }, ['immediate']]
+		['externalNotifications', { routes: {}, events: {} }, ['immediate']],
+		['updateNotifyReleases', 'stable', ['immediate']]
 	]) {
 		const result = effects({}, { [key]: value });
 		assert.deepStrictEqual(['operator', 'wui', 'scheduler', 'epg', 'history', 'immediate'].filter(target => result[target]), targets, key);

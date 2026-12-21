@@ -38,6 +38,8 @@ import {
   updateRecordedStorageRootProtection,
   validateConfig
 } from '../services/config-model.js';
+import { loadRelease } from '../services/release-store.js';
+import { openReleaseDialog } from '../components/release-dialog.js';
 import QrCreator from '../vendor/qr-creator.es6.min.js';
 
 const TABS = [
@@ -98,6 +100,9 @@ const FIELD = {
     label: '確認間隔', type: 'number', integer: true,
     select: [3, 6, 12, 24].map(value => ({ value: String(value), label: `${value}時間ごと` }))
   },
+  updateNotifyReleases: { label: '通知するリリース', type: 'text', select: [
+    { value: 'all', label: 'すべて（プレリリースを含む）' }, { value: 'stable', label: '正式リリースのみ' }
+  ] },
   wuiOpenHost: { label: '接続を受け付けるIPアドレス', type: 'text', empty: 'null', inputSize: 'medium' },
   wuiOpenPort: { label: 'ポート番号', type: 'number', integer: true, min: 1 }
 };
@@ -978,7 +983,30 @@ export function renderSettingsPage(container) {
     });
     controls.append(load, status);
     serviceCard.body.append(controls, list);
-    tab.append(wui.section, serviceCard.section);
+    const release = card('Chinachuの更新', '新しいバージョンが公開されると、一度だけ通知し、更新するまでメニューに印を付けます。');
+    const releaseStatus = document.createElement('div');
+    releaseStatus.className = 'settings-release-status';
+    releaseStatus.setAttribute('role', 'status');
+    releaseStatus.textContent = '更新を確認しています…';
+    loadRelease(controller.signal).then(report => {
+      const text = document.createElement('p');
+      const [latest] = report.releases;
+      text.textContent = latest
+        ? `現在は${report.current}です。${latest.version}${latest.prerelease ? '（プレリリース）' : ''}に更新できます。`
+        : `現在は${report.current}です。新しいバージョンはありません。`;
+      releaseStatus.replaceChildren(text);
+      if (!latest) return;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'button';
+      open.textContent = '変更内容を見る';
+      open.addEventListener('click', () => openReleaseDialog(report));
+      releaseStatus.append(open);
+    }).catch(error => {
+      if (error?.name !== 'AbortError') releaseStatus.textContent = '更新を確認できませんでした。';
+    });
+    release.body.append(releaseStatus, bindValueField('updateNotifyReleases', 'プレリリースは、正式リリースの前に試すための版です。', { defaultValue: 'all' }).wrap);
+    tab.append(wui.section, release.section, serviceCard.section);
     return tab;
   }
 

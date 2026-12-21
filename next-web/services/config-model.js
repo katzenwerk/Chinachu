@@ -22,7 +22,7 @@ const KNOWN_KEYS = new Set([
   'storageLowSpaceCriticalNotifyIntervalMinutes', 'notificationCommand', 'matchRetentionDays',
   'reserves2RetentionDays', 'recordedHistoryRetentionDays', 'recordingResultCsvEnabled',
   'excludeServices', 'serviceOrder',
-  'wuiOpenServer', 'wuiOpenHost', 'wuiOpenPort', 'wuiBlockGlobalAccess',
+  'wuiOpenServer', 'wuiOpenHost', 'wuiOpenPort', 'wuiBlockGlobalAccess', 'updateNotifyReleases',
   'broadcastClockEnabled', 'broadcastClockIntervalHours', 'broadcastClockGrChannel',
   'seriesUseSyobocal', 'bangumiEnabled', 'wikipediaEnabled', 'wikipediaStartYear'
 ]);
@@ -131,6 +131,7 @@ const CONFIG_APPLICATION = {
   wuiOpenHost: application(['wui'], value => value || null),
   wuiOpenPort: application(['wui'], value => value || 20772),
   wuiBlockGlobalAccess: application(['wui'], defaultOn),
+  updateNotifyReleases: application(['immediate'], value => value || 'all'),
   broadcastClockEnabled: application(['operator'], enabled),
   broadcastClockIntervalHours: application(['operator'], value => [3, 6, 12, 24].includes(Number(value)) ? Number(value) : 3),
   broadcastClockGrChannel: application(['operator'], value => typeof value === 'string' && value.trim() || null),
@@ -297,6 +298,9 @@ export function validateConfig(config) {
   }
   if (config.epgTitleHalfWidthEnabled !== undefined && typeof config.epgTitleHalfWidthEnabled !== 'boolean') {
     errors.push('番組タイトルの英数字を半角に統一は真偽値で指定してください。');
+  }
+  if (config.updateNotifyReleases !== undefined && !['all', 'stable'].includes(config.updateNotifyReleases)) {
+    errors.push('通知するリリースの設定が不正です。');
   }
   if (config.storageLowSpaceAction !== undefined && !['stop-new', 'stop', 'remove'].includes(config.storageLowSpaceAction)) {
     errors.push('容量不足時の処置が不正です。');

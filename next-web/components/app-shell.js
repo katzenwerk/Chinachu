@@ -72,7 +72,9 @@ function navItem([route, iconName, label]) {
   const timelineIndicator = route === 'conflicts'
     ? '<span class="timeline-conflict-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
     : '';
-  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${seriesIndicators}${timelineIndicator}</a>`;
+  // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
+  const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
+  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${seriesIndicators}${timelineIndicator}${updateIndicator}</a>`;
 }
 
 export function createAppShell(root) {
@@ -95,7 +97,7 @@ export function createAppShell(root) {
   root.innerHTML = `${sprite}
     <header class="app-header">
       <div class="header-heading">
-        <button class="icon-button mobile-menu-toggle" type="button" aria-label="全メニューを開く" aria-controls="sidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+        <button class="icon-button mobile-menu-toggle" type="button" aria-label="全メニューを開く" aria-controls="sidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg><span class="header-band-dot" id="mobile-menu-update-dot" aria-hidden="true" hidden></span></button>
         <a class="brand" href="#home" aria-label="Chinachu ホーム">
           <span class="brand-wordmark">Chinachu</span>
           <svg class="brand-thorn" viewBox="0 0 12 18" aria-hidden="true" focusable="false">
@@ -136,8 +138,8 @@ export function createAppShell(root) {
     <div class="app-shell" id="app-shell" data-sidebar="${initialSidebar}">
       <div class="sidebar-track"><aside class="sidebar" id="sidebar" aria-label="メインメニュー">
         <div class="sidebar-control-row">
-          <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="${initialSidebar === 'open'}" aria-label="${initialToggleLabel}" title="${initialToggleLabel}">${icon('menu')}</button>
-          <span class="sidebar-version" id="sidebar-version" hidden></span>
+          <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="${initialSidebar === 'open'}" aria-label="${initialToggleLabel}" title="${initialToggleLabel}">${icon('menu')}<span class="nav-status-dot" id="sidebar-toggle-update-dot" aria-hidden="true" hidden></span></button>
+          <button class="sidebar-version" id="sidebar-version" type="button" hidden disabled><span class="sidebar-version-text"></span><span class="sidebar-update-dot" aria-hidden="true" hidden></span></button>
         </div>
         <nav class="sidebar-nav">${primaryItems.map(navItem).join('')}</nav>
         <div class="sidebar-separator"></div>
@@ -666,15 +668,15 @@ export function createAppShell(root) {
       toast.replaceChildren();
       toast.classList.remove('has-thumbnail', 'has-task-icon', 'is-clickable');
       if (message && typeof message === 'object') {
-        const content = document.createElement(message.openTasks ? 'button' : message.href ? 'a' : 'div');
+        const content = document.createElement(message.openTasks || message.onOpen ? 'button' : message.href ? 'a' : 'div');
         content.className = 'toast-content';
-        if (message.openTasks) {
+        if (message.openTasks || message.onOpen) {
           content.type = 'button';
           content.addEventListener('click', event => {
             // Not an outside click for the notifications panel this opens.
             event.stopPropagation();
             toastQueue.dismiss();
-            openTaskPanel();
+            if (message.openTasks) openTaskPanel(); else message.onOpen();
           });
           toast.classList.add('is-clickable');
         } else if (message.href) {
@@ -815,7 +817,7 @@ export function createAppShell(root) {
     const version = report?.basic?.data?.chinachuVersion;
     if (typeof version !== 'string' || version.trim() === '') return;
     const versionElement = root.querySelector('#sidebar-version');
-    versionElement.textContent = version;
+    versionElement.querySelector('.sidebar-version-text').textContent = version;
     versionElement.hidden = false;
   }).catch(() => {});
 
@@ -1020,7 +1022,12 @@ export function createAppShell(root) {
       time.textContent = new Date(item.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
       link.append(time);
     }
-    link.addEventListener('click', closeNotifications);
+    link.addEventListener('click', event => {
+      closeNotifications();
+      if (!item.onOpen) return;
+      event.preventDefault();
+      item.onOpen();
+    });
     return link;
   }
 
@@ -1209,6 +1216,15 @@ export function createAppShell(root) {
         void notificationButton.offsetWidth;
         notificationButton.classList.add('is-alerting');
       }
+    },
+    // A newer release: the mark beside the version opens what changed. The folded sidebar shows it on the menu button.
+    setRelease(report, onOpen) {
+      const version = root.querySelector('#sidebar-version');
+      const available = report.releases.length > 0;
+      version.disabled = !available;
+      version.onclick = available ? onOpen : null;
+      version.title = available ? `更新があります：${report.releases[0].version}` : '';
+      root.querySelectorAll('.sidebar-update-dot,#sidebar-toggle-update-dot,#mobile-menu-update-dot').forEach(dot => { dot.hidden = !available; });
     },
     // Post-processing (Operator monitor): one row per kind of work, the TS file
     // being analysed, and the Operator-wide hold.

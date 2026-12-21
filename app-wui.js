@@ -90,6 +90,7 @@ const ruleUid = require('./lib/rule-uid');
 const ruleStore = require('./lib/rule-store');
 const healthDiagnosticsModule = require('./lib/health-diagnostics');
 const serviceControlModule = require('./lib/service-control');
+const { createReleaseCheck } = require('./lib/release-check');
 const mediaDeliveryModule = require('./lib/media-delivery');
 const storageHealth = require('./lib/storage-health');
 const storageLow = require('./lib/storage-low');
@@ -385,6 +386,10 @@ const healthDiagnostics = healthDiagnosticsModule.createHealthDiagnostics({
 	validateRules: ruleUid.validateRuleUids,
 	// Direct status request avoids loading the dynamic API document for every unavailable endpoint.
 	fetchMirakurunStatus: signal => mirakurun.request('GET', '/status', { signal: signal }).then(result => result.body)
+});
+const checkRelease = createReleaseCheck({
+	current: require('./package.json').version,
+	getConfig: () => JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'))
 });
 const serviceControl = serviceControlModule.createServiceControl({
 	rootDir: __dirname,
@@ -1257,6 +1262,7 @@ function httpServerMain(req, res, query) {
 				matchCache   : matchCache,
 				healthDiagnostics: healthDiagnostics,
 				serviceControl: serviceControl,
+				checkRelease : checkRelease,
 				wuiRuntime   : wuiRuntime,
 				mediaDelivery: mediaDelivery,
 				storageHealth: storageHealth,

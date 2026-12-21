@@ -137,8 +137,14 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .app-shell[data-sidebar="compact"] .sidebar { width: var(--sidebar-compact); }
 .app-shell[data-sidebar="compact"] .sidebar.is-preview-open { width: var(--sidebar-open); box-shadow: var(--shadow); }
 .sidebar-control-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; margin-bottom: 8px; padding-left: 4px; }
-.sidebar-version { min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar-toggle { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; margin: 0; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--text); cursor: pointer; }
+.sidebar-version { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 6px 4px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sidebar-version[hidden] { display: none; }
+.sidebar-version:enabled { cursor: pointer; }
+.sidebar-version:enabled:hover { background: var(--brand-soft); color: var(--brand-text); }
+.sidebar-version-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-update-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--brand-hover); }
+.sidebar-update-dot[hidden],.nav-item .sidebar-update-dot { display: none; }
+.sidebar-toggle { position: relative; display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; margin: 0; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--text); cursor: pointer; }
 .sidebar-toggle:hover { background: var(--brand-soft); color: var(--brand-text); }
 .sidebar-toggle-tooltip { position: fixed; top: calc(var(--header-height) + 12px); left: calc(var(--sidebar-compact) - 4px); z-index: 60; display: grid; gap: 2px; width: max-content; max-width: 260px; padding: 8px 10px; border: 1px solid color-mix(in srgb,var(--border) 68%,transparent); border-radius: 7px; background: var(--tooltip-bg); color: #fff; box-shadow: var(--shadow); font-size: 11px; line-height: 1.45; pointer-events: none; }
 .sidebar-toggle-tooltip[hidden] { display: none; }

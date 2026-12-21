@@ -1,0 +1,3 @@
+{
+  "/": { "script": "release", "methods": ["get"], "types": ["json"] }
+}

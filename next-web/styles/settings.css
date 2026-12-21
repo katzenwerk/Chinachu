@@ -278,3 +278,19 @@ textarea.settings-input { min-height: 86px; resize: vertical; font-family: ui-mo
   .settings-notification-route + .settings-notification-route { border-top: 1px solid var(--border); }
   .settings-notification-events { grid-template-columns: minmax(0,1fr); }
 }
+
+.release-dialog form { grid-template-rows: auto minmax(0,1fr) auto; }
+.release-dialog-body { display: grid; grid-template-rows: auto auto auto minmax(0,1fr); gap: 10px; min-height: 0; padding: 14px 16px; font-size: 13px; line-height: 1.6; }
+.release-dialog dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 16px; margin: 0; }
+.release-dialog dt { color: var(--muted); }
+.release-dialog dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.release-dialog-command { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-subtle); user-select: all; }
+.release-dialog-notes { min-height: 0; padding: 0 12px 12px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.release-dialog-notes h3 { margin: 14px 0 6px; font-size: 14px; }
+.release-dialog-notes h4 { margin: 10px 0 4px; font-size: 13px; }
+.release-dialog-notes p { margin: 6px 0; }
+.release-dialog-notes ul { margin: 6px 0; padding-left: 20px; }
+.release-dialog-notes section + section { border-top: 1px solid var(--border); }
+.release-dialog footer a { text-decoration: none; }
+.settings-release-status { margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; }
+.settings-release-status p { margin: 0; }
