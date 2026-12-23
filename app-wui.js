@@ -441,6 +441,24 @@ util.log('WUI Global Access Block: ' + (globalAccessBlockEnabled ? 'enabled' : '
 
 var rules     = [];
 var schedule  = [];
+// The /api/schedule.json body, built once per schedule.json update instead of per request.
+let scheduleResponse = null;
+function getScheduleResponse() {
+	if (scheduleResponse === null) {
+		const body = Buffer.from(JSON.stringify(schedule));
+		const hash = require('crypto').createHash('sha1').update(body).digest('base64url');
+		let deflated = null;
+		scheduleResponse = {
+			body,
+			etag: '"' + hash + '"',
+			deflatedEtag: '"' + hash + '-deflate"',
+			deflated: () => deflated ??= new Promise((resolve, reject) => zlib.deflate(body, (error, buffer) => {
+				if (error) { deflated = null; reject(error); } else resolve(buffer);
+			}))
+		};
+	}
+	return scheduleResponse;
+}
 var reserves  = [];
 var recording = [];
 var recorded  = [];
@@ -846,9 +864,11 @@ function httpServerMain(req, res, query) {
 	// http request logging
 	var log = function (statusCode) {
 		// Successful status polling is quiet; explicit queries, operations and errors remain logged.
-		if (statusCode === 200 && transportMethod === 'GET' && req.method === 'GET' && [
-			'/api/diagnostics.json', '/api/service-control.json', '/api/storage.json', '/api/clock.json', '/api/drama-dictionary.json'
-		].includes(req.url)) return;
+		if (statusCode === 200 && transportMethod === 'GET' && req.method === 'GET' && ([
+			'/api/diagnostics.json', '/api/service-control.json', '/api/storage.json', '/api/clock.json', '/api/drama-dictionary.json',
+			'/api/series/status.json', '/api/recorded/auto-analysis.json'
+		].includes(req.url) || /^\/api\/wui-alive\.json\?probe=\d+$/.test(req.url) ||
+			/^\/api\/recorded\/auto-analysis\.json\?monitor=(1|series)$/.test(req.url))) return;
 		util.log([
 			statusCode,
 			req.method + ':' + req.url,
@@ -1278,6 +1298,7 @@ function httpServerMain(req, res, query) {
 				},
 				recordedThumbnail: recordedThumbnail,
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
+				scheduleResponse: getScheduleResponse,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
 					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
@@ -1538,6 +1559,7 @@ chinachu.jsonWatcher(
 		}
 
 		schedule = data;
+		scheduleResponse = null;
 		if (seriesUseSyobocal) {
 			seriesService.invalidate({ retain: true });
 			syobocalChannelMapManager.rebuild({ refreshCatalog: true }).then(result => {

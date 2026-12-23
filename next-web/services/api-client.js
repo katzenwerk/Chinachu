@@ -33,7 +33,8 @@ async function requestJson(name) {
   const response = await fetch(path, {
     method: 'GET',
     headers: { Accept: 'application/json' },
-    cache: 'no-store'
+    // The schedule answers 304 while unchanged; the browser must keep it to revalidate.
+    cache: name === 'schedule' ? 'no-cache' : 'no-store'
   });
   if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
   return response.json();

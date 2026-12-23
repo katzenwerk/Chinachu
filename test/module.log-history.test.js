@@ -42,7 +42,8 @@ describe('log history reader', function() {
 			});
 			return lines;
 		}
-		for (const url of ['/api/diagnostics.json', '/api/service-control.json', '/api/storage.json', '/api/clock.json']) {
+		for (const url of ['/api/diagnostics.json', '/api/service-control.json', '/api/storage.json', '/api/clock.json',
+			'/api/series/status.json', '/api/recorded/auto-analysis.json?monitor=1', '/api/wui-alive.json?probe=1797000000000']) {
 			assert.deepStrictEqual(access(url), []);
 			for (const status of [200, 400, 401, 403, 500]) {
 				if (status !== 200) assert.strictEqual(access(url, status).length, 1);

@@ -1,34 +1,32 @@
 var mtime = fs.statSync(define.SCHEDULE_DATA_FILE).mtime;
+var cached = scheduleResponse();
+var deflate = request.encoding === 'deflate';
+var etag = deflate ? cached.deflatedEtag : cached.etag;
 
 response.setHeader('last-modified', new Date(mtime).toUTCString());
+response.setHeader('etag', etag);
+response.setHeader('vary', 'Accept-Encoding');
 
-if (request.headers['if-modified-since'] && request.headers['if-modified-since'] === new Date(mtime).toUTCString()) {	
+// The ETag follows the served data; Last-Modified stays for clients that only send If-Modified-Since.
+var noneMatch = request.headers['if-none-match'];
+var notModified = noneMatch ?
+	noneMatch.split(',').some(function (tag) { return tag.trim().replace(/^W\//, '') === etag || tag.trim() === '*'; }) :
+	request.headers['if-modified-since'] === new Date(mtime).toUTCString();
+
+if (notModified) {
 	response.head(304);
 	response.end();
-} else {
-	var input = JSON.stringify(data.schedule);
-	
-	switch (request.encoding) {
-	case 'deflate':
+} else if (deflate) {
+	cached.deflated().then(function (buffer) {
 		response.setHeader('content-encoding', 'deflate');
-		zlib.deflate(input, function (err, buffer) {
-			if (!err) {
-				response.setHeader('content-length', buffer.length);
-				response.head(200);
-				if (request.method === 'GET') {
-					response.end(buffer);
-				} else {
-					response.end();
-				}
-			}
-		});
-		break;
-	default:
+		response.setHeader('content-length', buffer.length);
 		response.head(200);
-		if (request.method === 'GET') {
-			response.end(input);
-		} else {
-			response.end();
-		}
-	}
+		response.end(request.method === 'GET' ? buffer : undefined);
+	}, function () {
+		response.error(500);
+	});
+} else {
+	response.setHeader('content-length', cached.body.length);
+	response.head(200);
+	response.end(request.method === 'GET' ? cached.body : undefined);
 }
