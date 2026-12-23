@@ -108,7 +108,8 @@ function dlnaThumbnailLink(action, recordedPath, ...args) {
 
 function syncDlnaThumbnailLinks() {
 	try {
-		const result = dlnaThumbnailLinks.sync(__dirname, recorded, config);
+		// Keep the links of recordings still being written.
+		const result = dlnaThumbnailLinks.sync(__dirname, recorded.concat(recording), config);
 		if (result.removed) operatorLog('DLNA thumbnail links: removed ' + result.removed);
 	} catch (error) {
 		operatorLog('WARNING: DLNA thumbnail link sync failed: ' + error.message);
@@ -3771,6 +3772,10 @@ function doRecord(program, stream) {
 		operatorLog('MKDIR: ' + recDirPath);
 		fs.mkdirSync(recDirPath, { recursive: true });
 	}
+
+	// DLNA servers may import the file while it is being written. Without the
+	// in-progress prefix there is no later rename, so the link must exist now.
+	dlnaThumbnailLink('place', recPath, program.id);
 
 	// 保存ストリーム
 	const recFile = fs.createWriteStream(recPath, { flags: 'a' });
