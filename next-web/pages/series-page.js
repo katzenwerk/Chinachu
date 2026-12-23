@@ -841,7 +841,9 @@ function createEpisodeCard(episode, context) {
       .sort(recordingEventOrder);
     const reservationEvents = episode.events.filter(event => event.reservation !== null)
       .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
-    appendEventRow(eventRows, '録画履歴', episode.recordings.length, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null);
+    // Counted like the series heading: recordings whose file still exists. Deleted ones keep their faded logos.
+    const currentRecordings = episode.recordings.filter(recording => !recording.deleted && !recording.fileMissing).length;
+    appendEventRow(eventRows, '録画', currentRecordings, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null);
     appendEventRow(eventRows, '予約', episode.reservations.length, reservationEvents, context, 'reservation');
     // Shown only with the header's "skipped" option; the menu offers to cancel the skip.
     appendEventRow(eventRows, 'スキップ', skippedEvents.length, skippedEvents, context, 'skipped');
