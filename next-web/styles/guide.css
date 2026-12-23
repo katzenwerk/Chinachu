@@ -226,3 +226,10 @@ button.guide-channel:hover { background: var(--brand-soft); }
   .program-search-page { padding: 10px; }
   .program-search-row { grid-template-columns: 64px 86px 58px minmax(0,1fr); gap: 7px; }
 }
+.guide-page:has(.guide-scroll-pad) { position: relative; }
+.guide-scroll-pad { position: absolute; right: 22px; bottom: 22px; z-index: 20; display: grid; grid-template: repeat(3,48px) / repeat(3,48px); gap: 4px; }
+.guide-scroll-pad .button { min-width: 0; padding: 0; font-size: 18px; opacity: .85; }
+.guide-scroll-pad [data-scroll-page="0,-1"] { grid-area: 1 / 2; }
+.guide-scroll-pad [data-scroll-page="-1,0"] { grid-area: 2 / 1; }
+.guide-scroll-pad [data-scroll-page="1,0"] { grid-area: 2 / 3; }
+.guide-scroll-pad [data-scroll-page="0,1"] { grid-area: 3 / 2; }

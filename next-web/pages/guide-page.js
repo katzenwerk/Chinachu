@@ -10,6 +10,7 @@ import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor
 import { closeActiveLiveOverlay } from '../services/live-player-adapter.js';
 import { programActionTitle } from '../services/program-actions.js';
 import { channelDetailText } from '../services/recording-model.js';
+import { DEVICE_TV, detectDeviceClass } from '../lib/player-device.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { CONFLICT_DESCRIPTION, ruleAction } from '../services/program-detail-model.js';
 import {
@@ -183,6 +184,24 @@ function enableMouseDragScroll(scroll) {
   };
 }
 
+const SCROLL_KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+
+// Arrow keys move the guide by one hour or one column wherever the focus is, so a TV remote
+// can scroll it without first putting the focus inside the scrolling frame.
+function enableGuideKeyScroll(scroll, step) {
+  const keydown = event => {
+    const direction = SCROLL_KEYS[event.key];
+    if (!direction || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!scroll.isConnected || event.target.closest?.('input,select,textarea,[contenteditable="true"],[role="menu"],[role="dialog"],dialog')) return;
+    if (document.querySelector('dialog[open],[role="menu"]:not([hidden])')) return;
+    event.preventDefault();
+    const { x, y } = step();
+    scroll.scrollBy({ left: direction[0] * x, top: direction[1] * y, behavior: 'instant' });
+  };
+  document.addEventListener('keydown', keydown);
+  return () => document.removeEventListener('keydown', keydown);
+}
+
 export function renderGuidePage(container, { setHeaderActions = () => {} } = {}) {
   let disposed = false;
   let data = null;
@@ -199,6 +218,8 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
   let dateCalendar = null;
   let customChannelWidth = false;
   let renderedHourHeight = config.hourHeight;
+  let renderedChannelWidth = config.channelWidth;
+  let keyScrollDispose = null;
   let layoutSignature = '';
   let layoutFrame = null;
   let layoutObserver = null;
@@ -313,6 +334,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     const { hourHeight, channelWidth } = layout;
     layoutSignature = JSON.stringify(layout);
     renderedHourHeight = hourHeight;
+    renderedChannelWidth = channelWidth;
     const widthOutput = document.querySelector('.guide-header-toolbar [data-width-output]');
     const heightOutput = document.querySelector('.guide-header-toolbar [data-height-output]');
     if (widthOutput) widthOutput.textContent = weeklyChannel ? `${Math.round(channelWidth)}px（週間表示）`
@@ -511,6 +533,15 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     const availableTypes = TYPES.filter(type => data.schedule.some(channel => channel.type === type));
     const currentDayStart = broadcastDayStart();
     container.innerHTML = '<section class="guide-scroll" tabindex="0" aria-label="番組表"></section>';
+    // Silk on Fire TV moves a cursor and scrolls only the whole page, never this frame.
+    if (detectDeviceClass() === DEVICE_TV) {
+      container.insertAdjacentHTML('beforeend', `<div class="guide-scroll-pad" role="group" aria-label="番組表の移動">
+        <button class="button" type="button" data-scroll-page="0,-1" aria-label="上へ移動">▲</button>
+        <button class="button" type="button" data-scroll-page="-1,0" aria-label="左へ移動">◀</button>
+        <button class="button" type="button" data-scroll-page="1,0" aria-label="右へ移動">▶</button>
+        <button class="button" type="button" data-scroll-page="0,1" aria-label="下へ移動">▼</button>
+      </div>`);
+    }
     const toolbar = document.createElement('div');
     toolbar.className = 'guide-header-toolbar';
     toolbar.innerHTML = `<details class="guide-header-controls" open>
@@ -653,6 +684,16 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     const scroll = container.querySelector('.guide-scroll');
     scroll.addEventListener('scroll', () => programHover.close(), { passive: true });
     dragDispose = enableMouseDragScroll(scroll);
+    keyScrollDispose = enableGuideKeyScroll(scroll, () => ({ x: renderedChannelWidth, y: renderedHourHeight }));
+    container.querySelector('.guide-scroll-pad')?.addEventListener('click', event => {
+      const button = event.target.closest('[data-scroll-page]');
+      if (!button) return;
+      const [dx, dy] = button.dataset.scrollPage.split(',').map(Number);
+      // Whole columns and whole hours, so the page keeps lining up with the grid.
+      const columns = Math.max(1, Math.floor((scroll.clientWidth - AXIS_WIDTH) / renderedChannelWidth));
+      const hours = Math.max(1, Math.floor((scroll.clientHeight - HEADER_HEIGHT) / renderedHourHeight));
+      scroll.scrollBy({ left: dx * columns * renderedChannelWidth, top: dy * hours * renderedHourHeight, behavior: 'smooth' });
+    });
     renderGrid();
     layoutObserver = new ResizeObserver(scheduleLayout);
     layoutObserver.observe(scroll);
@@ -690,6 +731,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     if (headerCompactMedia && headerCompactListener) headerCompactMedia.removeEventListener('change', headerCompactListener);
     setHeaderActions();
     dragDispose?.();
+    keyScrollDispose?.();
     dateCalendar?.destroy();
     logoHandles.forEach(handle => handle.dispose());
     closeActiveLiveOverlay();
