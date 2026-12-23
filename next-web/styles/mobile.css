@@ -52,7 +52,7 @@
   #app-shell[data-sidebar] .sidebar .nav-label,#app-shell[data-sidebar] .sidebar .badge:not([hidden]) { display: inline; opacity: 1; }
   .app-shell[data-sidebar] .sidebar .nav-item { width: 100%; justify-content: flex-start; min-height: 48px; padding: 10px 16px; gap: 12px; }
   #app-shell[data-sidebar] .sidebar .nav-status-dot,.sidebar-control-row,.sidebar-toggle-tooltip { display: none; }
-  .nav-item .sidebar-update-dot:not([hidden]) { display: block; margin-left: auto; }
+  .nav-item .sidebar-update-dot:not([hidden]) { display: block; }
   .nav-item.is-active .sidebar-update-dot { background: #fff; }
   .sidebar-bottom { margin-top: 12px; }
   .palette-menu button { min-height: 44px; }

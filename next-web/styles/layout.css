@@ -174,13 +174,14 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .recorded-count-missed,.series-count-attention { color: var(--warning); }
 .nav-item:hover .recorded-count-separator,.nav-item.is-active .recorded-count-separator { color: rgba(255,255,255,.72); }
 .nav-item:hover :is(.recorded-count-missed,.series-count-attention),.nav-item.is-active :is(.recorded-count-missed,.series-count-attention) { color: #ffd27a; }
-.nav-status-dot { position: absolute; top: 7px; left: calc(50% + 5px); display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--brand-hover); pointer-events: none; }
+.nav-status-dot { position: absolute; top: 8px; left: calc(50% + 6px); display: none; width: 9px; height: 9px; border: 1px solid #fff; border-radius: 50%; background: var(--brand-hover); pointer-events: none; }
 .nav-status-dot-alert { background: var(--danger); }
 .nav-status-dot[hidden] { display: none !important; }
 /* A dot that stays visible on an open menu too: timeline conflicts, storage warnings. */
-/* Same size, border and colours as the bell's dot (.notification-count). */
+/* Every menu dot sits on the icon's top-right corner, with the bell dot's size and border (.notification-count). */
 .nav-icon { position: relative; display: inline-flex; flex: 0 0 auto; }
-.nav-item .nav-alert-dot { position: absolute; top: -3px; right: -5px; display: block; width: 9px; height: 9px; border: 1px solid #fff; border-radius: 50%; background: var(--danger); pointer-events: none; }
+.nav-icon > :is(.nav-alert-dot,.nav-status-dot,.sidebar-update-dot) { position: absolute; top: -3px; right: -5px; left: auto; width: 9px; height: 9px; margin: 0; border: 1px solid #fff; border-radius: 50%; pointer-events: none; }
+.nav-item .nav-alert-dot { display: block; background: var(--danger); }
 .nav-item .nav-alert-dot.is-warning { background: var(--signal-caution); }
 .nav-item .nav-alert-dot[hidden] { display: none; }
 .nav-item.is-active .nav-status-dot { background: #fff; }

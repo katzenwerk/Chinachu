@@ -60,13 +60,13 @@ const SIDEBAR_PIN_STORAGE_KEY = 'chinachu.next.sidebarPinned';
 function navItem([route, iconName, label]) {
   const href = route === 'storage' ? '#storage' : `#${route}`;
   const recordingIndicators = route === 'recording'
-    ? '<span class="badge nav-count-badge" id="recording-count-badge" hidden></span><span class="nav-status-dot" id="recording-status-dot" aria-hidden="true" hidden></span>'
+    ? '<span class="badge nav-count-badge" id="recording-count-badge" hidden></span>'
     : '';
   const recordedIndicators = route === 'recorded'
     ? '<span class="badge nav-count-badge recorded-count-badge" id="recorded-count-badge" hidden><span class="recorded-count-success is-link" data-href="#recorded?results=recorded,deleted,missing"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="recorded-count-missed is-link" data-href="#recorded?results=missed"></span></span>'
     : '';
   const reservationIndicators = route === 'reserves'
-    ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span><span class="nav-status-dot" id="reservation-status-dot" aria-hidden="true" hidden></span>'
+    ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span>'
     : '';
   const libraryIndicators = route === 'library'
     ? '<span class="badge nav-count-badge recorded-count-badge" id="library-count-badge" hidden><span class="library-count-ts is-link" data-href="#library?kind=ts"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="library-count-mp4 is-link" data-href="#library?kind=mp4"></span></span>'
@@ -85,10 +85,13 @@ function navItem([route, iconName, label]) {
     : '';
   // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
   const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
-  // The alert dot sits on the icon's top-right corner, the same place in every sidebar width.
-  const alertDot = timelineIndicator || storageIndicator;
-  const navIcon = alertDot ? `<span class="nav-icon">${icon(iconName)}${alertDot}</span>` : icon(iconName);
-  return `<a class="nav-item" href="${href}" data-route="${route}">${navIcon}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${updateIndicator}</a>`;
+  const statusDot = route === 'recording' || route === 'reserves'
+    ? `<span class="nav-status-dot" id="${route === 'recording' ? 'recording' : 'reservation'}-status-dot" aria-hidden="true" hidden></span>`
+    : '';
+  // Every menu dot sits on the icon's top-right corner, the same place in every sidebar width.
+  const iconDot = timelineIndicator || storageIndicator || statusDot || updateIndicator;
+  const navIcon = iconDot ? `<span class="nav-icon">${icon(iconName)}${iconDot}</span>` : icon(iconName);
+  return `<a class="nav-item" href="${href}" data-route="${route}">${navIcon}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}</a>`;
 }
 
 export function createAppShell(root) {
