@@ -66,7 +66,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
   const toolbar = document.createElement('div');
   toolbar.className = 'reserves-toolbar reserves-header-toolbar';
   toolbar.innerHTML = `
-    <label class="reserves-search"><input type="search" placeholder="番組名・放送局などを検索" aria-label="予約を検索" autocomplete="off"></label>
+    <label class="reserves-search"><input type="search" placeholder="番組名・放送局などで絞り込み" aria-label="予約を絞り込み" autocomplete="off"></label>
     <div class="reserves-date-jump-host"></div>
     <div class="reserves-filter list-control-popup reserves-target-filter">
       <button class="reserves-filter-control list-control-popup-trigger" type="button" aria-haspopup="true" aria-expanded="false"><span>対象：</span><strong></strong></button>

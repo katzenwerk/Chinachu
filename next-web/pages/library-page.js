@@ -151,7 +151,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   const searchLabel = element('label', 'series-header-search');
   const search = element('input');
   search.type = 'search';
-  search.placeholder = '番組名・ファイル名・フォルダ名を検索';
+  search.placeholder = '番組名・ファイル名・フォルダ名で絞り込み';
   search.setAttribute('aria-label', search.placeholder);
   search.value = state.q;
   search.autocomplete = 'off';

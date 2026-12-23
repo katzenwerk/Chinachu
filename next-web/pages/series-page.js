@@ -1563,8 +1563,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       const search = document.createElement('input');
       search.type = 'search';
       search.value = searchValue;
-      search.placeholder = '作品名・番組名を検索';
-      search.setAttribute('aria-label', '作品名・番組名を検索');
+      search.placeholder = '作品名・番組名で絞り込み';
+      search.setAttribute('aria-label', '作品名・番組名で絞り込み');
       search.autocomplete = 'off';
       searchLabel.append(search);
       const list = document.createElement('section');

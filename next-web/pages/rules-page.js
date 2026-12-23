@@ -80,7 +80,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     <button class="button rules-delete" type="button" disabled>削除（0）</button>
     <button class="button rules-scheduler" type="button">スケジューラー実行</button>
     <label class="rules-status"><select aria-label="ルールの状態"><option value="all">すべて</option><option value="enabled">有効</option><option value="disabled">無効</option></select></label>
-    <label class="rules-search"><input type="search" placeholder="タイトル・ジャンル・放送局など" aria-label="ルールを検索" autocomplete="off"></label>
+    <label class="rules-search"><input type="search" placeholder="タイトル・ジャンル・放送局などで絞り込み" aria-label="ルールを絞り込み" autocomplete="off"></label>
   </div>`;
   setHeaderActions(headerControls);
   const headerCompactMedia = createHeaderCompactMedia(1100);

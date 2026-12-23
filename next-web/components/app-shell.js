@@ -129,6 +129,7 @@ export function createAppShell(root) {
       <form class="header-program-search" id="header-program-search" role="search" aria-label="番組検索" hidden>
         <label class="header-program-search-label"><span class="header-search-caption">番組を検索</span><input type="search" name="q" maxlength="120" placeholder="番組を検索…" autocomplete="off" aria-label="番組名・キーワード"></label>
         <button type="submit" class="header-program-search-button" aria-label="番組を検索" title="番組を検索">${icon('search', true)}</button>
+        <div class="header-search-targets" id="header-search-targets" role="listbox" aria-label="探す場所" hidden></div>
       </form>
       <div class="header-common-actions">
         <button class="icon-button recorded-deletion-toggle button-with-spinner is-running" type="button" aria-controls="recorded-deletion-panel" aria-expanded="false" hidden>
@@ -206,17 +207,89 @@ export function createAppShell(root) {
     headerSearch.classList.add('is-expanded');
     headerSearchInput.focus();
   });
+  // The header field never waits for a button. On 番組表 typing moves to 番組検索; on ホーム it lists where to look,
+  // and the chosen page opens with the words in its own filter field, ready to keep typing.
+  const SEARCH_TARGETS = [
+    { route: 'series', place: 'シリーズ', verb: '絞り込み', href: query => `#series?search=${encodeURIComponent(query)}` },
+    { route: 'recorded', place: '録画結果', verb: '絞り込み', href: query => `#recorded?search=${encodeURIComponent(query)}` },
+    { route: 'reserves', place: '予約', verb: '絞り込み', href: query => `#reserves?search=${encodeURIComponent(query)}` },
+    { route: 'search', place: '番組表', verb: '探す', href: query => `#search?q=${encodeURIComponent(query)}` }
+  ];
+  const headerSearchTargets = headerSearch.querySelector('#header-search-targets');
+  let headerSearchTimer = null;
+  let headerSearchComposing = false;
+  let searchHandoff = null;
+  let targetIndex = 0;
+  const listsTargets = () => activeRoute === 'home';
+  const openSearchTarget = target => {
+    window.clearTimeout(headerSearchTimer);
+    headerSearchTimer = null;
+    const query = headerSearchInput.value.trim();
+    closeSearchTargets();
+    headerSearch.classList.remove('is-expanded');
+    searchHandoff = target.route;
+    window.location.hash = query ? target.href(query) : `#${target.route}`;
+  };
+  function closeSearchTargets() {
+    headerSearchTargets.hidden = true;
+    headerSearchInput.removeAttribute('aria-activedescendant');
+  }
+  function renderSearchTargets() {
+    const query = headerSearchInput.value.trim();
+    if (!listsTargets() || !query) { closeSearchTargets(); return; }
+    targetIndex = Math.min(targetIndex, SEARCH_TARGETS.length - 1);
+    headerSearchTargets.replaceChildren(...SEARCH_TARGETS.map((target, index) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.className = 'header-search-target';
+      option.id = `header-search-target-${target.route}`;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(index === targetIndex));
+      option.tabIndex = -1;
+      const place = document.createElement('strong');
+      place.textContent = target.place;
+      const words = document.createElement('span');
+      words.className = 'header-search-target-words';
+      words.textContent = `「${query}」`;
+      option.append(place, 'で', words, `を${target.verb}`);
+      option.setAttribute('aria-label', option.textContent);
+      option.addEventListener('pointerdown', event => event.preventDefault());
+      option.addEventListener('click', () => openSearchTarget(target));
+      return option;
+    }));
+    headerSearchTargets.hidden = false;
+    headerSearchInput.setAttribute('aria-activedescendant', `header-search-target-${SEARCH_TARGETS[targetIndex].route}`);
+  }
   headerSearch.addEventListener('submit', event => {
     event.preventDefault();
-    const query = headerSearchInput.value.trim();
-    headerSearch.classList.remove('is-expanded');
-    window.location.hash = `#search${query ? `?q=${encodeURIComponent(query)}` : ''}`;
+    openSearchTarget(listsTargets() ? SEARCH_TARGETS[targetIndex] : SEARCH_TARGETS.at(-1));
+  });
+  headerSearchInput.addEventListener('compositionstart', () => { headerSearchComposing = true; });
+  headerSearchInput.addEventListener('compositionend', () => { headerSearchComposing = false; headerSearchInput.dispatchEvent(new Event('input')); });
+  headerSearchInput.addEventListener('input', event => {
+    window.clearTimeout(headerSearchTimer);
+    headerSearchTimer = null;
+    if (listsTargets()) { targetIndex = 0; renderSearchTargets(); return; }
+    if (headerSearchComposing || event.isComposing || !headerSearchInput.value.trim()) return;
+    headerSearchTimer = window.setTimeout(() => openSearchTarget(SEARCH_TARGETS.at(-1)), 400);
+  });
+  headerSearchInput.addEventListener('focus', renderSearchTargets);
+  headerSearchInput.addEventListener('keydown', event => {
+    if (headerSearchTargets.hidden || event.isComposing || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    event.preventDefault();
+    targetIndex = (targetIndex + (event.key === 'ArrowDown' ? 1 : -1) + SEARCH_TARGETS.length) % SEARCH_TARGETS.length;
+    renderSearchTargets();
   });
   headerSearch.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { headerSearch.classList.remove('is-expanded'); headerSearchButton.focus(); }
+    if (event.key !== 'Escape') return;
+    if (!headerSearchTargets.hidden) { closeSearchTargets(); return; }
+    headerSearch.classList.remove('is-expanded');
+    headerSearchButton.focus();
   });
   document.addEventListener('pointerdown', event => {
-    if (!headerSearch.contains(event.target)) headerSearch.classList.remove('is-expanded');
+    if (headerSearch.contains(event.target)) return;
+    headerSearch.classList.remove('is-expanded');
+    closeSearchTargets();
   });
   const paletteToggle = root.querySelector('#palette-toggle');
   const paletteMenu = root.querySelector('#palette-menu');
@@ -543,6 +616,20 @@ export function createAppShell(root) {
       window.requestAnimationFrame(syncActive);
       searchButton.addEventListener('click', () => openMobilePageToolbar(searchButton, 'input[type="search"]', recordedActions ? 'search' : 'all'));
       mobileHeaderActions.append(searchButton);
+      if (searchHandoff && searchHandoff === activeRoute) {
+        searchHandoff = null;
+        // After the page has filled the field in: open its controls if folded and put the cursor at the end.
+        window.requestAnimationFrame(() => {
+          if (mobile.matches) openMobilePageToolbar(searchButton, 'input[type="search"]', 'all');
+          else {
+            const folded = pageSearch.closest('details');
+            if (folded) folded.open = true;
+            pageSearch.focus({ preventScroll: true });
+          }
+          const end = pageSearch.value.length;
+          pageSearch.setSelectionRange(end, end);
+        });
+      }
     }
     if (guideDate) {
       const dateButton = mobileActionButton('calendar', '番組表の日付を選択');
@@ -1340,8 +1427,11 @@ export function createAppShell(root) {
       closeNotifications();
       if (activeRoute !== route) headerSearchInput.value = '';
       activeRoute = route;
+      if (searchHandoff !== route) searchHandoff = null;
       headerSearch.hidden = route !== 'home' && route !== 'guide';
       headerSearch.classList.remove('is-expanded');
+      closeSearchTargets();
+      headerSearchInput.placeholder = route === 'home' ? 'シリーズ・録画・番組を検索…' : '番組を検索…';
       root.querySelectorAll('[data-route]').forEach(item => {
         const active = item.dataset.route === route;
         item.classList.toggle('is-active', active);

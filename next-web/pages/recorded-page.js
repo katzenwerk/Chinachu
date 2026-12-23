@@ -113,7 +113,7 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       <div class="reserves-controls">
         <div class="panel reserves-controls-panel">
           <div class="reserves-toolbar recorded-results-toolbar">
-            <label class="reserves-search"><input type="search" placeholder="番組名・放送局などを検索" aria-label="録画結果を検索" autocomplete="off"></label>
+            <label class="reserves-search"><input type="search" placeholder="番組名・放送局などで絞り込み" aria-label="録画結果を絞り込み" autocomplete="off"></label>
             <div class="recorded-view-switch" role="group" aria-label="表示形式">
               <button type="button" data-recorded-view="list" aria-pressed="true" title="リスト表示"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></button>
               <button type="button" data-recorded-view="card" aria-pressed="false" title="カード表示"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
