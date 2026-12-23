@@ -33,7 +33,10 @@ export function createChannelLogo(initialModel = {}, options = {}) {
     const name = normalizedText(model.name, '放送局名未取得');
     const fallbackText = normalizedText(model.fallbackText, name);
     const tooltipText = normalizedText(model.tooltip, name);
-    const nextUrl = normalizedText(model.url) || null;
+    // A badge (such as MP4) stands in for a broadcaster logo and never loads an image.
+    const badge = model.badge === true;
+    const nextUrl = badge ? null : normalizedText(model.url) || null;
+    element.classList.toggle('is-badge', badge);
     element.setAttribute('aria-label', tooltipText);
     element.title = tooltipText;
     fallback.textContent = fallbackText;

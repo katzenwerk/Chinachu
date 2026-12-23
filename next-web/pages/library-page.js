@@ -62,15 +62,16 @@ function fileModel(file) {
   const ts = file.kind === 'ts';
   const stamp = ts ? file.start : file.recordedAt ?? file.start ?? file.createdAt ?? file.modifiedAt;
   const timing = { withEnd: ts };
-  const fallback = ts ? file.channel || '放送局未取得' : 'mp4';
-  const channelLogoUrl = recordedChannelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData }) || file.channelLogoUrl || null;
+  // MP4 carries the MP4 badge, not a broadcaster logo, so it is not mistaken for a recording.
+  const fallback = ts ? file.channel || '放送局未取得' : 'MP4';
+  const channelLogoUrl = ts ? recordedChannelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData }) || file.channelLogoUrl || null : null;
   const channelName = channelLogoUrl ? file.channel || fallback : fallback;
   return {
     key: `${file.kind}:${file.id}`, recordedId: ts ? file.id : null,
     title: file.title, displayTitle: file.title, file,
     fileState: 'normal', playable: true, detailUrl: null,
     channelName, compactChannelName: ts || channelLogoUrl ? channelName : '', channelFallbackText: fallback,
-    channelTooltip: channelName, channelLogoUrl,
+    channelTooltip: channelName, channelLogoUrl, channelBadge: !ts,
     thumbnailUrl: file.thumbnailUrl || null,
     ...formatRecordedListDateTime(stamp, file.end, timing),
     broadcastText: formatRecordedCardDateTime(stamp, file.end, timing),

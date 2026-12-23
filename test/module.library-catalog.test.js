@@ -90,7 +90,8 @@ test('MP4 details show retained broadcast metadata while keeping all media actio
   assert.equal(model.summary, '概要文');
   assert.equal(model.detail, '番組詳細');
   assert.deepEqual(model.attributes, ['アニメ', '新']);
-  assert.equal(model.channel.logoUrl, '/api/channel/cs-a/logo.png');
+  assert.equal(model.channel.logoUrl, null);
+  assert.equal(model.channel.badge, 'MP4');
   assert.equal(model.media.thumbnailUrl, '/api/library/mp4-a/thumbnail.jpg');
   assert.equal(model.media.downloadUrl, '/api/library/mp4-a/file.mp4');
   assert.ok(model.media.playable);

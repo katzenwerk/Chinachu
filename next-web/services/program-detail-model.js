@@ -236,8 +236,7 @@ export function buildMp4DetailModel(file, context = null) {
     ...programDescription(program),
     overlappingReservations: null,
     phase: { key: 'mp4', label: 'MP4' },
-    channel: { name: file.channel || '放送局未取得',
-      logoUrl: channelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData }) || file.channelLogoUrl },
+    channel: { name: file.channel || '放送局未取得', logoUrl: null, badge: 'MP4' },
     dateTime: start ? formatDateTime(start, finitePositive(program.end))
       : file.createdAt ? '作成 ' + stamp(file.createdAt) : file.modifiedAt ? '更新 ' + stamp(file.modifiedAt) : '日時未取得',
     fileFacts: [

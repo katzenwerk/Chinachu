@@ -261,7 +261,8 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail, detail
       url: model.channelLogoUrl,
       name: model.channelName,
       fallbackText: model.channelFallbackText ?? model.channelName,
-      tooltip: model.channelTooltip
+      tooltip: model.channelTooltip,
+      badge: model.channelBadge === true
     });
     return true;
   }

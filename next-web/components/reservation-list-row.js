@@ -76,7 +76,8 @@ export function updateReservationListRow(row, model) {
     url: model.channelLogoUrl,
     name: model.channelName,
     fallbackText: model.channelFallbackText,
-    tooltip: model.channelTooltip
+    tooltip: model.channelTooltip,
+    badge: model.channelBadge === true
   });
 
   const program = row.querySelector('.reservation-list-program');

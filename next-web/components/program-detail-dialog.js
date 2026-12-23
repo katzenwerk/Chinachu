@@ -753,7 +753,9 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     const header = document.createElement('header');
     const headerSignature = JSON.stringify([model.channel, model.dateTime, model.phase, presentation, model.title]);
     header.innerHTML = '<div class="program-modal-channel"><span></span><div><p></p><div class="program-modal-title"><span class="program-modal-status"></span><span class="program-modal-status-reason" hidden></span><div class="program-modal-heading"><div class="program-modal-title-line"><h2></h2></div><small class="program-modal-epg-title" hidden></small></div></div></div></div><button class="guide-close" type="button" aria-label="閉じる">×</button>';
-    const nextLogo = createChannelLogo({ name: model.channel.name, url: model.channel.logoUrl }, { variant: 'list' });
+    const nextLogo = createChannelLogo(model.channel.badge
+      ? { name: model.channel.badge, fallbackText: model.channel.badge, badge: true }
+      : { name: model.channel.name, url: model.channel.logoUrl }, { variant: 'list' });
     header.querySelector('.program-modal-channel > span').replaceWith(nextLogo.element);
     header.querySelector('p').textContent = `${model.channel.name} · ${model.dateTime}`;
     const status = header.querySelector('.program-modal-status');

@@ -289,6 +289,7 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		}
 		if (channelName.textContent !== shownInfo.channelName) channelName.textContent = shownInfo.channelName || '';
 		if (badge.textContent !== shownInfo.badge) badge.textContent = shownInfo.badge || '';
+		badge.dataset.badge = shownInfo.badge || '';
 		if (title.textContent !== shownInfo.title) title.textContent = shownInfo.title || '';
 		title.hidden = !shownInfo.title;
 		if (description.textContent !== shownInfo.detail) description.textContent = shownInfo.detail || '';

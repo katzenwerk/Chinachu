@@ -2,7 +2,6 @@ import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
 import { getPageScroll, scrollPageBy } from '../components/page-scroll.js';
 import { createAutoLoader } from '../components/auto-load.js';
 import { openOriginalSeriesDialog, createSeriesRegistryView, additionalSeason } from '../components/series-registry-dialog.js';
-import { recordedChannelLogoUrl } from '../services/recorded-display.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { headerCompactMedia, MOBILE_QUERY } from '../components/mobile-layout.js';
@@ -870,10 +869,7 @@ function createEpisodeCard(episode, context) {
       if (mobile) button.setAttribute('aria-haspopup', 'menu');
       button.title = file.name;
       button.setAttribute('aria-label', `${title} MP4 ${file.name}。${mobile ? '操作メニュー' : '詳細を表示'}`);
-      const logo = createChannelLogo({
-        name: file.channel || 'mp4', fallbackText: 'mp4',
-        url: recordedChannelLogoUrl({ id: file.channelId, hasLogoData: file.hasLogoData })
-      }, { variant: 'thumbnail' });
+      const logo = createChannelLogo({ name: 'MP4', fallbackText: 'MP4', badge: true }, { variant: 'thumbnail' });
       logo.element.removeAttribute('title');
       button.append(logo.element);
       const item = () => ({ file, title, series: context.candidates[0], episode: episode.number,

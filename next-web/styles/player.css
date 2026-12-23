@@ -48,6 +48,8 @@
 .player-channel-logo[hidden], .player-badge:empty, .player-channel-name:empty { display: none; }
 .player-channel-name { max-width: 12em; overflow: hidden; font-size: 15px; white-space: nowrap; text-overflow: ellipsis; }
 .player-badge { flex: 0 0 auto; padding: 2px 6px; border-radius: 3px; background: #d9534f; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .06em; }
+/* MP4 uses the same filled tag as the library and series lists. */
+.player-badge[data-badge="MP4"] { display: grid; place-items: center; width: 48px; height: 24px; padding: 0; border-radius: 5px; background: var(--brand-strong, var(--base)); font-size: 12px; font-weight: 800; line-height: 1; }
 .player-stage .player-title { display: block; width: auto; height: auto; min-width: 0; padding: 0; overflow: hidden; border-radius: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; line-height: 1.4; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
 .player-stage .player-title:hover { background: transparent; }
 .player-description { flex: 1 0 100%; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: rgba(255,255,255,.75); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }

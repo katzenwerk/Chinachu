@@ -371,3 +371,16 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
 .tv-scroll-pad.is-vertical { grid-template: repeat(2,48px) / 48px; }
 .tv-scroll-pad.is-vertical [data-scroll-page="0,-1"] { grid-area: 1 / 1; }
 .tv-scroll-pad.is-vertical [data-scroll-page="0,1"] { grid-area: 2 / 1; }
+
+/* MP4 などの印：局ロゴと並んでも負けない、塗りつぶしの札にする */
+.channel-logo.is-badge .channel-logo-fallback {
+  width: min(100%, 48px);
+  height: min(100%, 24px);
+  border-radius: 5px;
+  background: var(--brand-strong, var(--base));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .06em;
+  line-height: 1;
+}
