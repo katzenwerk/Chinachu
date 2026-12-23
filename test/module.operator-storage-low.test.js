@@ -121,6 +121,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 		recordedCommandQueue: queued, recordedCommandRunning: false, recordedCommandsInFlight: 0, recordedCommandTimer: null,
 		isSeriesRenaming: () => false, recordedFolderApply: { queued: () => false },
 		lastRecordingTransitionAt: now, reserves: [], recording: [], isRecordedForReserve: () => false,
+		handoffDelay: require('../lib/handoff-delay').handoffDelay,
 		setTimeout(callback, delay) { const timer = { callback, delay }; timers.push(timer); return timer; },
 		operatorLog: line => logs.push(line), printProgram: row => row.id,
 		child_process: { spawn(command, args, options) {
@@ -129,7 +130,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 			const child = new EventEmitter(); child.pid = children.length + 1;
 			children.push(child); launches.push({ command, args: Array.from(args) }); return child;
 		} },
-		recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0,
+		recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, recordedLedgerLatest: null, recordedLedgerMissed: false,
 		RECORDED_DATA_FILE: '/fixture/recorded.json',
 		reservationStore: {
 			withLockAsync: async (file, callback) => { if (failSave) throw new Error('write failed'); return callback(); },
@@ -506,7 +507,7 @@ describe('Operator low-storage handling', function() {
 				assert.strictEqual(endpoint, '/tuners'); assert.strictEqual(timeout, 1000);
 				return new Promise(resolve => requests.push(resolve));
 			},
-			recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, shutdownStarted: false,
+			recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, recordedLedgerLatest: null, recordedLedgerMissed: false, shutdownStarted: false,
 			RECORDED_DATA_FILE: '/fixture/recorded.json',
 			reservationStore: {
 				withLockAsync: async (file, callback) => { lockCalls++; return callback(); },

@@ -28,6 +28,7 @@ const BROADCAST_CLOCK_TOOL = __dirname + '/tools/mirakurun-broadcast-clock.js';
 // 標準モジュールのロード
 const path = require('path');
 const fs = require('fs');
+const { handoffDelay } = require('./lib/handoff-delay');
 const http = require('http');
 const https = require('https');
 const os = require('os');
@@ -421,6 +422,10 @@ let recordedCommandsInFlight = 0;
 let recordedCommandTimer = null;
 let recordedLedgerWrites = Promise.resolve();
 let pendingRecordedLedgerWrites = 0;
+// The ledger as the last queued transaction left it, and whether a watcher update was
+// skipped while writes were pending. Only a skipped update needs the ledger read again.
+let recordedLedgerLatest = null;
+let recordedLedgerMissed = false;
 const failedRecordingSaves = new Set();
 let lastRecordingTransitionAt = 0;
 let importWasBlocked = false;
@@ -1287,6 +1292,7 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 				return await reservationStore.withLockAsync(RECORDED_DATA_FILE, () => {
 					const current = reservationStore.readArray(RECORDED_DATA_FILE);
 					const next = update(current);
+					recordedLedgerLatest = next === null ? current : next;
 					if (next === null) return false;
 					reservationStore.writeArrayAtomic(RECORDED_DATA_FILE, next);
 					operatorLog('WRITE: ' + RECORDED_DATA_FILE);
@@ -1310,9 +1316,14 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 	}).finally(() => {
 		pendingRecordedLedgerWrites--;
 		if (pendingRecordedLedgerWrites === 0) {
-			try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); } catch (error) {
-				operatorLog('WARNING: recorded ledger reload failed: ' + error.message);
-			}
+			const latest = recordedLedgerLatest;
+			recordedLedgerLatest = null;
+			if (recordedLedgerMissed) {
+				recordedLedgerMissed = false;
+				try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); } catch (error) {
+					operatorLog('WARNING: recorded ledger reload failed: ' + error.message);
+				}
+			} else if (latest) recorded = latest;
 		}
 		wakePostProcessing();
 		completeOperatorShutdown();
@@ -1641,34 +1652,10 @@ let matchLedgerWakeAt = 0;
 // Merge overlapping start/end windows and wake at the next actual opening.
 // Queue expiry handles overload; waiting must never bypass a handoff window.
 function postProcessingDelay() {
-	const now = Date.now();
-	const windows = [[lastRecordingTransitionAt, lastRecordingTransitionAt + 15000]];
-	const addWindows = (program, reserve) => {
-		if (!program) return;
-		[program.start, program.end].forEach(value => {
-			const time = Number(value);
-			if (Number.isFinite(time) && time > 0 && time + 15000 > now) {
-				windows.push([time - 15000, time + 15000, reserve]);
-			}
-		});
-	};
-	reserves.forEach(program => {
-		if (program && !program.isSkip && !program.isConflict) addWindows(program, program);
+	return handoffDelay(Date.now(), reserves, recording, {
+		windows: [[lastRecordingTransitionAt, lastRecordingTransitionAt + 15000]],
+		isRecorded: isRecordedForReserve
 	});
-	recording.forEach(program => addWindows(program));
-	windows.sort((left, right) => left[0] - right[0]);
-	// 録画済みの予約は待ちに数えない。確認は台帳を全件たどるため、待ちに関わる窓だけで行う。
-	const recordedReserves = new Map();
-	let readyAt = now;
-	for (const [start, end, reserve] of windows) {
-		if (start > readyAt) break;
-		if (reserve) {
-			if (!recordedReserves.has(reserve)) recordedReserves.set(reserve, isRecordedForReserve(reserve));
-			if (recordedReserves.get(reserve)) continue;
-		}
-		if (end > readyAt) readyAt = end;
-	}
-	return readyAt - now;
 }
 
 function importRecordingBlocked(delay = postProcessingDelay()) {
@@ -1689,16 +1676,7 @@ function getAutoThumbnailSummary(remainingIds) {
 	const pendingId = folderPendingId();
 	if (config.recordedThumbnailAutoEnabled === false) return { remaining: 0, candidate: null };
 	const resolver = require('./lib/match-detail-resolver');
-	const blockedById = new Map(), blockedKeys = new Set();
-	for (const item of reservationStore.readArray(MATCH_DATA_FILE)) {
-		const entry = resolver.normalizeMatchEntry(item);
-		if (!resolver.isExplicitDeletion(item) && !entry.fileMissing) continue;
-		const id = (entry.recording || entry.fileMissing)?.recordedId;
-		if (id) {
-			if (!blockedById.has(id)) blockedById.set(id, []);
-			blockedById.get(id).push(entry.key);
-		} else if (entry.key) blockedKeys.add(entry.key);
-	}
+	const { blockedById, blockedKeys } = thumbnailBlockedEntries(resolver);
 	const recordingIds = new Set(recording.map(item => String(item.id)));
 	const openPaths = new Set(Array.from(activeRecordingOutputs, output => String(output.path || '')));
 	for (const item of recording) if (item.recorded) openPaths.add(path.resolve(__dirname, item.recorded));
@@ -1712,6 +1690,31 @@ function getAutoThumbnailSummary(remainingIds) {
 				(blockedById.get(String(entry.id)) || []).some(value => !value || !key || value === key);
 		}
 	});
+}
+
+// Recordings the match ledger marks deleted or missing. Read again only when match.json changes:
+// the post-processing status asks for the thumbnail summary every few seconds.
+let thumbnailBlockedCache = null;
+function thumbnailBlockedEntries(resolver) {
+	// Without a stamp the ledger is read as before; reading reports any real error.
+	let stamp = null;
+	try {
+		const stat = fs.statSync(MATCH_DATA_FILE, { bigint: true });
+		stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+	} catch (_) { /* read below */ }
+	if (stamp && thumbnailBlockedCache?.stamp === stamp) return thumbnailBlockedCache;
+	const blockedById = new Map(), blockedKeys = new Set();
+	for (const item of reservationStore.readArray(MATCH_DATA_FILE)) {
+		const entry = resolver.normalizeMatchEntry(item);
+		if (!resolver.isExplicitDeletion(item) && !entry.fileMissing) continue;
+		const id = (entry.recording || entry.fileMissing)?.recordedId;
+		if (id) {
+			if (!blockedById.has(id)) blockedById.set(id, []);
+			blockedById.get(id).push(entry.key);
+		} else if (entry.key) blockedKeys.add(entry.key);
+	}
+	thumbnailBlockedCache = { stamp, blockedById, blockedKeys };
+	return thumbnailBlockedCache;
 }
 
 function stopAutoIfRecordingLimitExceeded() {
@@ -5019,9 +5022,11 @@ chinachu.jsonWatcher(
 		recordedThumbnailGenerator.resume();
 
 		if (recording.length > 0) {
+			// Rewrite the recovery rows only when a reservation change reached them.
+			const before = JSON.stringify(recording);
 			reserves.forEach(recordingUpdater);
 
-			writeRecordingData();
+			if (JSON.stringify(recording) !== before) writeRecordingData();
 		}
 	},
 	{ create: [], now: false }
@@ -5037,6 +5042,7 @@ chinachu.jsonWatcher(
 		}
 
 		if (pendingRecordedLedgerWrites === 0) recorded = data;
+		else recordedLedgerMissed = true;
 		operatorLog(mes);
 		wakePostProcessing();
 	},

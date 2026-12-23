@@ -83,6 +83,7 @@ const { Server: SocketIOServer } = require('socket.io');
 const chinachu = require('chinachu-common');
 const mirakurun = new (require("mirakurun").default)();
 const openHost = require('./lib/wui-open-host');
+const { handoffDelay } = require('./lib/handoff-delay');
 const runtimePrivileges = require('./lib/runtime-privileges');
 const runtimePathsModule = require('./lib/runtime-paths');
 const mirakurunConnection = require('./lib/mirakurun-connection');
@@ -213,16 +214,7 @@ function seriesBackgroundDelay() {
 	// Initial jsonWatcher reads are asynchronous; do not interpret their
 	// not-yet-loaded arrays as proof that no handoff is approaching.
 	if (seriesTimingReady !== 3) return 30000;
-	const now = Date.now();
-	let until = now;
-	const upcoming = (reserves || []).filter(program => program && !program.isSkip && !program.isConflict);
-	for (const program of upcoming.concat(recording || [])) {
-		if (!program) continue;
-		for (const time of [Number(program.start), Number(program.end)]) {
-			if (Number.isFinite(time) && time - 15000 <= now && time + 15000 > until) until = time + 15000;
-		}
-	}
-	return until - now;
+	return handoffDelay(Date.now(), reserves, recording);
 }
 async function waitForSeriesBackground(signal) {
 	const combined = signal ? AbortSignal.any([signal, seriesBackgroundStop.signal]) : seriesBackgroundStop.signal;
