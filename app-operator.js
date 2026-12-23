@@ -28,7 +28,6 @@ const BROADCAST_CLOCK_TOOL = __dirname + '/tools/mirakurun-broadcast-clock.js';
 // 標準モジュールのロード
 const path = require('path');
 const fs = require('fs');
-const util = require('util');
 const http = require('http');
 const https = require('https');
 const os = require('os');
@@ -50,11 +49,6 @@ function operatorLog() {
 	console.log(formatJstLogTime() + ' - ' + Array.prototype.join.call(arguments, ' '));
 }
 
-// Node.js 24 では util.log が存在しないため、旧Chinachu互換のログ関数を補う
-// 既存の util.log がある環境では上書きしない
-if (typeof util.log !== 'function') {
-	util.log = operatorLog;
-}
 const child_process = require('child_process');
 
 // ディレクトリチェック
@@ -299,8 +293,6 @@ const mirakurunPath = mirakurunConnection.configureClient(mirakurun, config);
 
 mirakurun.userAgent = `Chinachu/${pkg.version} (operator)`;
 mirakurun.priority = recordingPriority;
-
-console.info(mirakurun);
 
 notificationSettings.warnings.forEach(message => operatorLog('WARNING: ' + message));
 if (storageThresholds.invalidCleanupKey) {
@@ -567,10 +559,10 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 		if (shutdownStarted || recordedMaintenance.isBusy() || (recordedThumbnailGenerator.getState().active || recordedThumbnailGenerator.getState().pending) ||
 			durationProbeQueue.length || activeDurationProbes.size || importProbeVerifying || pendingRecordedLedgerWrites || matchLedgerProcess ||
 			Number.isFinite(recordedMaintenance.nextRequestedAt())) {
-			throw recordedThumbnailRequestError('postprocessing_busy', 409, '録画後処理・録画保守の処理中です。完了後に再実行してください。');
+			throw ipcRequestError('postprocessing_busy', 409, '録画後処理・録画保守の処理中です。完了後に再実行してください。');
 		}
 		if (recordedCommandsInFlight || recordedCommandQueue.length) {
-			throw recordedThumbnailRequestError('recorded_command_busy', 409, '録画後コマンドの完了後に再実行してください。');
+			throw ipcRequestError('recorded_command_busy', 409, '録画後コマンドの完了後に再実行してください。');
 		}
 	},
 	onDone: job => {
@@ -697,20 +689,23 @@ function hasPrepReserveCheckTarget() {
 			continue;
 		}
 
+		// 録画済みの確認は録画済み台帳を全件たどるため、時刻で絞ってから行う。
+		if (!(program.start - clock < prepTime)) {
+			continue;
+		}
+
 		if (isRecordedForReserve(program)) {
 			continue;
 		}
 
-		if (program.start - clock < prepTime) {
-			// 番組開始前の準備期間中は、prepRecord() 済みかどうかに関係なく高速側を維持する。
-			if (clock <= program.start) {
-				return true;
-			}
+		// 番組開始前の準備期間中は、prepRecord() 済みかどうかに関係なく高速側を維持する。
+		if (clock <= program.start) {
+			return true;
+		}
 
-			// 番組開始後にまだ録画中扱いでない場合は、失敗後の再準備を拾いやすくする。
-			if (isRecording(program) === false) {
-				return true;
-			}
+		// 番組開始後にまだ録画中扱いでない場合は、失敗後の再準備を拾いやすくする。
+		if (isRecording(program) === false) {
+			return true;
 		}
 	}
 
@@ -774,6 +769,11 @@ function reservesChecker(program) {
 		return;
 	}
 
+	// 予約準備時間外。録画済みの確認は台帳を全件たどるため、この後に行う。
+	if (!(program.start - clock < prepTime)) {
+		return;
+	}
+
 	// すでに録画済みとして確定した番組は、同一放送時間内で再準備しない。
 	// 手動中止や LACK は短縮録画済みとして recorded.json に残すため、
 	// ここで再 PREPARE / 再 RECORD を防ぐ。
@@ -781,11 +781,8 @@ function reservesChecker(program) {
 		return;
 	}
 
-	// 予約準備時間内
-	if (program.start - clock < prepTime) {
-		if (isRecording(program) === false) {
-			prepRecord(program);
-		}
+	if (isRecording(program) === false) {
+		prepRecord(program);
 	}
 }
 
@@ -1634,23 +1631,29 @@ let matchLedgerWakeAt = 0;
 function postProcessingDelay() {
 	const now = Date.now();
 	const windows = [[lastRecordingTransitionAt, lastRecordingTransitionAt + 15000]];
-	const addWindows = program => {
+	const addWindows = (program, reserve) => {
 		if (!program) return;
 		[program.start, program.end].forEach(value => {
 			const time = Number(value);
 			if (Number.isFinite(time) && time > 0 && time + 15000 > now) {
-				windows.push([time - 15000, time + 15000]);
+				windows.push([time - 15000, time + 15000, reserve]);
 			}
 		});
 	};
 	reserves.forEach(program => {
-		if (program && !program.isSkip && !program.isConflict && !isRecordedForReserve(program)) addWindows(program);
+		if (program && !program.isSkip && !program.isConflict) addWindows(program, program);
 	});
-	recording.forEach(addWindows);
+	recording.forEach(program => addWindows(program));
 	windows.sort((left, right) => left[0] - right[0]);
+	// 録画済みの予約は待ちに数えない。確認は台帳を全件たどるため、待ちに関わる窓だけで行う。
+	const recordedReserves = new Map();
 	let readyAt = now;
-	for (const [start, end] of windows) {
+	for (const [start, end, reserve] of windows) {
 		if (start > readyAt) break;
+		if (reserve) {
+			if (!recordedReserves.has(reserve)) recordedReserves.set(reserve, isRecordedForReserve(reserve));
+			if (recordedReserves.get(reserve)) continue;
+		}
 		if (end > readyAt) readyAt = end;
 	}
 	return readyAt - now;
@@ -2340,7 +2343,9 @@ function shouldWakeRecordedStorage(program) {
 		return false;
 	}
 
-	if (isRecorded(program) || isRecording(program)) {
+	const remainTime = program.start - clock;
+
+	if (!(remainTime > 0 && remainTime <= recordedStorageWakeupBeforeTime)) {
 		return false;
 	}
 
@@ -2348,9 +2353,7 @@ function shouldWakeRecordedStorage(program) {
 		return false;
 	}
 
-	const remainTime = program.start - clock;
-
-	return remainTime > 0 && remainTime <= recordedStorageWakeupBeforeTime;
+	return !isRecorded(program) && !isRecording(program);
 }
 
 // 録画保存先HDD起動履歴を掃除する
@@ -4281,9 +4284,6 @@ function chooseStorageDisplayState(destination, observed) {
 	if (observed.safetyBlocked === true) return observed;
 	if (!cached || !storageRuntimeState.matchesDestination(cached, destination)) return observed;
 	if (Number(cached.capacityCheckedAt) > Number(observed.capacityCheckedAt)) return cached;
-	if (!observed.filesystemKey || !cached.filesystemKey ||
-		observed.filesystemKey !== cached.filesystemKey ||
-		observed.mountFingerprint !== cached.mountFingerprint) return observed;
 	return observed;
 }
 
@@ -4524,17 +4524,9 @@ function applyManualStorageSnapshots(states, selected, allRequested) {
 	});
 }
 
-function manualStorageRefreshError(code, statusCode, publicMessage) {
-	const error = new Error(publicMessage);
-	error.code = code;
-	error.statusCode = statusCode;
-	error.publicMessage = publicMessage;
-	return error;
-}
-
 async function handleManualStorageRefresh(request) {
 	if (!request || (request.all !== true && !Object.prototype.hasOwnProperty.call(request, 'storageId'))) {
-		throw manualStorageRefreshError('invalid_request', 400, '更新対象が不正です。');
+		throw ipcRequestError('invalid_request', 400, '更新対象が不正です。');
 	}
 	const configured = storageHealth.getDestinations(config);
 	let selected;
@@ -4544,11 +4536,11 @@ async function handleManualStorageRefresh(request) {
 		const requestedId = request.storageId === null ? null : String(request.storageId);
 		selected = configured.filter(destination => (destination.id || null) === requestedId);
 		if (selected.length !== 1) {
-			throw manualStorageRefreshError('storage_not_found', 404, '指定された録画先は設定されていません。');
+			throw ipcRequestError('storage_not_found', 404, '指定された録画先は設定されていません。');
 		}
 	}
 	if (selected.length === 0) {
-		throw manualStorageRefreshError('storage_not_found', 404, '更新対象の録画先がありません。');
+		throw ipcRequestError('storage_not_found', 404, '更新対象の録画先がありません。');
 	}
 
 	const refresh = storageManualRefresh.collect(selected, {
@@ -4590,7 +4582,7 @@ function startStorageRefreshServer() {
 
 startStorageRefreshServer();
 
-function recordedThumbnailRequestError(code, statusCode, publicMessage) {
+function ipcRequestError(code, statusCode, publicMessage) {
 	const error = new Error(publicMessage);
 	error.code = code;
 	error.statusCode = statusCode;
@@ -4874,11 +4866,11 @@ function handleRecordedThumbnailRequest(request) {
 	if (request && request.action === 'stop-recording') {
 		const id = typeof request.recordingId === 'string' ? request.recordingId : '';
 		if (!/^[a-z0-9]+$/i.test(id)) {
-			throw recordedThumbnailRequestError('invalid_recording_id', 400, '録画IDが不正です。');
+			throw ipcRequestError('invalid_recording_id', 400, '録画IDが不正です。');
 		}
 		const program = recording.find(item => item.id === id);
 		if (!program) {
-			throw recordedThumbnailRequestError('recording_not_found', 404, '指定された番組は録画中ではありません。');
+			throw ipcRequestError('recording_not_found', 404, '指定された番組は録画中ではありません。');
 		}
 		if (program._operatorHistoryPending || program._operatorManualRemovalPending) {
 			return { accepted: true, status: 'finishing' };
@@ -4894,7 +4886,7 @@ function handleRecordedThumbnailRequest(request) {
 			wakePostProcessing();
 			return { version: 1, job };
 		}
-		if (!['run', 'rename'].includes(request.action)) throw recordedThumbnailRequestError('invalid_request', 400, '振り分け操作が不正です。');
+		if (!['run', 'rename'].includes(request.action)) throw ipcRequestError('invalid_request', 400, '振り分け操作が不正です。');
 		const input = { requestId: request.requestId,
 			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
 			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined };
@@ -4910,11 +4902,11 @@ function handleRecordedThumbnailRequest(request) {
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
 		['state', 'monitor-status', 'folder-import-destinations', 'folder-import-unregistered',
 			'folder-import-pause'].includes(request.maintenanceAction) : request?.action === 'status')) {
-		throw recordedThumbnailRequestError('folder_organize_busy', 409, '振り分け適用中です。完了後に再操作してください。');
+		throw ipcRequestError('folder_organize_busy', 409, '振り分け適用中です。完了後に再操作してください。');
 	}
 	if (request?.id && !(request.maintenance ? ['state', 'monitor-status'].includes(request.maintenanceAction) : request.action === 'status')) {
 		const pendingId = folderPendingId();
-		if (pendingId === '*' || String(request.id) === pendingId) throw recordedThumbnailRequestError('folder_recovery_required', 409, '未完了の振り分けを復旧してから操作してください。');
+		if (pendingId === '*' || String(request.id) === pendingId) throw ipcRequestError('folder_recovery_required', 409, '未完了の振り分けを復旧してから操作してください。');
 	}
 	if (request && request.organizerIndex === true) return updateRecordedSeriesIndex(request);
 	if (request?.maintenance === true && request.maintenanceAction === 'monitor-status') return postProcessingMonitorStatus(request.recordingJobsOnly === true);
@@ -4922,7 +4914,7 @@ function handleRecordedThumbnailRequest(request) {
 	const id = request && String(request.id || '');
 	const outputPath = recordedThumbnail.resolveOutputPath(RECORDED_THUMBNAIL_DIR, id);
 	if (!outputPath) {
-		throw recordedThumbnailRequestError('invalid_recorded_id', 400, '録画IDが不正です。');
+		throw ipcRequestError('invalid_recorded_id', 400, '録画IDが不正です。');
 	}
 	if (request && request.action === 'status') {
 		return recordedThumbnailGenerator.getStatus(id);
@@ -4936,8 +4928,8 @@ function handleRecordedThumbnailRequest(request) {
 	const fileResolver = require('./lib/match-detail-resolver');
 	const matchItems = reservationStore.readArray(MATCH_DATA_FILE);
 	const match = matchItems.filter(item => (fileResolver.normalizeMatchEntry(item).recording || fileResolver.normalizeMatchEntry(item).fileMissing || {}).recordedId === id);
-	if (match.some(fileResolver.isExplicitDeletion)) throw recordedThumbnailRequestError('recorded_deleted', 410, '削除済みの録画は生成できません。');
-	if (match.some(item => fileResolver.normalizeMatchEntry(item).fileMissing)) throw recordedThumbnailRequestError('recorded_file_missing', 410, '行方不明の録画です。状態確認から明示的に捜索してください。');
+	if (match.some(fileResolver.isExplicitDeletion)) throw ipcRequestError('recorded_deleted', 410, '削除済みの録画は生成できません。');
+	if (match.some(item => fileResolver.normalizeMatchEntry(item).fileMissing)) throw ipcRequestError('recorded_file_missing', 410, '行方不明の録画です。状態確認から明示的に捜索してください。');
 	if (fs.existsSync(outputPath)) {
 		return recordedThumbnailGenerator.getStatus(id);
 	}
@@ -4946,18 +4938,18 @@ function handleRecordedThumbnailRequest(request) {
 	try {
 		entries = reservationStore.readArray(RECORDED_DATA_FILE);
 	} catch (error) {
-		throw recordedThumbnailRequestError('recorded_data_unavailable', 503, '録画管理データを読み取れません。');
+		throw ipcRequestError('recorded_data_unavailable', 503, '録画管理データを読み取れません。');
 	}
 	const entry = entries.find(item => item && String(item.id) === id);
 	if (!entry) {
-		throw recordedThumbnailRequestError('recorded_not_found', 404, '録画管理データが見つかりません。');
+		throw ipcRequestError('recorded_not_found', 404, '録画管理データが見つかりません。');
 	}
 	if (entry.operatorResumePending === true) {
-		throw recordedThumbnailRequestError('recording_incomplete', 409, '再開待ちの録画からはサムネイルを生成できません。');
+		throw ipcRequestError('recording_incomplete', 409, '再開待ちの録画からはサムネイルを生成できません。');
 	}
 	if (typeof entry.recorded !== 'string' || entry.recorded.trim() === '' || !fs.existsSync(entry.recorded)) {
 		recordedThumbnailGenerator.markSourceMissing(id);
-		throw recordedThumbnailRequestError('recorded_file_missing', 410, '録画ファイルが見つかりません。');
+		throw ipcRequestError('recorded_file_missing', 410, '録画ファイルが見つかりません。');
 	}
 
 	const result = recordedThumbnailGenerator.enqueue({
@@ -4966,13 +4958,13 @@ function handleRecordedThumbnailRequest(request) {
 		durationSeconds: getRecordedThumbnailDuration(entry)
 	});
 	if (result.reason === 'queue-full') {
-		throw recordedThumbnailRequestError('thumbnail_queue_full', 429, 'サムネイル生成が混雑しています。時間をおいて再試行してください。');
+		throw ipcRequestError('thumbnail_queue_full', 429, 'サムネイル生成が混雑しています。時間をおいて再試行してください。');
 	}
 	if (result.reason === 'stopped') {
-		throw recordedThumbnailRequestError('operator_stopping', 503, 'Operator停止中のため生成を開始できません。');
+		throw ipcRequestError('operator_stopping', 503, 'Operator停止中のため生成を開始できません。');
 	}
 	if (result.reason === 'invalid') {
-		throw recordedThumbnailRequestError('invalid_recorded_data', 500, '録画管理データの保存先が不正です。');
+		throw ipcRequestError('invalid_recorded_data', 500, '録画管理データの保存先が不正です。');
 	}
 
 	return recordedThumbnailGenerator.getStatus(id);
