@@ -1,5 +1,5 @@
-import { requestSeriesRename } from '../services/series-client.js';
-import { announceFileOrganize } from '../services/task-notice.js';
+import { loadSeriesStatus, requestSeriesRename } from '../services/series-client.js';
+import { announceFileOrganize, announceTask } from '../services/task-notice.js';
 
 // The rename itself is a post-processing task in the Operator. Once registered the dialog closes and
 // the notice from the post-processing icon takes over; reopening it while the job waits shows progress.
@@ -133,6 +133,15 @@ export function openSeriesRenameDialog(series, trigger) {
       updateButtons();
     }
   }
+  // The server holds a preview or registration until a series rebuild ends. Say so when it takes a while.
+  async function requestWhenReady(input, waitingText) {
+    const timer = window.setTimeout(async () => {
+      const state = await loadSeriesStatus().catch(() => null);
+      if (requesting && !closed && (state?.building || state?.manualPending)) status.textContent = waitingText;
+    }, 1000);
+    try { return await requestSeriesRename(input); }
+    finally { window.clearTimeout(timer); }
+  }
   async function loadPreview() {
     retry.hidden = true;
     preview = null;
@@ -141,7 +150,8 @@ export function openSeriesRenameDialog(series, trigger) {
     requesting = true;
     updateButtons();
     try {
-      const result = await requestSeriesRename({ action: 'rename-preview', ...selection });
+      const result = await requestWhenReady({ action: 'rename-preview', ...selection },
+        'シリーズ情報の更新を待っています。終わると変更前後のファイル名を表示します…');
       if (closed) return;
       if (result.job) return void watch(result.job);
       preview = result;
@@ -163,11 +173,13 @@ export function openSeriesRenameDialog(series, trigger) {
     updateButtons();
     status.textContent = '後処理に登録しています…';
     try {
-      const { job } = await requestSeriesRename({ action: 'rename-run', ...selection, token: preview.token });
+      const { job } = await requestWhenReady({ action: 'rename-run', ...selection, token: preview.token },
+        'シリーズ情報の更新を待っています。終わると後処理に登録します。閉じても処理は続きます。');
       requesting = false;
       dialog.close();
       announceFileOrganize(job);
     } catch (error) {
+      if (closed) announceTask({ heading: 'リネームを登録できませんでした', detail: error.message, level: 'warning' });
       status.textContent = error.message;
       preview = null;
       retry.hidden = false;
