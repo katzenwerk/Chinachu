@@ -4,7 +4,8 @@ import { appendMobileContextButton } from './mobile-layout.js';
 import { createSeriesIdentificationIcon } from './series-identification-tag.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { channelDetailText } from '../services/recording-model.js';
-import { isRecordedResultPlayable, recordedResultWarnings, recordedFileState, savedTsResultInfo } from '../services/recorded-result-warnings.js';
+import { isRecordedResultPlayable, recordedResultWarnings, recordedFileState, savedTsResultInfo, tsAnalysisState } from '../services/recorded-result-warnings.js';
+import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
 import { tsIssueState } from '../services/ts-analysis-review.js';
 import { epgProgramTitle } from '../services/program-title.js';
 import { showSeriesTitles } from '../services/wui-config-client.js';
@@ -41,6 +42,15 @@ function cardState(item) {
 function savedTsCardSummary(item) {
   const saved = item?.savedTsAnalysis;
   const result = saved?.result;
+  // Not analysed yet: say when automatic analysis will take it, so it is not read as checked.
+  // The same recordings it takes: a recorded file in place, finished, not waiting to resume.
+  const analysable = isRecordedResultPlayable(item) && recordedFileState(item) === 'normal' &&
+    !item.operatorResumePending && Number(item.operatorRecordingEnd || item.end) <= Date.now();
+  const state = analysable ? tsAnalysisState(item, getAutoTsStatus()) : null;
+  if (state?.key === 'running' || state?.key === 'waiting') {
+    return { label: state.key === 'running' ? '解析:実行中' : '解析:待ち', findings: false, pending: true,
+      description: `${state.label}${state.description ? '\n' + state.description : ''}` };
+  }
   if (!result) return null;
   const info = savedTsResultInfo(saved);
   const parts = [];
@@ -49,7 +59,7 @@ function savedTsCardSummary(item) {
     if (Number.isFinite(result[key]) && result[key] > 0) parts.push(`${label} ${result[key].toLocaleString('ja-JP')}件`);
   }
   const labels = { NO_FINDINGS: '解析:OK', SUSPECT: '解析:異常', ERROR: '解析:失敗' };
-  const label = result.completed === false && result.status !== 'ERROR' ? '解析:未完了' : labels[result.status];
+  const label = result.completed === false && result.status !== 'ERROR' ? '解析:途中で停止' : labels[result.status];
   if (!label) return null;
   // No room on a card for the reason: show OK; the list and detail say why.
   const review = tsIssueState(item)?.state;

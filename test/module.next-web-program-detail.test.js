@@ -380,15 +380,23 @@ async function checkMaintenanceState() {
 	const jobs = recordingPostProcessingStates(taskSnapshot);
 	const grey = seriesRecordingStatuses(probe, jobs.get('probe'));
 	assert.deepStrictEqual(grey.map(({ label, tone }) => [label, tone]), [['ffprobe実行中', 'muted'], ['サムネイル待ち', 'muted']]);
-	assert.strictEqual(seriesRecordingIndicator(grey), 'muted');
+	assert.strictEqual(seriesRecordingIndicator(grey), 'pending');
 	assert.strictEqual(seriesRecordingStatuses(pending, jobs.get('pending'))[0].label, 'TS解析待ち');
-	assert.strictEqual(seriesRecordingStatuses(pending, undefined, true)[0].label, 'TS解析未完了');
+	// Automatic analysis will take a recording without a finished result: it waits, with the reason.
+	assert.deepStrictEqual(seriesRecordingStatuses(pending, undefined, { enabled: true, state: 'recording-limit' })
+		.map(({ label, description, pending: waits }) => [label, description, waits]), [['TS解析待ち', '録画本数・予約のため待機中', true]]);
+	assert.strictEqual(seriesRecordingStatuses(pending, undefined, { enabled: true, state: 'running', current: { id: 'pending' } })[0].label, 'TS解析中');
+	assert.strictEqual(seriesRecordingStatuses({ ...pending, savedTsAnalysis: { result: { status: 'CANCELLED', completed: false } } },
+		undefined, true)[0].label, 'TS解析待ち');
 	assert.deepStrictEqual(seriesRecordingStatuses(pending), []);
 	assert.equal(seriesRecordingIndicator(seriesRecordingStatuses({ ...pending, savedTsAnalysis: clean }, undefined, true)), null);
 	const interrupted = { ...pending, savedTsAnalysis: { result: { status: 'CANCELLED', completed: false } }, tsDrop: { completed: false } };
 	assert.strictEqual(seriesRecordingIndicator(seriesRecordingStatuses(interrupted)), 'muted');
+	assert.ok(seriesRecordingStatuses(interrupted).some(item => item.label === 'TS解析が途中で停止'));
 	const processingError = seriesRecordingStatuses({ ...pending, savedTsAnalysis: { result: { status: 'ERROR', error: 'fixture' } } });
 	assert.deepStrictEqual(processingError.map(({ label, kind }) => [label, kind]), [['TS解析失敗', 'processing-error']]);
+	assert.ok(seriesRecordingStatuses({ ...pending, savedTsAnalysis: { result: { status: 'ERROR', error: 'fixture' } } }, undefined, true)
+		.every(item => item.label !== 'TS解析待ち'), 'automatic analysis skips a failed recording');
 	const mixed = seriesRecordingStatuses({ ...probe, mirakurunDrop: { dropTotal: 3 } }, jobs.get('probe'), true);
 	assert.strictEqual(seriesRecordingIndicator(mixed), 'warning');
 	for (const unavailable of [{ deleted: true }, { fileMissing: { recordedId: 'probe' } },
@@ -422,7 +430,7 @@ async function checkMaintenanceState() {
 	const wrapper = logoContext.appendEventLogo(element(), logoEvent, { getRecordingJobs: () => currentJobs });
 	const button = wrapper.children[0], indicator = button.children[1];
 	assert.ok(!indicator.hidden && indicator.classes.has('is-muted'));
-	assert.match(indicator.innerHTML, /#icon-alert/);
+	assert.match(indicator.innerHTML, /#icon-clock/);
 	assert.strictEqual(programHoverTags(button.hover).get('サムネイル待ち'), 'muted');
 	logoContext.button = button;
 	currentJobs = { tasks: new Map(), sourceMissing: new Set() };

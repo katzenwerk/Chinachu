@@ -19,6 +19,7 @@ import { playLibraryFile, downloadLibraryFile } from '../services/library-playba
 import { programActionItems } from '../services/program-actions.js';
 import { buildMp4DetailModel } from '../services/program-detail-model.js';
 import { recordingPostProcessingStates, seriesRecordingIndicator, seriesRecordingStatuses } from '../services/recorded-result-warnings.js';
+import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
 import { loadSeriesProjection, loadSeriesRecordingJobs, loadSeriesStatus, removeSeriesOverride, setSeriesHidden } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
 import { subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
@@ -638,7 +639,8 @@ function eventRecordingStatuses(event, jobs) {
   const recordings = event.recordings || [];
   for (const recording of recordings) {
     const id = String(recording.recordedId);
-    for (const status of seriesRecordingStatuses(recording, jobs?.tasks.get(id), jobs?.autoTsEnabled, jobs?.sourceMissing.has(id))) {
+    const auto = jobs?.autoTsEnabled ? { ...getAutoTsStatus(), enabled: true } : null;
+    for (const status of seriesRecordingStatuses(recording, jobs?.tasks.get(id), auto, jobs?.sourceMissing.has(id))) {
       if (recordings.length > 1 && recording.recordedId) {
         unique.set(`${id}:${status.key}`, { ...status, label: `${status.label} (#${id})` });
       } else unique.set(status.key, status);
@@ -705,7 +707,8 @@ function appendEventLogo(host, event, context, options = {}) {
     previousTooltip = tooltip;
     const tone = seriesRecordingIndicator(statuses);
     indicator.hidden = tone === null;
-    indicator.classList.toggle('is-muted', tone === 'muted');
+    indicator.classList.toggle('is-muted', tone === 'muted' || tone === 'pending');
+    indicator.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#icon-${tone === 'pending' ? 'clock' : 'alert'}"></use></svg>`;
     button.setAttribute('aria-label', `${tooltip.replaceAll('\n', '、')}。${mobile ? '操作メニュー' : '詳細を表示'}`);
     setProgramHover(button, programHoverInfo(event, {
       channelLogoUrl: event.channel?.logoUrl,

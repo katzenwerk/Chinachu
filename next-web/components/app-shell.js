@@ -5,6 +5,7 @@ import { viewportCssPixels } from '../services/ui-scale.js';
 const icon = (name, small = false) => `<svg class="icon${small ? ' icon-small' : ''}"><use href="#icon-${name}"></use></svg>`;
 
 import { requestPostProcessingHold } from '../services/auto-ts-analysis-client.js';
+import { AUTO_TS_WAIT_REASONS } from '../services/recorded-result-warnings.js';
 import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
 import { cancelTask } from '../services/task-notice.js';
 
@@ -29,6 +30,7 @@ const sprite = `
     <symbol id="icon-menu" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m3-13h6m-6 4h6m-6 4h6"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="icon-options" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-5 0v6"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="icon-alert" viewBox="0 0 24 24"><path d="m12 3 10 18H2zM12 9v5m0 4h.01"/></symbol>
     <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
@@ -352,13 +354,6 @@ export function createAppShell(root) {
     } catch (error) { tsError.textContent = error.message; }
     finally { holdPending = false; holdButton.disabled = false; }
   });
-  // Why automatic TS analysis is waiting, said briefly for the TS row.
-  const TS_WAIT_REASONS = {
-    paused: 'TS解析を一時停止中',
-    'recording-limit': '録画本数・予約のため待機中',
-    'recording-transition': '録画切替のため待機中',
-    'manual-running': '手動の処理を優先中'
-  };
   // Work the user registered can be cancelled until it starts, from wherever it is listed.
   function cancelTaskButton(row) {
     const button = document.createElement('button');
@@ -387,7 +382,7 @@ export function createAppShell(root) {
     const auto = row.type === 'ts' ? monitor.auto : null;
     if (row.state === 'running') parts.push('実行中');
     else if (row.state === 'held') parts.push('停止中');
-    else if (auto && TS_WAIT_REASONS[auto.state] && row.state !== 'idle') parts.push(TS_WAIT_REASONS[auto.state]);
+    else if (auto && AUTO_TS_WAIT_REASONS[auto.state] && row.state !== 'idle') parts.push(AUTO_TS_WAIT_REASONS[auto.state]);
     else if (row.state === 'waiting') parts.push('待機中');
     const failed = Number(auto?.counts?.failed) || 0;
     if (failed > 0) parts.push(`失敗 ${failed}件`);

@@ -1,7 +1,8 @@
 import { loadRecordedMaintenance, requestRecordedMaintenance } from '../services/recorded-maintenance-client.js';
 import { invalidateResources } from '../services/api-client.js';
 import { notifyRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
-import { formatRecordingSeconds, savedTsResultInfo } from '../services/recorded-result-warnings.js';
+import { formatRecordingSeconds, savedTsResultInfo, tsAnalysisState } from '../services/recorded-result-warnings.js';
+import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
 import { tsIssueState, reviewFingerprint, TAIL_BOUNDARY_SECONDS } from '../services/ts-analysis-review.js';
 
 const STEP_LABELS = { checking: '対象確認中', running: '実行中', failed: '失敗', interrupted: '中断' };
@@ -483,7 +484,9 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     }
     const analysisInfo = savedTsResultInfo(analysis);
     const incompleteTs = stages.ts?.state === 'interrupted' || analysis?.lastAttempt?.status === 'INCOMPLETE' || analysis?.result?.status === 'INCOMPLETE';
-    const analysisText = progress('ts') || (analysis ? savedTsLabel(analysis) : failures.ts ? (incompleteTs ? '解析未完了' : '解析失敗') : '未解析');
+    const autoTs = analysis ? null : tsAnalysisState({ id }, getAutoTsStatus());
+    const analysisText = progress('ts') || (analysis ? savedTsLabel(analysis) : failures.ts ? (incompleteTs ? '途中で停止' : '解析失敗')
+      : autoTs.key === 'waiting' ? `解析待ち（${autoTs.description}）` : autoTs.key === 'running' ? '解析中' : '未解析');
     const hasAnalysisDetails = !!analysis || !!failures.ts;
     const tsAction = button(analysis || failures.ts ? '再解析' : '解析する', () => runTask('ts', !!analysis), !canProcess);
     tsAction.title = '保存TS全量を読み込みます。録画優先で待機・中断し、待機期限は10分です。';

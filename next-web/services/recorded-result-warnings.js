@@ -130,7 +130,7 @@ export function savedTsResultInfo(saved) {
   const result = saved?.result;
   if (!result) return { label: '未解析', findings: false, description: '' };
   if (result.status === 'ERROR') return { label: '解析失敗', findings: false, description: result.error || '' };
-  if (result.completed !== true) return { label: '解析未完了', findings: false, description: result.stopReason || '' };
+  if (result.completed !== true) return { label: '途中で停止', findings: false, description: result.stopReason || '' };
   const parts = [], notes = [];
   if (Number.isFinite(result.ccErrorEvents) && result.ccErrorEvents > 0) {
     parts.push(`CC ${result.ccErrorEvents.toLocaleString('ja-JP')}`);
@@ -288,6 +288,40 @@ export function recordedResultWarnings(item) {
 
 const postProcessingNames = { ffprobe: 'ffprobe', thumbnail: 'サムネイル', ts: 'TS解析' };
 
+// Why automatic TS analysis has not reached a recording yet (the Operator's auto.state), said briefly.
+export const AUTO_TS_WAIT_REASONS = {
+  held: '後処理を全体停止中',
+  paused: 'TS解析を一時停止中',
+  'recording-limit': '録画本数・予約のため待機中',
+  'recording-transition': '録画切替のため待機中',
+  'manual-running': '手動の処理を優先中'
+};
+
+// One recording's TS analysis, said the same way on every screen. auto is the Operator's automatic
+// analysis status (getAutoTsStatus(), or just { enabled }); task is 'waiting' or 'running' for work
+// queued for this recording. Automatic analysis takes every recording without a finished result,
+// one at a time, so such a recording is waiting for it, not "incomplete". It skips a failed one.
+export function tsAnalysisState(item, auto, task) {
+  const result = item?.savedTsAnalysis?.result;
+  const id = item?.recordedId ?? item?.id;
+  const reason = auto?.enabled ? AUTO_TS_WAIT_REASONS[auto.state] || '順番待ち' : '順番待ち';
+  if (task === 'running' || id != null && auto?.current && String(auto.current.id) === String(id)) {
+    return { key: 'running', label: 'TS解析中', description: '' };
+  }
+  if (task === 'waiting') return { key: 'waiting', label: 'TS解析待ち', description: result ? '順番待ち' : reason };
+  if (result?.status === 'ERROR') {
+    return { key: 'failed', label: 'TS解析失敗', description: [result.error, 'メンテナンスの「再解析」でやり直せます。'].filter(Boolean).join('\n') };
+  }
+  if (result && result.completed !== true) {
+    const stopped = result.stopReason || result.error || '';
+    return auto?.enabled
+      ? { key: 'waiting', label: 'TS解析待ち', description: [reason, stopped && `前回は途中で停止：${stopped}`].filter(Boolean).join('\n') }
+      : { key: 'stopped', label: 'TS解析が途中で停止', description: stopped };
+  }
+  if (result) return { key: 'done', label: '', description: '' };
+  return auto?.enabled ? { key: 'waiting', label: 'TS解析待ち', description: reason } : { key: 'none', label: '未解析', description: '' };
+}
+
 export function recordingPostProcessingStates(snapshot) {
   const recordings = new Map();
   for (const [state, jobs] of [['waiting', snapshot?.waiting], ['running', snapshot?.running]]) {
@@ -301,7 +335,8 @@ export function recordingPostProcessingStates(snapshot) {
   return recordings;
 }
 
-export function seriesRecordingStatuses(item, tasks, autoTsEnabled = false, sourceMissing = false) {
+// auto: the automatic TS analysis status, or true when only known to be on.
+export function seriesRecordingStatuses(item, tasks, auto = null, sourceMissing = false) {
   const available = item.current === true && recordedStatus(item) && recordedFileState(item) === 'normal' &&
     !item.deleted && !item.recordingPathMissing && !item.operatorResumePending && !sourceMissing;
   const statuses = recordedResultWarnings(item)
@@ -310,23 +345,25 @@ export function seriesRecordingStatuses(item, tasks, autoTsEnabled = false, sour
     .map(value => value.key === 'ts-drop-incomplete' ? { ...value, kind: 'post-processing', tone: 'muted' } : value);
   if (!available) return statuses;
 
-  const result = item.savedTsAnalysis?.result;
-  if (result?.status === 'ERROR') {
-    statuses.push(warning('ts-analysis-error', 'TS解析失敗', result.error, 'processing-error'));
-  } else if (!tasks?.ts && (result ? result.completed !== true : autoTsEnabled)) {
-    statuses.push(warning('ts-analysis-incomplete', 'TS解析未完了', result?.stopReason, 'post-processing', 'muted'));
+  const ts = tsAnalysisState(item, auto === true ? { enabled: true } : auto, tasks?.ts);
+  if (ts.key === 'failed') statuses.push(warning('ts-analysis-error', ts.label, ts.description, 'processing-error'));
+  else if (ts.key === 'stopped') statuses.push(warning('ts-analysis-stopped', ts.label, ts.description, 'post-processing', 'muted'));
+  else if (ts.key === 'waiting' || ts.key === 'running') {
+    statuses.push({ ...warning(`ts-${ts.key}`, ts.label, ts.description, 'post-processing', 'muted'), pending: true });
   }
 
   for (const [type, name] of Object.entries(postProcessingNames)) {
-    if (!tasks?.[type]) continue;
-    statuses.push(warning(`${type}-${tasks[type]}`, `${name}${tasks[type] === 'running' ? '実行中' : '待ち'}`,
-      null, 'post-processing', 'muted'));
+    if (type === 'ts' || !tasks?.[type]) continue;
+    statuses.push({ ...warning(`${type}-${tasks[type]}`, `${name}${tasks[type] === 'running' ? '実行中' : '待ち'}`,
+      null, 'post-processing', 'muted'), pending: true });
   }
   return statuses;
 }
 
+// warning: something about the recording itself; pending: only work still to come; muted: the rest.
 export function seriesRecordingIndicator(statuses) {
   if (statuses.some(status => status.kind !== 'post-processing')) return 'warning';
+  if (statuses.length && statuses.every(status => status.pending)) return 'pending';
   return statuses.length ? 'muted' : null;
 }
 
