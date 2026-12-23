@@ -177,6 +177,11 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .nav-status-dot { position: absolute; top: 7px; left: calc(50% + 5px); display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--brand-hover); pointer-events: none; }
 .nav-status-dot-alert { background: var(--danger); }
 .nav-status-dot[hidden] { display: none !important; }
+/* A dot that stays visible on an open menu too: timeline conflicts, storage warnings. */
+.nav-item .nav-alert-dot { display: block; flex: 0 0 8px; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--danger); }
+.nav-item .nav-alert-dot.is-warning { background: var(--warning); }
+.nav-item .nav-alert-dot[hidden] { display: none; }
+.app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-item .nav-alert-dot:not([hidden]) { position: absolute; top: 7px; left: calc(50% + 5px); margin-left: 0; }
 .nav-item.is-active .nav-status-dot { background: #fff; }
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-label,
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .badge,

@@ -77,12 +77,15 @@ function navItem([route, iconName, label]) {
   const seriesIndicators = route === 'series'
     ? '<span class="badge nav-count-badge recorded-count-badge" id="series-count-badge" hidden><span class="series-count-total is-link" data-href="#series?tab=all"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="series-count-attention is-link" data-href="#series?tab=attention"></span></span><span class="nav-status-dot" id="series-attention-dot" aria-hidden="true" hidden></span>'
     : '';
+  const storageIndicator = route === 'storage'
+    ? '<span class="nav-alert-dot" id="storage-alert-dot" aria-hidden="true" hidden></span>'
+    : '';
   const timelineIndicator = route === 'conflicts'
-    ? '<span class="timeline-conflict-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
+    ? '<span class="nav-alert-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
     : '';
   // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
   const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
-  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${timelineIndicator}${updateIndicator}</a>`;
+  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${timelineIndicator}${storageIndicator}${updateIndicator}</a>`;
 }
 
 export function createAppShell(root) {
@@ -1208,6 +1211,17 @@ export function createAppShell(root) {
       const conflictLabel = conflict ? `チューナー競合あり：${conflict.message}` : null;
       timelineLink.title = conflictLabel || 'タイムライン';
       timelineLink.setAttribute('aria-label', conflictLabel ? `タイムライン、${conflictLabel}` : 'タイムライン');
+      // Storage: the heaviest of the storage issues the notifications show; warning is amber, low and errors red.
+      const storageIssue = issues.filter(issue => issue.href === '#storage')
+        .sort((left, right) => Number(right.level !== 'warning') - Number(left.level !== 'warning'))[0];
+      const storageDot = root.querySelector('#storage-alert-dot');
+      const storageLink = root.querySelector('[data-route="storage"]');
+      if (storageDot && storageLink) {
+        storageDot.hidden = !storageIssue;
+        storageDot.classList.toggle('is-warning', storageIssue?.level === 'warning');
+        storageLink.title = storageIssue ? storageIssue.message : 'ストレージ';
+        storageLink.setAttribute('aria-label', storageIssue ? `ストレージ、${storageIssue.message}` : 'ストレージ');
+      }
       renderNotificationIndicator();
       renderNotificationItems(root.querySelector('.notification-issues'), issues, '未解決の警告はありません');
       renderNotificationItems(root.querySelector('.notification-activities'), activities, '最近の動作はありません', true);

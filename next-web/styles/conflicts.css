@@ -74,9 +74,6 @@
 .conflicts-load-segment { position: absolute; z-index: 1; top: 4px; bottom: 4px; display: flex; box-sizing: border-box; align-items: center; justify-content: center; min-width: 1px; border-right: 1px solid var(--panel); color: #fff; font-size: 10px; font-variant-numeric: tabular-nums; }
 
 /* Keep the timeline's red conflict indicator visible in both sidebar modes. */
-.nav-item .timeline-conflict-dot { display: block; flex: 0 0 8px; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--danger); }
-.nav-item .timeline-conflict-dot[hidden] { display: none; }
-.app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-item .timeline-conflict-dot:not([hidden]) { position: absolute; top: 7px; left: calc(50% + 5px); margin-left: 0; }
 
 .conflicts-timeline-explanation { display: contents; }
 .conflicts-timeline-explanation > summary { display: none; }
