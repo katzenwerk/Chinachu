@@ -98,7 +98,7 @@ describe('notification behavior contracts', function() {
 
 		const routes = prepareSettings(temporaryDir);
 		let view = external.publicSettings(external.read(temporaryDir));
-		assert.deepStrictEqual(view.events, { conflict: true, failure: true, abort: true, storageWarning: true, storage: true, disk: true, analysis: true, start: false, complete: false });
+		assert.deepStrictEqual(view.events, { conflict: true, failure: true, abort: true, storageWarning: true, storage: true, destination: true, disk: true, analysis: true, start: false, complete: false });
 		assert.ok(['mail', 'slack', 'pushover'].every(name => view.routes[name].configured && !view.routes[name].enabled));
 		assert.strictEqual(view.routes.command.configured, false);
 		assert.strictEqual(external.isCommandManaged(temporaryDir), false);
@@ -389,6 +389,24 @@ describe('notification behavior contracts', function() {
 		warningNow += 60000;
 		notifier.storage(warning, warningOptions); await drain();
 		assert.strictEqual(delivered.length, 12);
+
+		// A destination is told when it turns abnormal, again only after renotifyMs, and once when back.
+		const destination = { path: '/fixture/recorded', configuredPath: './recorded/' };
+		const gone = { status: 'device-missing', mountPoint: '/fixture' };
+		const destinationOptions = { upcoming: { count: 2, firstStart: Date.UTC(2026, 0, 1, 12) }, renotifyMs: 60000 };
+		notifier.destination(destination, gone, destinationOptions); notifier.destination(destination, gone, destinationOptions); await drain();
+		assert.strictEqual(delivered.length, 13);
+		assert.match(delivered.at(-1), /録画先の異常[\s\S]*ディスクが見つかりません[\s\S]*録画先: \.\/recorded\/[\s\S]*直近の予約: 2件（最初の開始: 2026\/01\/01 21:00:00 JST）/);
+		notifier = external.createNotifier(temporaryDir, log, { ...dependencies, now: () => warningNow }); // Persist across Operator restart.
+		notifier.destination(destination, gone); await drain();
+		assert.strictEqual(delivered.length, 13);
+		warningNow += 60000;
+		notifier.destination(destination, gone, destinationOptions); await drain();
+		assert.strictEqual(delivered.length, 14);
+		notifier.destination(destination, { status: 'ok', mountPoint: '/fixture' }); notifier.destination(destination, { status: 'ok' }); await drain();
+		assert.strictEqual(delivered.length, 15);
+		assert.match(delivered.at(-1), /録画先が復旧しました[\s\S]*内容: 復旧しました。/);
+		delivered.splice(12);
 
 		const finalizing = { ...program, start: missedStart + 60000, title: 'Recovery pending',
 			operatorRecordingEnd: missedStart + 120000, _operatorHistoryPending: true };

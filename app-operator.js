@@ -1094,6 +1094,10 @@ function shutdownOperator(signal) {
 		autoPostProcessingReviewTimer = null;
 	}
 	stopBroadcastClockMonitor();
+	if (storagePresenceTimer !== null) {
+		clearInterval(storagePresenceTimer);
+		storagePresenceTimer = null;
+	}
 	if (storageRefreshServer) {
 		storageRefreshServer.close();
 		storageRefreshServer = null;
@@ -4631,6 +4635,38 @@ function startStorageRefreshServer() {
 
 startStorageRefreshServer();
 
+// Periodic check of every recording destination, with or without reservations. It must not wake a
+// sleeping HDD, so it reads only mount information and /sys (lib/storage-presence.js); the full
+// Storage Health check runs only when the confirmed state changes, to update the storage screen.
+const STORAGE_PRESENCE_INTERVAL_MS = 60 * 1000;
+let storagePresenceTimer = null;
+const storagePresenceWatch = require('./lib/storage-presence').createPresenceWatch({
+	getDestinations: () => storageHealth.getDestinations(config),
+	getObservedMount: destination => storageMonitor.getByDestination(destination)?.mountPoint ||
+		storageDisplaySnapshots.get(storageRuntimeState.destinationToken(destination))?.mountPoint || null,
+	onConfirmed: (destination, result, previous) => {
+		const now = Date.now();
+		const upcoming = reserves.filter(program => program && !program.isSkip && program.end > now &&
+			storageHealth.findDestination(config, program)?.path === destination.path);
+		externalNotifier.destination(destination, result, {
+			upcoming: { count: upcoming.length, firstStart: Math.min(...upcoming.map(program => program.start)) }
+		});
+		if (previous === result.status) return;
+		operatorLog((result.status === 'ok' ? 'STORAGE PRESENCE: ok ' : 'WARNING: STORAGE PRESENCE: ' + result.status + ' ') +
+			destination.path + ' (mount ' + result.mountPoint + ')');
+		// Nothing has changed for the screen when the first check after startup finds it ok.
+		if (previous === null && result.status === 'ok') return;
+		runManualStorageRefresh({ storageId: destination.id || null }).catch(error => {
+			operatorLog('WARNING: storage refresh after presence change failed: ' + error.message);
+		});
+	}
+});
+function startStoragePresenceWatch() {
+	if (process.platform !== 'linux') return;
+	storagePresenceTimer = setInterval(() => storagePresenceWatch.check(), STORAGE_PRESENCE_INTERVAL_MS);
+	storagePresenceWatch.check();
+}
+
 function ipcRequestError(code, statusCode, publicMessage) {
 	const error = new Error(publicMessage);
 	error.code = code;
@@ -5109,5 +5145,6 @@ recordingRecovery.then(() => externalNotifier.conflicts(reserves));
 scheduleMatchLedgerUpdate('operator startup');
 reserveCheckLoop();
 startBroadcastClockMonitor();
+startStoragePresenceWatch();
 scheduleAutoPostProcessingReview();
 wakePostProcessing();

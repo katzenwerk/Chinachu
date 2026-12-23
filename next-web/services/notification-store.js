@@ -313,7 +313,8 @@ const EVENT_NOTICES = {
   missed: ['未録画を検出しました', 'error'],
   abort: ['録画を中止しました', 'warning'],
   analysis: ['録画に異常の疑いがあります', 'warning'],
-  disk: ['ディスクの異常を検知しました', 'error']
+  disk: ['ディスクの異常を検知しました', 'error'],
+  destination: ['録画先の異常を検知しました', 'error']
 };
 
 function announceEvent(entry) {
@@ -327,6 +328,15 @@ function announceEvent(entry) {
     pushActivity('disk-smart', `${heading}：${lines[1] || ''}`, '#storage', `${heading}：${lines[1] || ''}`,
       { level, toastObject: { heading, title: lines[0] || '', subtitle: lines.slice(1).join('　'), href: '#storage' } });
     if (!test) retryStorageData();
+    return;
+  }
+  if (entry.event === 'destination') {
+    // The periodic check's lines: 内容, 録画先, マウント先, 直近の予約.
+    const lines = String(entry.detail || '').split('\n').map(line => line.replace(/^[^:：]+[:：]\s*/u, ''));
+    if (lines[0]?.startsWith('復旧')) [heading, level] = ['録画先が復旧しました', 'activity'];
+    pushActivity('storage-destination', `${heading}：${lines[1] || ''}`, '#storage', `${heading}：${lines[1] || ''}`,
+      { level, toastObject: { heading, title: lines[1] || '', subtitle: level === 'activity' ? '' : lines[0] || '', href: '#storage' } });
+    retryStorageData();
     return;
   }
   const title = String(entry.title || 'タイトル未取得');
