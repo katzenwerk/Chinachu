@@ -746,18 +746,19 @@ function appendOverflowEvent(host, event, context, kind, selectedEpisode) {
   host.append(row);
 }
 
-function appendEventRow(host, label, count, events, context, kind, selectedEpisode = null) {
-  if (!events.length) return;
+// One row of logos: the first three in line, the rest behind "+N" so the row never wraps.
+function appendLogoRow(host, { className, label, count, items, appendLogo, appendOverflow }) {
+  if (!items.length) return;
   const row = document.createElement('div');
-  row.className = `series-event-row is-${kind}`;
+  row.className = className;
   const heading = document.createElement('span');
   heading.className = 'series-event-row-label';
   heading.textContent = `${label} ${count}件`;
   const logos = document.createElement('div');
   logos.className = 'series-recording-logos';
   const limit = 3;
-  events.slice(0, limit).forEach(event => appendEventLogo(logos, event, context, { kind, selectedEpisode }));
-  const omitted = events.slice(limit);
+  items.slice(0, limit).forEach(item => appendLogo(logos, item));
+  const omitted = items.slice(limit);
   if (omitted.length) {
     const overflow = document.createElement('details');
     overflow.className = 'series-event-overflow';
@@ -767,12 +768,20 @@ function appendEventRow(host, label, count, events, context, kind, selectedEpiso
     summary.setAttribute('aria-label', `${label}の残り${omitted.length}件を表示`);
     const panel = document.createElement('div');
     panel.className = 'series-event-overflow-panel';
-    omitted.forEach(event => appendOverflowEvent(panel, event, context, kind, selectedEpisode));
+    omitted.forEach(item => appendOverflow(panel, item));
     overflow.append(summary, panel);
     logos.append(overflow);
   }
   row.append(heading, logos);
   host.append(row);
+}
+
+function appendEventRow(host, label, count, events, context, kind, selectedEpisode = null) {
+  appendLogoRow(host, {
+    className: `series-event-row is-${kind}`, label, count, items: events,
+    appendLogo: (logos, event) => appendEventLogo(logos, event, context, { kind, selectedEpisode }),
+    appendOverflow: (panel, event) => appendOverflowEvent(panel, event, context, kind, selectedEpisode)
+  });
 }
 
 function recordingEventOrder(left, right) {
@@ -851,15 +860,8 @@ function createEpisodeCard(episode, context) {
   // TS actions already live on the recording history logos.
   const mp4Files = episode.libraryFiles?.filter(file => file.kind === 'mp4') || [];
   if (mp4Files.length) {
-    const row = document.createElement('div');
-    row.className = 'series-event-row';
-    const label = document.createElement('span');
-    label.className = 'series-event-row-label';
-    label.textContent = `MP4 ${mp4Files.length}件`;
-    const logos = document.createElement('div');
-    logos.className = 'series-recording-logos';
     const title = [context.seriesTitle, episode.label].filter(Boolean).join(' ');
-    for (const file of mp4Files) {
+    const appendMp4Logo = (logos, file) => {
       const entry = document.createElement('span');
       entry.className = 'series-event-logo-entry';
       const button = document.createElement('button');
@@ -881,9 +883,20 @@ function createEpisodeCard(episode, context) {
       }
       entry.append(button);
       logos.append(entry);
-    }
-    row.append(label, logos);
-    body.append(row);
+    };
+    appendLogoRow(body, {
+      className: 'series-event-row is-mp4', label: 'MP4', count: mp4Files.length, items: mp4Files,
+      appendLogo: appendMp4Logo,
+      appendOverflow: (panel, file) => {
+        const row = document.createElement('div');
+        row.className = 'series-event-overflow-row';
+        appendMp4Logo(row, file);
+        const name = document.createElement('span');
+        name.textContent = file.name;
+        row.append(name);
+        panel.append(row);
+      }
+    });
   }
   if (episode.virtual && !episode.libraryFiles?.length) card.classList.add('is-virtual');
   card.append(media, body);

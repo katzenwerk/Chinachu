@@ -109,12 +109,12 @@
 .series-episode-card.is-virtual .series-episode-subtitle-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .series-episode-absence { font-size: 11px; }
 .series-event-rows { display: flex; flex-direction: column; gap: 0; min-width: 0; margin-top: 2px; }
-.series-event-row { display: grid; grid-template-columns: 72px minmax(0,1fr); gap: 5px; align-items: center; min-width: 0; }
-.series-event-row-label { color: var(--muted); font-size: 10px; white-space: nowrap; }
-.series-recording-logos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; min-height: 28px; }
-.series-event-logo-entry { position: relative; display: inline-flex; flex: 0 0 auto; align-items: center; width: 52px; max-width: 100%; }
+.series-event-row { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 4px; align-items: center; min-width: 0; }
+.series-event-row-label { color: var(--muted); font-size: 10px; line-height: 1.2; word-break: keep-all; }
+.series-recording-logos { display: flex; flex-wrap: nowrap; align-items: center; gap: 3px; min-width: 0; min-height: 28px; }
+.series-event-logo-entry { position: relative; display: inline-flex; flex: 0 1 auto; align-items: center; min-width: 0; }
 .series-recording-logo { position: relative; display: grid; grid-template-columns: minmax(0,1fr); width: 100%; min-width: 0; min-height: 28px !important; height: 28px; padding: 0; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; opacity: 1; }
-.series-recording-logo .channel-logo.is-thumbnail { grid-template-columns: minmax(0,1fr); max-width: 100%; }
+.series-recording-logo .channel-logo.is-thumbnail { grid-template-columns: minmax(0,1fr); width: auto; max-width: 100%; }
 .series-recording-logo .channel-logo.is-thumbnail .channel-logo-image { max-width: min(100%,50px); }
 .series-event-logo-entry.is-selected :is(.channel-logo-image,.channel-logo-fallback):not([hidden]) { border-radius: 5px; outline: 2px solid var(--focus); }
 .series-recording-logo.is-deleted { opacity: .48; filter: grayscale(.75); }
