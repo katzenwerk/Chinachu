@@ -1,3 +1,4 @@
+import { recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
 import { formatRecordedCardDuration, recordedChannelLogoUrl as channelLogoUrl } from './recorded-display.js';
 import {
   formatRecordingSeconds,
@@ -419,7 +420,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
         program.fileExists !== false && program.cleanupState !== 'deleted' && program.operatorResumePending !== true &&
         validText(program.recorded) !== null,
       thumbnailUrl: recordedState && recordedId !== null
-        ? `/api/recorded/${encodeURIComponent(recordedId)}/thumbnail.jpg`
+        ? recordedThumbnailImageUrl(recordedId)
         : null,
       previewUrl: state.key === 'recording' && programId !== null && Boolean(program.pid) &&
         validText(program.recorded) !== null && program.tuner?.isScrambling !== true

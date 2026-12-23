@@ -1,5 +1,9 @@
 const TERMINAL_FAILURES = new Set(['source-missing', 'failed']);
 const readyListeners = new Set();
+// The newest version seen for each recording's thumbnail. Within one page the browser reuses
+// an image it already loaded from the same URL, so a regenerated thumbnail needs a new URL
+// even where the screen is redrawn with the address it had before.
+const latestVersions = new Map();
 
 export function subscribeRecordedThumbnailReady(listener) {
   readyListeners.add(listener);
@@ -7,6 +11,7 @@ export function subscribeRecordedThumbnailReady(listener) {
 }
 
 export function notifyRecordedThumbnailReady(recordedId, updatedAt) {
+  rememberVersion(recordedId, updatedAt || Date.now());
   readyListeners.forEach(listener => listener({ recordedId, updatedAt }));
 }
 
@@ -14,9 +19,19 @@ function thumbnailBaseUrl(recordedId) {
   return `/api/recorded/${encodeURIComponent(recordedId)}/thumbnail`;
 }
 
+function rememberVersion(recordedId, version) {
+  const id = String(recordedId);
+  const value = Number(version);
+  if (Number.isFinite(value) && !(latestVersions.get(id) >= value)) latestVersions.set(id, value);
+}
+
+// cacheKey: the version the caller knows (the file's update time). The newer of it and
+// the one remembered from a ready notice goes into the URL.
 export function recordedThumbnailImageUrl(recordedId, cacheKey = null) {
   const url = `${thumbnailBaseUrl(recordedId)}.jpg`;
-  return cacheKey === null ? url : `${url}?_n=${encodeURIComponent(cacheKey)}`;
+  if (cacheKey !== null) rememberVersion(recordedId, cacheKey);
+  const version = latestVersions.get(String(recordedId)) ?? cacheKey;
+  return version === null || version === undefined ? url : `${url}?_n=${encodeURIComponent(version)}`;
 }
 
 async function readJson(response, fallbackMessage) {

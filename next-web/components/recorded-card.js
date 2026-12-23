@@ -23,7 +23,7 @@ function text(value, fallback = '') {
 }
 
 function thumbnailUrl(recordedId) {
-  return `/api/recorded/${encodeURIComponent(recordedId)}/thumbnail.jpg`;
+  return recordedThumbnailImageUrl(recordedId);
 }
 
 function detailUrl(item, recordedId) {
@@ -172,9 +172,10 @@ export function createRecordedCard(initialModel, { onWatch, onOpenDetail, detail
   setProgramHover(detailLink, () => ({ ...currentModel.hover, seriesLabel: currentModel.series?.label }));
   let currentThumbnailUrl = null;
   let signature = null;
-  const unsubscribeThumbnail = subscribeRecordedThumbnailReady(({ recordedId, updatedAt }) => {
+  // The notice has already recorded the new version, so the card's next model gives this URL too.
+  const unsubscribeThumbnail = subscribeRecordedThumbnailReady(({ recordedId }) => {
     if (String(currentModel.recordedId) !== String(recordedId) || !currentModel.thumbnailUrl) return;
-    currentThumbnailUrl = recordedThumbnailImageUrl(recordedId, updatedAt || Date.now());
+    currentThumbnailUrl = recordedThumbnailImageUrl(recordedId);
     preview.src = currentThumbnailUrl;
   });
 
