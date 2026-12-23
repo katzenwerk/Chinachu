@@ -17,7 +17,14 @@ function recordedStatus(item) {
   return item?.status === 'RECORDED' || item?.status === 'RECORDED_UNTRACKED';
 }
 
+// Where the saved file starts and ends on the broadcast clock (TOT), when the Operator could read it.
+export function recordedBroadcastTime(item) {
+  const value = item?.recordedBroadcastTime;
+  return { start: finitePositive(value?.start), end: finitePositive(value?.end) };
+}
+
 // Operator process timestamps, not TS packet or tuner acquisition/release times.
+// fileStart/fileEnd are the saved file's ends on the broadcast clock (TOT), when known.
 export function operatorRecordingInfo(program) {
   const drop = program?.mirakurunDrop;
   const tunerName = text(drop?.tunerName) === null ? null : drop.tunerName;
@@ -32,9 +39,11 @@ export function operatorRecordingInfo(program) {
       hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(date);
     return timestamp % 1000 ? `${label}.${String(date.getMilliseconds()).padStart(3, '0')}` : label;
   };
-  return { tunerName, tunerIndex, start, end,
+  const file = recordedBroadcastTime(program);
+  return { tunerName, tunerIndex, start, end, fileStart: file.start, fileEnd: file.end,
     tunerLabel: tunerName ?? (tunerIndex === null ? '割当不明' : `チューナー #${tunerIndex}`),
-    startLabel: format(start), endLabel: format(end) };
+    startLabel: format(start), endLabel: format(end),
+    fileStartLabel: file.start === null ? null : format(file.start), fileEndLabel: file.end === null ? null : format(file.end) };
 }
 
 export function recordedFileState(item) {
@@ -196,25 +205,38 @@ export function recordedResultWarnings(item) {
     const recordingEnd = finitePositive(item?.operatorRecordingEnd);
     const fileSeconds = finitePositive(item?.recordedDurationSeconds);
     const interruptionCount = finiteNonNegative(item?.operatorInterruptionCount) || 0;
+    // The file's ends on the broadcast clock (TOT) share the clock of the programme's start and end,
+    // so they come first. Operator times are the server clock and lag by the stream's buffering.
+    const broadcast = recordedBroadcastTime(item);
     let headDelaySeconds = null;
     let tailShortageSeconds = null;
 
     if (programStart !== null) {
-      if (fileSeconds !== null && recordingEnd !== null && interruptionCount === 0) {
+      if (broadcast.start !== null) {
+        if (broadcast.start > programStart + 1000) headDelaySeconds = (broadcast.start - programStart) / 1000;
+      } else if (fileSeconds !== null && recordingEnd !== null && interruptionCount === 0) {
         const estimatedFileStart = recordingEnd - fileSeconds * 1000;
         if (estimatedFileStart > programStart + 1000) headDelaySeconds = (estimatedFileStart - programStart) / 1000;
       } else if (fileSeconds === null && recordingStart !== null && recordingStart > programStart + 1000) {
         headDelaySeconds = Math.ceil((recordingStart - programStart) / 1000);
       }
     }
-    if (!hasConfirmedEarlyEnd && programEnd !== null && recordingEnd !== null && recordingEnd < programEnd - 1000) {
-      tailShortageSeconds = Math.ceil((programEnd - recordingEnd) / 1000);
+    if (!hasConfirmedEarlyEnd && programEnd !== null) {
+      if (broadcast.end !== null) {
+        if (broadcast.end < programEnd - 1000) tailShortageSeconds = (programEnd - broadcast.end) / 1000;
+      } else if (recordingEnd !== null && recordingEnd < programEnd - 1000) {
+        tailShortageSeconds = Math.ceil((programEnd - recordingEnd) / 1000);
+      }
     }
     if (headDelaySeconds !== null) {
-      warnings.push(warning('head-shortage', '頭切れの可能性', `推定ファイル先頭が番組開始より${formatRecordingSeconds(headDelaySeconds, true)}遅れています`, 'estimated'));
+      warnings.push(warning('head-shortage', '頭切れの可能性', broadcast.start !== null
+        ? `録画の先頭が番組開始より${formatRecordingSeconds(headDelaySeconds, true)}遅れています（放送時刻）`
+        : `推定ファイル先頭が番組開始より${formatRecordingSeconds(headDelaySeconds, true)}遅れています`, 'estimated'));
     }
     if (tailShortageSeconds !== null) {
-      warnings.push(warning('tail-shortage', '尻切れの可能性', `録画終了が番組終了より${formatRecordingSeconds(tailShortageSeconds)}早い記録です`, 'estimated'));
+      warnings.push(warning('tail-shortage', '尻切れの可能性', broadcast.end !== null
+        ? `録画の末尾が番組終了より${formatRecordingSeconds(tailShortageSeconds, true)}早く終わっています（放送時刻）`
+        : `録画終了が番組終了より${formatRecordingSeconds(tailShortageSeconds)}早い記録です`, 'estimated'));
     }
     const expectedSeconds = finitePositive(item?.seconds) || (programStart !== null && programEnd !== null
       ? (programEnd - programStart) / 1000 : null);

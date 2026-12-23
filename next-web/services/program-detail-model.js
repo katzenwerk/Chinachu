@@ -256,7 +256,7 @@ export function buildMp4DetailModel(file, context = null) {
 export function buildProgramDetailModel(detail, now = Date.now()) {
   const match = detail.match || {};
   const program = { ...(detail.program || {}) };
-  for (const field of ['savedTsAnalysis', 'recordedDurationSeconds']) {
+  for (const field of ['savedTsAnalysis', 'recordedDurationSeconds', 'recordedBroadcastTime']) {
     if (Object.prototype.hasOwnProperty.call(match, field)) program[field] = match[field];
   }
   const parsedProgramAvailable = detail.currentSource != null || detail.resolution?.matchedBy !== 'minimal-match';

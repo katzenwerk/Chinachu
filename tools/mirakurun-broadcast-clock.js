@@ -83,6 +83,7 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 const { execFileSync } = require('child_process');
+const { decodeJstTime } = require('../lib/ts-broadcast-time');
 
 function parseArgs(argv) {
   const args = {
@@ -464,55 +465,18 @@ async function assertGuardSafe(options, includeTuner) {
   if (!available) throw new GuardSkipError(`no confirmed free ${type} tuner`, options.json);
 }
 
-function bcdToInt(byte) {
-  const high = (byte >> 4) & 0x0f;
-  const low = byte & 0x0f;
-
-  if (high > 9 || low > 9) {
-    throw new Error(`Invalid BCD byte: 0x${byte.toString(16)}`);
-  }
-
-  return high * 10 + low;
-}
-
 /**
  * Decode MJD + BCD time used in TDT/TOT.
  *
- * For Japanese ISDB/ARIB broadcast:
- *   The time value should be treated as JST wall-clock time.
- *
- * JavaScript Date stores time internally as UTC milliseconds.
- * Therefore, if the broadcast field says:
- *   2026-06-27 00:25:14 JST
- *
- * The Date object should represent:
- *   2026-06-26T15:25:14.000Z
+ * For Japanese ISDB/ARIB broadcast the field is JST wall-clock time;
+ * the returned Date holds the matching UTC instant.
  */
 function decodeMjdBcdJstAsDate(buf, offset) {
-  if (buf.length < offset + 5) {
-    throw new Error('JST_time field is too short');
+  const time = decodeJstTime(buf, offset);
+  if (time === null) {
+    throw new Error('Invalid JST_time field');
   }
-
-  const mjd = (buf[offset] << 8) | buf[offset + 1];
-  const hour = bcdToInt(buf[offset + 2]);
-  const minute = bcdToInt(buf[offset + 3]);
-  const second = bcdToInt(buf[offset + 4]);
-
-  if (hour > 23 || minute > 59 || second > 59) {
-    throw new Error(`Invalid time: ${hour}:${minute}:${second}`);
-  }
-
-  // MJD 40587 = 1970-01-01.
-  // Convert JST wall-clock milliseconds to UTC milliseconds by subtracting 9 hours.
-  const unixDays = mjd - 40587;
-
-  const jstWallClockMs =
-    unixDays * 86400 * 1000 +
-    hour * 3600 * 1000 +
-    minute * 60 * 1000 +
-    second * 1000;
-
-  return new Date(jstWallClockMs - 9 * 3600 * 1000);
+  return new Date(time);
 }
 
 function formatJst(date) {

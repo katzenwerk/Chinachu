@@ -232,6 +232,8 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
     addFact(facts, '使用チューナー', model.operatorRecording.tunerLabel);
     addFact(facts, '録画開始（Operator）', model.operatorRecording.startLabel);
     addFact(facts, '録画終了（Operator）', model.operatorRecording.endLabel);
+    if (model.operatorRecording.fileStartLabel) addFact(facts, '録画の先頭（放送時刻）', model.operatorRecording.fileStartLabel);
+    if (model.operatorRecording.fileEndLabel) addFact(facts, '録画の末尾（放送時刻）', model.operatorRecording.fileEndLabel);
   }
   addFact(facts, '所属作品', seriesContext?.seriesTitle || '未確定');
   addFact(facts, 'TID', seriesContext?.seriesId?.startsWith('local:') ? '対象外（オリジナル）' : seriesContext?.tidConfirmed ? String(seriesContext.tid) : '未確定');

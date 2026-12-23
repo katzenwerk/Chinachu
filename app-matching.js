@@ -397,6 +397,7 @@ function buildMatchItem(status, key, recorded, reserve, hasRecorded) {
 		recording: recording,
 		savedTsAnalysis: recorded && recorded.savedTsAnalysis || undefined,
 		recordedDurationSeconds: recorded && recorded.recordedDurationSeconds || undefined,
+		recordedBroadcastTime: recorded && recorded.recordedBroadcastTime || undefined,
 		deletion: null
 	};
 }

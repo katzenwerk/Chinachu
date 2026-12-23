@@ -93,6 +93,7 @@ const reservationStore = require('./lib/reservation-store');
 const matchV2 = require('./lib/match-v2');
 const bitrateStats = require('./lib/bitrate-stats');
 const { TsDropAnalyzer } = require('./lib/ts-drop-analyzer');
+const tsBroadcastTime = require('./lib/ts-broadcast-time');
 const chinachu = require('chinachu-common');
 const mirakurun = new (require("mirakurun").default)();
 
@@ -543,8 +544,8 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 			pendingRecordedLedgerWrites || recordedThumbnailGenerator.getState().active) return 'post-processing';
 		return null;
 	},
-	probe: filePath => new Promise(resolve => startDurationProbe({ filePath, queuedAt: Date.now(), maintenance: true,
-		callback: duration => resolve(duration) })),
+	probe: filePath => new Promise(resolve => startDurationProbe({ filePath, queuedAt: Date.now(), maintenance: true, broadcastTime: true,
+		callback: (duration, _queuedAt, _reason, broadcastTime) => resolve({ duration, broadcastTime }) })),
 	onChanged: () => { if (pendingRecordedLedgerWrites !== 0) return; try {
 		recorded = reservationStore.readArray(RECORDED_DATA_FILE);
 	} catch (error) {
@@ -1138,7 +1139,7 @@ function probeRecordedDuration(filePath, callback, importId, onStart) {
 		const [deferred] = durationProbeQueue.splice(replace, 1);
 		deferred.callback(null, deferred.queuedAt, 'queue-preempted');
 	}
-	durationProbeQueue.push({ filePath, callback, importId, onStart, queuedAt: Date.now() });
+	durationProbeQueue.push({ filePath, callback, importId, onStart, broadcastTime: true, queuedAt: Date.now() });
 	wakePostProcessing();
 	return true;
 }
@@ -1156,7 +1157,7 @@ function queueImportProbe(row, report) {
 		}
 		report(id, phase, reason);
 	};
-	return probeRecordedDuration(filePath, async (duration, _queuedAt, reason) => {
+	return probeRecordedDuration(filePath, async (duration, _queuedAt, reason, broadcastTime) => {
 		if (reason === 'import-paused') { report(id, 'deferred'); return; }
 		if (!duration || shutdownStarted) { finish('retryable', reason || 'probe-failed', '再生時間を取得できませんでした。'); return; }
 		if (importRecordingBlocked()) { report(id, 'deferred'); return; }
@@ -1167,7 +1168,7 @@ function queueImportProbe(row, report) {
 				finish('retryable', 'source-changed', '録画ファイルが変更されています。');
 				return;
 			}
-			if (await persistRecordedDuration(id, filePath, duration, undefined, true)) finish('complete');
+			if (await persistRecordedDuration(id, filePath, duration, undefined, true, broadcastTime)) finish('complete');
 			else if (importRecordingBlocked()) report(id, 'deferred');
 			else finish('retryable', 'save-failed', '再生時間を保存できませんでした。');
 		} catch (error) {
@@ -1210,7 +1211,7 @@ function startDurationProbe(job) {
 	let probe = null;
 	let completed = false;
 	let interrupted = null;
-	function complete(duration) {
+	function complete(duration, broadcastTime = null) {
 		if (completed) return;
 		completed = true;
 		if (probe) { activeDurationProbes.delete(probe); activeDurationProbeJobs.delete(probe); }
@@ -1221,7 +1222,7 @@ function startDurationProbe(job) {
 			if (interrupted === 'recording' && !shutdownStarted && durationProbeQueue.length < 128) {
 				durationProbeQueue.push({ ...job, queuedAt: Date.now() });
 			} else if (!shutdownStarted || job.maintenance === true) {
-				job.callback(duration, job.queuedAt, interrupted ? 'import-paused' : undefined);
+				job.callback(duration, job.queuedAt, interrupted ? 'import-paused' : undefined, broadcastTime);
 			}
 		} finally {
 			wakePostProcessing();
@@ -1247,7 +1248,15 @@ function startDurationProbe(job) {
 				complete(null);
 				return;
 			}
-			complete(Math.round(duration * 1000000) / 1000000);
+			const seconds = Math.round(duration * 1000000) / 1000000;
+			if (!job.broadcastTime) { complete(seconds); return; }
+			// ffprobeの長さとは別に、先頭・末尾の放送時刻をTOTから読む。読めなくても長さは保存する。
+			tsBroadcastTime.readTsBroadcastTime(job.filePath, { shouldStop: () => Boolean(interrupted) || shutdownStarted })
+				.catch(readError => {
+					operatorLog('WARNING: TOT read failed: ' + job.filePath + ' (' + readError.message + ')');
+					return null;
+				})
+				.then(broadcastTime => complete(interrupted ? null : seconds, tsBroadcastTime.ledgerValue(broadcastTime)));
 		});
 		activeDurationProbes.add(probe);
 		activeDurationProbeJobs.set(probe, { filePath: job.filePath, startedAt, importId: job.importId,
@@ -1550,7 +1559,7 @@ function recoverRecordingHistory() {
 	return Promise.all(recoveries);
 }
 
-function persistRecordedDuration(programId, recordedPath, duration, requestedAt, imported = false) {
+function persistRecordedDuration(programId, recordedPath, duration, requestedAt, imported = false, broadcastTime = null) {
 	return queueRecordedLedgerUpdate('recorded duration', current => {
 		if (imported && importRecordingBlocked()) return null;
 		const entry = current.find(value => value && value.id === programId && value.recorded === recordedPath);
@@ -1559,6 +1568,9 @@ function persistRecordedDuration(programId, recordedPath, duration, requestedAt,
 			return null;
 		}
 		entry.recordedDurationSeconds = duration;
+		// TOTから読んだファイル先頭・末尾の放送時刻。読めなければ残さない（古い値も消す）。
+		if (broadcastTime) entry.recordedBroadcastTime = broadcastTime;
+		else delete entry.recordedBroadcastTime;
 		return current;
 	}, () => {
 		operatorLog('DURATION: ' + duration.toFixed(6) + ' sec ' + recordedPath);
@@ -3901,9 +3913,9 @@ function doRecord(program, stream) {
 		const finalPath = program.recorded;
 		historySave.then(saved => {
 			if (saved && probeDurationAfterClose && !shutdownStarted) {
-				probeRecordedDuration(finalPath, (duration, requestedAt) => {
+				probeRecordedDuration(finalPath, (duration, requestedAt, _reason, broadcastTime) => {
 					if (duration !== null) {
-						persistRecordedDuration(program.id, finalPath, duration, requestedAt);
+						persistRecordedDuration(program.id, finalPath, duration, requestedAt, false, broadcastTime);
 						updateBitrateStatsAfterClose(program, finalPath, duration);
 					}
 					if (generateThumbnailAfterClose && config.recordedThumbnailAutoEnabled !== false && !shutdownStarted) {
