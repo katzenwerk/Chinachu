@@ -361,7 +361,9 @@ export function seriesRecordingStatuses(item, tasks, auto = null, sourceMissing 
 }
 
 // warning: something about the recording itself; pending: only work still to come; muted: the rest.
-export function seriesRecordingIndicator(statuses) {
+// TS findings marked OK (end boundary or reviewed) read as OK, so they put no mark on the logo.
+export function seriesRecordingIndicator(allStatuses) {
+  const statuses = allStatuses.filter(status => !(status.key === 'saved-ts' && status.tone === 'muted'));
   if (statuses.some(status => status.kind !== 'post-processing')) return 'warning';
   if (statuses.length && statuses.every(status => status.pending)) return 'pending';
   return statuses.length ? 'muted' : null;

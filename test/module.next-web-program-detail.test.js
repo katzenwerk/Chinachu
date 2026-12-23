@@ -390,6 +390,8 @@ async function checkMaintenanceState() {
 		undefined, true)[0].label, 'TS解析待ち');
 	assert.deepStrictEqual(seriesRecordingStatuses(pending), []);
 	assert.equal(seriesRecordingIndicator(seriesRecordingStatuses({ ...pending, savedTsAnalysis: clean }, undefined, true)), null);
+	assert.equal(seriesRecordingIndicator([{ key: 'saved-ts', kind: 'confirmed', tone: 'muted' }]), null, 'TS findings marked OK');
+	assert.equal(seriesRecordingIndicator([{ key: 'saved-ts', kind: 'confirmed', tone: 'warning' }]), 'warning');
 	const interrupted = { ...pending, savedTsAnalysis: { result: { status: 'CANCELLED', completed: false } }, tsDrop: { completed: false } };
 	assert.strictEqual(seriesRecordingIndicator(seriesRecordingStatuses(interrupted)), 'muted');
 	assert.ok(seriesRecordingStatuses(interrupted).some(item => item.label === 'TS解析が途中で停止'));
