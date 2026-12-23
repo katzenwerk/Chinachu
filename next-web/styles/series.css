@@ -106,6 +106,8 @@
 .series-episode-subtitle { min-height: 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .series-episode-card.is-virtual .series-episode-subtitle { display: flex; flex-direction: column; gap: 2px; overflow: visible; -webkit-line-clamp: unset; }
 .series-episode-subtitle-text:empty { display: none; }
+/* Keep two lines for the subtitle so the rows below start at the same height across a grid row. */
+.series-episode-card:not(.is-virtual) .series-episode-subtitle,.series-episode-card.is-virtual .series-episode-subtitle-text { min-height: 2.8em; }
 .series-episode-card.is-virtual .series-episode-subtitle-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .series-episode-absence { font-size: 11px; }
 .series-event-rows { display: flex; flex-direction: column; gap: 0; min-width: 0; margin-top: 2px; }
@@ -219,6 +221,7 @@
   .series-episode-grid[data-mobile-columns="1"] .series-episode-media { min-width: 0; border-radius: 6px; }
   .series-episode-grid[data-mobile-columns="1"] .series-episode-body { min-width: 0; gap: 3px; padding: 0; }
   .series-episode-grid[data-mobile-columns="1"] .series-episode-body > strong { overflow-wrap: anywhere; }
+  .series-episode-grid[data-mobile-columns="1"] :is(.series-episode-subtitle,.series-episode-subtitle-text) { min-height: 0; }
   .series-episode-grid[data-mobile-columns="1"] .series-event-rows { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px; }
   .series-episode-grid[data-mobile-columns="1"] .series-event-row { grid-template-columns: minmax(0,1fr); gap: 2px; }
 }
