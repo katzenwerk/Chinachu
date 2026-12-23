@@ -64,8 +64,17 @@ export async function loadResources(names, options = {}) {
   return Object.fromEntries(entries);
 }
 
+const invalidationListeners = new Set();
+
 export function invalidateResources(names = Object.keys(RESOURCE_PATHS)) {
   names.forEach(invalidateResource);
+  invalidationListeners.forEach(listener => listener(names));
+}
+
+// Told which resources were just changed, e.g. to refresh a count after a rule is edited.
+export function subscribeResourceInvalidation(listener) {
+  invalidationListeners.add(listener);
+  return () => invalidationListeners.delete(listener);
 }
 
 export async function loadStorageResources(options = {}) {

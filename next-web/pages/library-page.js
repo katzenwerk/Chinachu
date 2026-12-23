@@ -20,8 +20,11 @@ function element(tag, className, text) {
   return node;
 }
 
-function libraryHref({ view, storage, folder, q }) {
+const KIND_LABELS = { ts: 'TS', mp4: 'MP4' };
+
+function libraryHref({ view, storage, folder, q, kind }) {
   const params = new URLSearchParams();
+  if (KIND_LABELS[kind]) params.set('kind', kind);
   if (view === 'folders') {
     params.set('view', view);
     if (storage) params.set('storage', storage);
@@ -127,8 +130,9 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     return () => {};
   }
   const view = query.get('view') === 'folders' ? 'folders' : 'files';
+  // kind narrows the list to TS or MP4; the menu's counts open the list this way.
   const state = { view, storage: query.get('storage') || '', folder: query.get('folder') || '',
-    q: query.get('q') || '' };
+    q: query.get('q') || '', kind: KIND_LABELS[query.get('kind')] ? query.get('kind') : 'all' };
   let layout = readLayout(view);
   let request;
   let searchTimer;
@@ -244,7 +248,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
 
   function updateNavigation() {
     modes.replaceChildren(...[['files', 'ファイル'], ['folders', 'フォルダ']].map(([value, label]) => {
-      const item = link(label, libraryHref(value === view ? state : { ...state, view: value, storage: '', folder: '' }));
+      const item = link(label, libraryHref(value === view ? { ...state, kind: 'all' } : { ...state, view: value, storage: '', folder: '', kind: 'all' }));
       if (value === view) item.setAttribute('aria-current', 'page');
       return item;
     }));
@@ -270,7 +274,8 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   function render() {
     updateNavigation();
     if (!data) return;
-    summary.textContent = data.storage ? data.folders.length + 'フォルダ · ' + data.total + 'ファイル' : data.total + 'ファイル';
+    const files = data.storage ? data.folders.length + 'フォルダ · ' + data.total + 'ファイル' : data.total + 'ファイル';
+    summary.textContent = KIND_LABELS[state.kind] ? KIND_LABELS[state.kind] + 'のみ · ' + files : files;
     cards.forEach(card => card.dispose());
     cards = [];
     entries.className = layout === 'card' ? 'recorded-results-card-grid library-grid' : 'reservation-list library-list';

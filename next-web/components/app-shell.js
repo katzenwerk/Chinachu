@@ -68,15 +68,21 @@ function navItem([route, iconName, label]) {
   const reservationIndicators = route === 'reserves'
     ? '<span class="badge nav-count-badge" id="reservation-count-badge" hidden></span><span class="nav-status-dot" id="reservation-status-dot" aria-hidden="true" hidden></span>'
     : '';
+  const libraryIndicators = route === 'library'
+    ? '<span class="badge nav-count-badge recorded-count-badge" id="library-count-badge" hidden><span class="library-count-ts is-link" data-href="#library?kind=ts"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="library-count-mp4 is-link" data-href="#library?kind=mp4"></span></span>'
+    : '';
+  const ruleIndicators = route === 'rules'
+    ? '<span class="badge nav-count-badge" id="rule-count-badge" hidden></span>'
+    : '';
   const seriesIndicators = route === 'series'
-    ? '<span class="badge nav-count-badge is-link" id="series-attention-badge" data-href="#series?tab=attention" hidden></span><span class="nav-status-dot" id="series-attention-dot" aria-hidden="true" hidden></span>'
+    ? '<span class="badge nav-count-badge recorded-count-badge" id="series-count-badge" hidden><span class="series-count-total is-link" data-href="#series?tab=all"></span><span class="recorded-count-separator" aria-hidden="true">/</span><span class="series-count-attention is-link" data-href="#series?tab=attention"></span></span><span class="nav-status-dot" id="series-attention-dot" aria-hidden="true" hidden></span>'
     : '';
   const timelineIndicator = route === 'conflicts'
     ? '<span class="timeline-conflict-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
     : '';
   // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
   const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
-  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${seriesIndicators}${timelineIndicator}${updateIndicator}</a>`;
+  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${timelineIndicator}${updateIndicator}</a>`;
 }
 
 export function createAppShell(root) {
@@ -1254,18 +1260,48 @@ export function createAppShell(root) {
         ? `録画結果、録画実績${recorded}件、未録画${missed}件`
         : '録画結果、録画実績 / 未録画');
     },
-    // Only what needs a hand: events the series matcher left undecided.
-    setSeriesAttentionCount(count) {
-      const badge = root.querySelector('#series-attention-badge');
+    // TS / MP4 files in the library, shaped like the recorded counts.
+    setLibraryCounts(counts) {
+      const badge = root.querySelector('#library-count-badge');
+      const link = root.querySelector('[data-route="library"]');
+      if (!badge || !link) return;
+      const ts = counts?.ts, mp4 = counts?.mp4;
+      const visible = Number.isInteger(ts) && ts >= 0 && Number.isInteger(mp4) && mp4 >= 0;
+      const tsCount = badge.querySelector('.library-count-ts');
+      const mp4Count = badge.querySelector('.library-count-mp4');
+      tsCount.textContent = visible ? String(ts) : '';
+      mp4Count.textContent = visible ? String(mp4) : '';
+      tsCount.title = visible ? `TS ${ts}件（クリックでTSだけを表示）` : '';
+      mp4Count.title = visible ? `MP4 ${mp4}件（クリックでMP4だけを表示）` : '';
+      badge.hidden = !visible;
+      link.setAttribute('aria-label', visible ? `ライブラリ、TS ${ts}件、MP4 ${mp4}件` : 'ライブラリ');
+    },
+    setRuleCount(total, disabled) {
+      const badge = root.querySelector('#rule-count-badge');
+      const link = root.querySelector('[data-route="rules"]');
+      if (!badge || !link) return;
+      const visible = Number.isInteger(total) && total >= 0;
+      badge.textContent = visible ? String(total) : '';
+      badge.title = visible ? `ルール ${total}件${disabled > 0 ? `（うち無効 ${disabled}件）` : ''}` : '';
+      badge.hidden = !visible;
+      link.setAttribute('aria-label', visible ? `ルール、${total}件${disabled > 0 ? `、うち無効${disabled}件` : ''}` : 'ルール');
+    },
+    // Recognised series / 要確認 (events the series matcher left undecided), shaped like the recorded counts.
+    setSeriesCounts(seriesCount, attention) {
+      const badge = root.querySelector('#series-count-badge');
       const dot = root.querySelector('#series-attention-dot');
       const link = root.querySelector('[data-route="series"]');
       if (!badge || !link) return;
-      const visible = Number.isInteger(count) && count > 0;
-      badge.textContent = visible ? String(count) : '';
-      badge.title = visible ? `シリーズに割り当てられていない録画 ${count}件（クリックで「要確認」を開く）` : '';
+      const visible = Number.isInteger(seriesCount) && seriesCount >= 0 && Number.isInteger(attention) && attention >= 0;
+      const total = badge.querySelector('.series-count-total');
+      const pending = badge.querySelector('.series-count-attention');
+      total.textContent = visible ? String(seriesCount) : '';
+      pending.textContent = visible ? String(attention) : '';
+      total.title = visible ? `シリーズ ${seriesCount}件（クリックで一覧を開く）` : '';
+      pending.title = visible ? `シリーズに割り当てられていない録画 ${attention}件（クリックで「要確認」を開く）` : '';
       badge.hidden = !visible;
-      dot.hidden = !visible;
-      link.setAttribute('aria-label', visible ? `シリーズ、要確認${count}件` : 'シリーズ');
+      dot.hidden = !(visible && attention > 0);
+      link.setAttribute('aria-label', visible ? `シリーズ、${seriesCount}件、要確認${attention}件` : 'シリーズ');
     },
     setReservationCounts(count, conflictCount) {
       const badge = root.querySelector('#reservation-count-badge');

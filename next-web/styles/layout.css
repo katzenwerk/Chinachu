@@ -171,9 +171,9 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .nav-count-badge.is-link:hover,.nav-count-badge .is-link:hover { text-decoration: underline; }
 .recorded-count-badge { gap: 4px; font-variant-numeric: tabular-nums; }
 .recorded-count-separator { color: var(--muted); }
-.recorded-count-missed { color: var(--warning); }
+.recorded-count-missed,.series-count-attention { color: var(--warning); }
 .nav-item:hover .recorded-count-separator,.nav-item.is-active .recorded-count-separator { color: rgba(255,255,255,.72); }
-.nav-item:hover .recorded-count-missed,.nav-item.is-active .recorded-count-missed { color: #ffd27a; }
+.nav-item:hover :is(.recorded-count-missed,.series-count-attention),.nav-item.is-active :is(.recorded-count-missed,.series-count-attention) { color: #ffd27a; }
 .nav-status-dot { position: absolute; top: 7px; left: calc(50% + 5px); display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--brand-hover); pointer-events: none; }
 .nav-status-dot-alert { background: var(--danger); }
 .nav-status-dot[hidden] { display: none !important; }
@@ -359,7 +359,7 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
 :root[data-palette-style="duo"][data-theme] :is(.button.is-primary,.month-calendar-day.is-selected,.series-registry-tabs [aria-selected="true"]) { color: var(--header-ink); }
 :root[data-palette-style="duo"] .nav-item:hover:not(.is-active) { color: var(--header-ink); }
 :root[data-palette-style="duo"] .nav-item:hover:not(.is-active) .badge:not(.badge-alert) { color: var(--header-ink); }
-:root[data-palette-style="duo"] .nav-item.is-active .recorded-count-missed { color: color-mix(in srgb,var(--nav-ink) 85%,var(--warning)); }
+:root[data-palette-style="duo"] .nav-item.is-active :is(.recorded-count-missed,.series-count-attention) { color: color-mix(in srgb,var(--nav-ink) 85%,var(--warning)); }
 :root[data-palette-style="duo"] :is(.series-list-row:hover,.series-list-entry.is-attention:hover,.reservation-list-row:hover,.rule-row:hover,.rule-row:focus-visible,.program-search-row.is-actionable:hover,.program-search-row.is-actionable:focus-visible) { background: color-mix(in srgb,var(--accent) 14%,var(--panel)); }
 :root[data-palette-style="duo"] :is(.rule-row.is-selected,.reservation-list-row.is-jump-target) { background: var(--sub-light); }
 .tv-scroll-pad { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: grid; grid-template: repeat(3,48px) / repeat(3,48px); gap: 4px; pointer-events: none; }

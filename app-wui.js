@@ -1281,6 +1281,7 @@ function httpServerMain(req, res, query) {
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
 					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
+				librarySummary: () => libraryCatalog.summary(recorded || [], matchCache.getItems(), schedule || []),
 					matchDetailResolver: matchDetailResolver,
 					seriesService: seriesService,
 					matchDeletionHistory: matchDeletionHistory,

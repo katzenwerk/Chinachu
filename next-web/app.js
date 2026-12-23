@@ -18,7 +18,7 @@ import { renderHelpPage } from './pages/help-page.js';
 import { renderRulesPage } from './pages/rules-page.js';
 import { renderSeriesPage } from './pages/series-page.js';
 import { renderLibraryPage } from './pages/library-page.js';
-import { invalidateResources, loadResource } from './services/api-client.js';
+import { invalidateResources, loadResource, subscribeResourceInvalidation } from './services/api-client.js';
 import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications, subscribeSeriesNotifications } from './services/realtime-client.js';
 import { watchReleases } from './services/release-store.js';
 import { openReleaseDialog } from './components/release-dialog.js';
@@ -229,7 +229,7 @@ function refreshSeriesAttentionCount() {
       try {
         const state = await loadSeriesStatus();
         const usable = !['disabled', 'unavailable'].includes(state?.availability?.status);
-        shell.setSeriesAttentionCount(usable ? state?.summary?.unassigned : null);
+        shell.setSeriesCounts(usable ? state?.summary?.series : null, usable ? state?.summary?.unassigned : null);
       } catch (_) {}
     }
   })().finally(() => { seriesAttentionRefresh = null; });
@@ -237,6 +237,45 @@ function refreshSeriesAttentionCount() {
 }
 const unsubscribeSeriesAttention = subscribeSeriesNotifications(refreshSeriesAttentionCount);
 refreshSeriesAttentionCount();
+
+// A count refresh that runs once more if asked again while it runs.
+function queuedRefresh(task) {
+  let running = null;
+  let queued = false;
+  return function refresh() {
+    queued = true;
+    if (running) return running;
+    running = (async () => {
+      while (queued) {
+        queued = false;
+        try { await task(); } catch (_) {}
+      }
+    })().finally(() => { running = null; });
+    return running;
+  };
+}
+
+const refreshLibraryCount = queuedRefresh(async () => {
+  const response = await fetch('/api/library/summary.json', { cache: 'no-store' });
+  const body = response.ok ? await response.json() : null;
+  shell.setLibraryCounts(body?.counts || null);
+});
+const refreshRuleCount = queuedRefresh(async () => {
+  const rules = await loadResource('rules');
+  if (Array.isArray(rules)) shell.setRuleCount(rules.length, rules.filter(rule => rule.isDisabled === true).length);
+});
+// New recordings reach the library through the match; rule edits invalidate the rules resource.
+const unsubscribeLibraryCount = subscribeMatchNotifications(refreshLibraryCount);
+const unsubscribeRuleCount = subscribeResourceInvalidation(names => {
+  if (names.includes('rules')) refreshRuleCount();
+});
+const unsubscribeCountsReconnect = subscribeRealtimeConnection(connectionState => {
+  if (connectionState.status !== 'connected') return;
+  refreshLibraryCount();
+  refreshRuleCount();
+});
+refreshLibraryCount();
+refreshRuleCount();
 let lastToastId = null;
 const unsubscribeNotifications = subscribeNotificationCenter(state => {
   shell.setNotifications(state);
@@ -485,6 +524,9 @@ window.addEventListener('pagehide', event => {
   unsubscribeRecordedCount();
   unsubscribeRecordedCountReconnect();
   unsubscribeSeriesAttention();
+  unsubscribeLibraryCount();
+  unsubscribeRuleCount();
+  unsubscribeCountsReconnect();
   unsubscribeTaskNotices();
   unsubscribeNotifications();
   unwatchReleases();

@@ -22,6 +22,12 @@
 		}
 		var route = request.url.split('?')[0];
 		var input = request.query || {};
+		if (route === '/api/library/summary.json') {
+			if (Object.keys(input).length) return response.error(400);
+			var counts = await librarySummary();
+			response.head(200);
+			return response.end(JSON.stringify({ schemaVersion: 1, counts: counts }));
+		}
 		if (route === '/api/library/files.json') {
 			var fields = ['view', 'kind', 'storage', 'folder', 'q', 'page', 'id'];
 			if (Object.keys(input).some(function (key) { return fields.indexOf(key) === -1 || typeof input[key] !== 'string'; })) return response.error(400);

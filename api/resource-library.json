@@ -8,6 +8,15 @@
       "json"
     ]
   },
+  "/summary": {
+    "script": "library",
+    "methods": [
+      "get"
+    ],
+    "types": [
+      "json"
+    ]
+  },
   "/files": {
     "script": "library",
     "methods": [
