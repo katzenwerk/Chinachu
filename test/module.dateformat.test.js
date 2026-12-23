@@ -40,7 +40,7 @@ describe("dateformat compatibility", function() {
 				channel: "27",
 				id: "test-channel",
 				sid: 1,
-				name: "日本テレビ"
+				name: "架空テレビ"
 			},
 			title: "日本語「番組」/特番"
 		};
@@ -48,7 +48,7 @@ describe("dateformat compatibility", function() {
 		assert.strictEqual(chinachu.formatRecordedName(
 			program,
 			"[<date:yymmdd-HHMM>][<type><channel>][<channel-name>]<title>.m2ts"
-		), "[260103-0004][GR27][日本テレビ]日本語「番組」／特番.m2ts");
+		), "[260103-0004][GR27][架空テレビ]日本語「番組」／特番.m2ts");
 
 		assert.strictEqual(chinachu.formatRecordedName(
 			{ ...program, fullTitle: '[新][HV]作品[字]' },

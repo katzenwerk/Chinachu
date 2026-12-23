@@ -17,11 +17,11 @@ test('MP4 names give the title, episode, channel and start they state', () => {
   assert.equal(split.splitTail, '_CS1(333)-2');
   assert.equal(split.episode, 1);
 
-  assert.deepEqual([parseMp4Name('/r/x/無職転生_#03.mp4')].map(({ title, episode, startMs }) => ({ title, episode, startMs })),
-    [{ title: '無職転生', episode: 3, startMs: null }]);
-  assert.equal(parseMp4Name('/r/x/HUNTER×HUNTER E22.mp4').episode, 22);
+  assert.deepEqual([parseMp4Name('/r/x/空想の転生作品_#03.mp4')].map(({ title, episode, startMs }) => ({ title, episode, startMs })),
+    [{ title: '空想の転生作品', episode: 3, startMs: null }]);
+  assert.equal(parseMp4Name('/r/x/ARCH×ARCH E22.mp4').episode, 22);
   // "_" between words with spaces present stays as written.
-  assert.equal(parseMp4Name('/r/x/Re_ゼロ #5.mp4').title, 'Re_ゼロ');
+  assert.equal(parseMp4Name('/r/x/Ab_架空 #5.mp4').title, 'Ab_架空');
   assert.equal(parseMp4Name('/r/x/番組 BS99[2026-13-40 2599].mp4').startMs, null);
   assert.equal(parseMp4Name('/r/x/番組 CS333[2026-02-30 0930].mp4').startMs, null);
   const withoutChannel = parseMp4Name('/r/x/番組 #5 [2026-12-03 09:30].mp4');

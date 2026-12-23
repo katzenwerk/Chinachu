@@ -165,7 +165,7 @@ test('MP4 registration preserves display metadata after removing the TS without 
   const file = path.join(config.recordedDir, '作品 CS333[2026-12-03 0930].mp4');
   fs.writeFileSync(file, 'video');
   const start = Date.UTC(2026, 11, 3, 0, 30);
-  const channel = { id: 'atx', name: 'AT-X', sid: 333, type: 'CS', hasLogoData: true };
+  const channel = { id: 'cs-a', name: '架空CS', sid: 333, type: 'CS', hasLogoData: true };
   const metadata = { start, end: start + 1800000, fullTitle: '作品 #1', category: 'anime',
     description: '概要', detail: '詳細', flags: ['新'] };
   const ts = { ...metadata, channel, id: 'ts-id', recorded: '/private/ts.ts', ruleUid: 'rule',
@@ -175,10 +175,10 @@ test('MP4 registration preserves display metadata after removing the TS without 
   const { results } = await registerMp4Batch(root, [receipt]);
   assert.ok(results[0].libraryId, results[0].reason);
   const row = readLibrary(root).find(item => item.id === results[0].libraryId);
-  assert.deepEqual(row.program, { ...metadata, channel: { id: 'atx', name: 'AT-X' } });
+  assert.deepEqual(row.program, { ...metadata, channel: { id: 'cs-a', name: '架空CS' } });
   const [item] = buildCatalog(root, [], [], [row], []).files;
   assert.equal(item.program.detail, '詳細');
-  assert.equal(item.channel, 'AT-X');
+  assert.equal(item.channel, '架空CS');
   assert.equal(item.duration, 1380);
   assert.equal(buildCatalog(root, [], [], [row], [], [channel]).files[0].hasLogoData, true);
 });

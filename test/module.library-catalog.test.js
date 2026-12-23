@@ -47,7 +47,7 @@ test('library lists registered recordings and imports by file and by storage fol
 
 test('MP4 dates prefer the filename and channel logos require a matching service', () => {
   const channels = [
-    { id: 'atx', type: 'CS', sid: 333, channel: 'CS8', name: 'AT-X', hasLogoData: true },
+    { id: 'cs-a', type: 'CS', sid: 333, channel: 'CS8', name: '架空CS', hasLogoData: true },
     { id: 'g1', type: 'GR', channel: '27', sid: 100, hasLogoData: true },
     { id: 'g2', type: 'GR', channel: '27', sid: 101, hasLogoData: true }
   ];
@@ -64,9 +64,9 @@ test('MP4 dates prefer the filename and channel logos require a matching service
   const catalog = buildCatalog('/', [], recordings, files, [], channels);
   const indexed = new Map(catalog.files.map(file => [file.id, file]));
   assert.equal(indexed.get('stamped').recordedAt, Date.UTC(2026, 11, 3, 0, 30));
-  assert.equal(indexed.get('stamped').channelId, 'atx');
+  assert.equal(indexed.get('stamped').channelId, 'cs-a');
   assert.equal(indexed.get('stamped').hasLogoData, true);
-  assert.equal(indexed.get('stamped').channel, 'AT-X');
+  assert.equal(indexed.get('stamped').channel, '架空CS');
   assert.equal(indexed.get('created').recordedAt, 4000);
   assert.equal(indexed.get('updated').recordedAt, 7000);
   assert.equal(indexed.get('unknown-date').recordedAt, null);
@@ -76,7 +76,7 @@ test('MP4 dates prefer the filename and channel logos require a matching service
 
 test('MP4 details show retained broadcast metadata while keeping all media actions on the MP4', async () => {
   const { buildMp4DetailModel } = await import('../next-web/services/program-detail-model.js');
-  const channel = { id: 'atx', type: 'CS', sid: 333, name: 'AT-X', hasLogoData: true };
+  const channel = { id: 'cs-a', type: 'CS', sid: 333, name: '架空CS', hasLogoData: true };
   const start = Date.UTC(2026, 11, 3, 0, 30);
   const file = { id: 'mp4-a', path: '/rec/作品 CS333[2026-12-03 0930].mp4', durationSeconds: 1380 };
   const recorded = { id: 'ts', recorded: '/private/recorded.ts', channel, start, end: start + 1800000,
@@ -90,13 +90,13 @@ test('MP4 details show retained broadcast metadata while keeping all media actio
   assert.equal(model.summary, '概要文');
   assert.equal(model.detail, '番組詳細');
   assert.deepEqual(model.attributes, ['アニメ', '新']);
-  assert.equal(model.channel.logoUrl, '/api/channel/atx/logo.png');
+  assert.equal(model.channel.logoUrl, '/api/channel/cs-a/logo.png');
   assert.equal(model.media.thumbnailUrl, '/api/library/mp4-a/thumbnail.jpg');
   assert.equal(model.media.downloadUrl, '/api/library/mp4-a/file.mp4');
   assert.ok(model.media.playable);
   assert.ok(!model.media.recordedId && !Object.values(model.actions).some(Boolean));
   assert.equal(catalog([], [{ start: start + 15000, fullTitle: '番組表' }]).program.fullTitle, '番組表');
-  assert.equal(catalog([], [], [{ key: 'atx|' + start + '|1800', fullTitle: '履歴' }]).program.fullTitle, '履歴');
+  assert.equal(catalog([], [], [{ key: 'cs-a|' + start + '|1800', fullTitle: '履歴' }]).program.fullTitle, '履歴');
   assert.equal(catalog([recorded], [{ start: start + 15000 }]).program, undefined);
   assert.equal(catalog([{ ...recorded, channel: { id: 'other' } }], [{ start: start + 60000 }]).program, undefined);
   const unstamped = catalog([recorded], [], [], { ...file, path: '/rec/作品.mp4', createdAt: start });

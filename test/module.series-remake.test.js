@@ -12,12 +12,12 @@ function writeDictionary(file) {
 	const title = db.prepare('INSERT INTO titles VALUES (?,?,?,NULL,?,?)');
 	const episode = db.prepare('INSERT INTO episodes VALUES (?,?,?,?)');
 	const works = [
-		[1040, '架空の魔法作品', '架空の魔法作品', '1994', '10', 1, 49, n => n === 1 ? '旧作の第一話' : '旧' + n],
-		[8019, '架空の魔法作品(2026)', '架空の魔法作品2026', '2026', '10', 1, 10, n => n === 1 ? '新作の第一話' : '新' + n],
-		[5048, '架空の転生作品', '架空の転生作品', '2018', '10', 1, 24, n => '架空の転生作品副題' + n],
-		[7787, '架空の転生作品 第4期', '架空の転生作品第4期', '2026', '4', 73, 96, n => '架空の転生作品副題' + n],
-		[5780, '架空の学園作品！同好会', '架空の学園作品同好会', '2020', '10', 1, 13, n => n === 2 ? '第2話の旧副題' : '一期' + n],
-		[6282, '架空の学園作品！同好会(第2期)', '架空の学園作品同好会第2期', '2022', '4', 1, 13, n => n === 2 ? '重なる副題' : n === 5 ? '開幕ドリームランド' : '二期' + n]
+		[9301, '架空の魔法作品', '架空の魔法作品', '1994', '10', 1, 49, n => n === 1 ? '旧作の第一話' : '旧' + n],
+		[9302, '架空の魔法作品(2026)', '架空の魔法作品2026', '2026', '10', 1, 10, n => n === 1 ? '新作の第一話' : '新' + n],
+		[9303, '架空の転生作品', '架空の転生作品', '2018', '10', 1, 24, n => '架空の転生作品副題' + n],
+		[9304, '架空の転生作品 第4期', '架空の転生作品第4期', '2026', '4', 73, 96, n => '架空の転生作品副題' + n],
+		[9305, '架空の学園作品！同好会', '架空の学園作品同好会', '2020', '10', 1, 13, n => n === 2 ? '第2話の旧副題' : '一期' + n],
+		[9306, '架空の学園作品！同好会(第2期)', '架空の学園作品同好会第2期', '2022', '4', 1, 13, n => n === 2 ? '重なる副題' : n === 5 ? '開幕ドリームランド' : '二期' + n]
 	];
 	for (const [tid, name, key, year, month, first, last, subtitle] of works) {
 		title.run(tid, name, key, year, month);
@@ -27,7 +27,7 @@ function writeDictionary(file) {
 	db.close();
 }
 
-const atx = { id: 'CS333', name: '局A', type: 'CS', nid: 7, sid: 333 };
+const csA = { id: 'CS333', name: '局A', type: 'CS', nid: 7, sid: 333 };
 const animax = { id: 'BS236', name: '局B', type: 'BS', nid: 4, sid: 236 };
 function program(fields) {
 	const start = fields.start;
@@ -45,9 +45,9 @@ test('series resolver separates a remake from the original work of the same titl
 
 	await t.test('without evidence the original is held instead of confirmed', () => {
 		const result = resolver.resolve(program({ title: '架空の魔法作品 #02', fullTitle: '架空の魔法作品 #02', episode: 2,
-			subTitle: 'スタッフ', channel: atx, start: at(2026, 10, 18, 21, 30) }));
+			subTitle: 'スタッフ', channel: csA, start: at(2026, 10, 18, 21, 30) }));
 		assert.equal(result.classification, 'multiple');
-		assert.deepEqual(result.competitiveTids.sort(), [1040, 8019]);
+		assert.deepEqual(result.competitiveTids.sort(), [9301, 9302]);
 		assert.equal(result.heldForSafety, true);
 		assert.equal(result.metaTitle, null);
 	});
@@ -56,7 +56,7 @@ test('series resolver separates a remake from the original work of the same titl
 		const result = resolver.resolve(program({ title: '架空の魔法作品 #1', fullTitle: '🈟🈑架空の魔法作品 #1', episode: 1,
 			detail: '#1\nあらすじ…\n原作:作者A/制作:2026年', channel: animax, start: at(2026, 11, 7, 22, 0) }));
 		assert.equal(result.classification, 'confirmed');
-		assert.equal(result.selectedTid, 8019);
+		assert.equal(result.selectedTid, 9302);
 		assert.equal(result.metaTitle, '架空の魔法作品(2026) #1「新作の第一話」');
 	});
 
@@ -64,43 +64,43 @@ test('series resolver separates a remake from the original work of the same titl
 		const result = resolver.resolve(program({ title: '架空の魔法作品 一挙放送(1) 第1～10話', fullTitle: '架空の魔法作品 一挙放送(1) 第1～10話',
 			episode: '1-10', detail: '#1～10\n原作:作者A/制作:1994年/全49話', channel: animax, start: at(2026, 10, 17, 11, 0), seconds: 18000 }));
 		assert.equal(result.classification, 'confirmed');
-		assert.equal(result.selectedTid, 1040);
+		assert.equal(result.selectedTid, 9301);
 	});
 
 	await t.test('episodes beyond the remake and broadcasts before it stay on the original', () => {
 		const late = resolver.resolve(program({ title: '架空の魔法作品 #11', fullTitle: '架空の魔法作品 #11', episode: 11,
-			channel: atx, start: at(2026, 12, 20, 5, 0) }));
-		assert.equal(late.selectedTid, 1040);
+			channel: csA, start: at(2026, 12, 20, 5, 0) }));
+		assert.equal(late.selectedTid, 9301);
 		const before = resolver.resolve(program({ title: '架空の魔法作品 #02', fullTitle: '架空の魔法作品 #02', episode: 2,
-			channel: atx, start: at(2025, 3, 2, 5, 0) }));
-		assert.equal(before.selectedTid, 1040);
+			channel: csA, start: at(2025, 3, 2, 5, 0) }));
+		assert.equal(before.selectedTid, 9301);
 	});
 
 	await t.test('a continuously numbered episode moves to the season that has the number', () => {
 		const stated = resolver.resolve(program({ title: '架空の転生作品 #83', fullTitle: '架空の転生作品 #83', episode: 83,
 			detail: '第83話\n制作:2026年', channel: animax, start: at(2026, 7, 18, 20, 0) }));
-		assert.equal(stated.selectedTid, 7787);
+		assert.equal(stated.selectedTid, 9304);
 		assert.equal(stated.classification, 'confirmed');
 		const unstated = resolver.resolve(program({ title: '架空の転生作品 #83', fullTitle: '架空の転生作品 #83', episode: 83,
-			channel: atx, start: at(2026, 7, 18, 20, 0) }));
+			channel: csA, start: at(2026, 7, 18, 20, 0) }));
 		// Only the fourth season has #83, so the number alone names it.
-		assert.equal(unstated.selectedTid, 7787);
+		assert.equal(unstated.selectedTid, 9304);
 		assert.equal(unstated.classification, 'confirmed');
 		const early = resolver.resolve(program({ title: '架空の転生作品 #05', fullTitle: '架空の転生作品 #05', episode: 5,
-			channel: atx, start: at(2026, 7, 18, 20, 0) }));
-		assert.equal(early.selectedTid, 5048);
+			channel: csA, start: at(2026, 7, 18, 20, 0) }));
+		assert.equal(early.selectedTid, 9303);
 	});
 
 	await t.test('a quoted subtitle of the broadcast episode names the season', () => {
-		const fields = { title: 'アニメ　架空の学園作品！同好会　２期', channel: atx, start: at(2026, 10, 7, 23, 30) };
+		const fields = { title: 'アニメ　架空の学園作品！同好会　２期', channel: csA, start: at(2026, 10, 7, 23, 30) };
 		const quoted = resolver.resolve(program({ ...fields, fullTitle: fields.title + '　第２話', episode: 2,
 			detail: '第２話「重なる副題」\n◇番組内容\n舞台の「学園C」。' }));
 		assert.equal(quoted.classification, 'confirmed');
-		assert.equal(quoted.selectedTid, 6282);
+		assert.equal(quoted.selectedTid, 9306);
 		// A synopsis naming another episode's subtitle is not evidence.
 		const other = resolver.resolve(program({ ...fields, fullTitle: fields.title + '　第３話', episode: 3,
 			detail: '第３話\n前回の「重なる副題」に続き…' }));
-		assert.notEqual(other.selectedTid, 6282);
+		assert.notEqual(other.selectedTid, 9306);
 	});
 });
 
@@ -111,11 +111,11 @@ test('series projection gives a rerun the work of its recent first broadcast', a
 	const file = path.join(root, 'dictionary.sqlite');
 	writeDictionary(file);
 	const first = program({ title: '架空の魔法作品 #05', fullTitle: '架空の魔法作品 #05', episode: 5,
-		detail: '原作:作者A/制作:2026年', channel: atx, start: at(2026, 11, 8, 21, 30), recorded: '/fixture/first.ts' });
+		detail: '原作:作者A/制作:2026年', channel: csA, start: at(2026, 11, 8, 21, 30), recorded: '/fixture/first.ts' });
 	const rerun = program({ title: '架空の魔法作品 #05', fullTitle: '架空の魔法作品 #05', episode: 5,
-		channel: atx, start: at(2026, 11, 12, 5, 0), recorded: '/fixture/rerun.ts' });
+		channel: csA, start: at(2026, 11, 12, 5, 0), recorded: '/fixture/rerun.ts' });
 	const stale = program({ title: '架空の魔法作品 #05', fullTitle: '架空の魔法作品 #05', episode: 5,
-		channel: atx, start: at(2026, 12, 20, 5, 0), recorded: '/fixture/stale.ts' });
+		channel: csA, start: at(2026, 12, 20, 5, 0), recorded: '/fixture/stale.ts' });
 	const ledgerPaths = {};
 	for (const name of ['recorded', 'reserves', 'match']) {
 		ledgerPaths[name] = path.join(root, name + '.json');
@@ -127,8 +127,8 @@ test('series projection gives a rerun the work of its recent first broadcast', a
 	const snapshot = service.getSnapshot();
 	const placed = new Map();
 	for (const series of snapshot.series) for (const episode of series.episodes) for (const event of episode.events) placed.set(event.start, series.id);
-	assert.equal(placed.get(first.start), 'syobocal:8019');
-	assert.equal(placed.get(rerun.start), 'syobocal:8019');
+	assert.equal(placed.get(first.start), 'syobocal:9302');
+	assert.equal(placed.get(rerun.start), 'syobocal:9302');
 	// More than two weeks later the first broadcast is no longer evidence.
 	assert.equal(placed.has(stale.start), false);
 });

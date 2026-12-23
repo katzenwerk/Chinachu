@@ -50,7 +50,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	const options = { recordedSeriesTitleEnabled: true, ledgerPaths, manualPath: file('manual.json'), progLookupPath: file('prog.json'),
 		schedulePath: file('schedule.json'), libraryPath: file('library-mp4.json'),
 		dictionaryPath: file('dictionary.sqlite'), channelMapPath: file('channel-map.json'), thumbnailDir: file('thumbnails') };
-	const channels = [{ type: 'CS', sid: 333, name: 'AT-X', id: 'atx', hasLogoData: true, programs: [] }];
+	const channels = [{ type: 'CS', sid: 333, name: '架空CS', id: 'cs-a', hasLogoData: true, programs: [] }];
 	writeAtomic(options.schedulePath, channels);
 	const worker = new Worker(path.resolve(__dirname, '../lib/series-worker.js'), { workerData: {
 		options, progLookupPath: options.progLookupPath
@@ -192,7 +192,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	const mp4Episode = mp4Only.episodes.find(item => item.number === 1);
 	const thumbnail = '/api/library/mp4-only/thumbnail.jpg';
 	assert.equal(mp4Episode.libraryFiles[0].id, 'mp4-only');
-	assert.equal(mp4Episode.libraryFiles[0].channelId, 'atx');
+	assert.equal(mp4Episode.libraryFiles[0].channelId, 'cs-a');
 	assert.equal(mp4Episode.libraryFiles[0].hasLogoData, true);
 	assert.equal(mp4Episode.thumbnailUrl, thumbnail);
 	assert.equal(mp4Only.representativeThumbnailUrl, thumbnail);
