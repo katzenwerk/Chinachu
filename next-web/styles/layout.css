@@ -178,10 +178,11 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .nav-status-dot-alert { background: var(--danger); }
 .nav-status-dot[hidden] { display: none !important; }
 /* A dot that stays visible on an open menu too: timeline conflicts, storage warnings. */
-.nav-item .nav-alert-dot { display: block; flex: 0 0 8px; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--danger); }
-.nav-item .nav-alert-dot.is-warning { background: var(--warning); }
+/* Same size, border and colours as the bell's dot (.notification-count). */
+.nav-icon { position: relative; display: inline-flex; flex: 0 0 auto; }
+.nav-item .nav-alert-dot { position: absolute; top: -3px; right: -5px; display: block; width: 9px; height: 9px; border: 1px solid #fff; border-radius: 50%; background: var(--danger); pointer-events: none; }
+.nav-item .nav-alert-dot.is-warning { background: var(--signal-caution); }
 .nav-item .nav-alert-dot[hidden] { display: none; }
-.app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-item .nav-alert-dot:not([hidden]) { position: absolute; top: 7px; left: calc(50% + 5px); margin-left: 0; }
 .nav-item.is-active .nav-status-dot { background: #fff; }
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .nav-label,
 .app-shell[data-sidebar="compact"] .sidebar:not(.is-preview-open) .badge,

@@ -85,7 +85,10 @@ function navItem([route, iconName, label]) {
     : '';
   // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
   const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
-  return `<a class="nav-item" href="${href}" data-route="${route}">${icon(iconName)}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${timelineIndicator}${storageIndicator}${updateIndicator}</a>`;
+  // The alert dot sits on the icon's top-right corner, the same place in every sidebar width.
+  const alertDot = timelineIndicator || storageIndicator;
+  const navIcon = alertDot ? `<span class="nav-icon">${icon(iconName)}${alertDot}</span>` : icon(iconName);
+  return `<a class="nav-item" href="${href}" data-route="${route}">${navIcon}<span class="nav-label">${label}</span>${recordingIndicators}${recordedIndicators}${reservationIndicators}${ruleIndicators}${libraryIndicators}${seriesIndicators}${updateIndicator}</a>`;
 }
 
 export function createAppShell(root) {
