@@ -40,8 +40,10 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-page-actions .guide-display-settings > summary {
   font-size: var(--header-control-font-size);
 }
-.header-common-actions { display: flex; align-items: center; flex: 0 0 auto; gap: var(--space-3); }
-.header-common-actions .icon-button { flex: 0 0 38px; }
+/* 35px buttons with no gap leave 15px between the 20px icons, the same as above and below them in the 50px header;
+   the margin pulls the bell to 15px from the window edge too. */
+.header-common-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 0; margin-right: calc(7.5px - var(--space-6)); }
+.header-common-actions .icon-button { flex: 0 0 35px; width: 35px; }
 .header-common-actions .recorded-deletion-toggle { flex: 0 0 auto; width: auto; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 .header-common-actions .recorded-deletion-toggle[hidden] { display: none; }
 #recorded-deletion-panel ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
@@ -51,7 +53,7 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-auto-ts[hidden] { display: none; }
 .header-auto-ts > summary { list-style: none; padding: 8px 10px; border-radius: 7px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .header-auto-ts > summary::-webkit-details-marker { display: none; }
-.header-auto-ts > summary.header-band-icon { position: relative; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: var(--radius-sm); }
+.header-auto-ts > summary.header-band-icon { position: relative; display: grid; place-items: center; width: 35px; height: 38px; padding: 0; border-radius: var(--radius-sm); }
 .header-band-dot { position: absolute; top: 6px; right: 5px; width: 9px; height: 9px; box-sizing: border-box; border: 1px solid #fff; border-radius: 50%; background: #fff; pointer-events: none; }
 .header-band-dot[hidden] { display: none; }
 .header-band-dot.is-held { background: var(--signal-caution); }
