@@ -1339,7 +1339,7 @@ export function renderSettingsPage(container) {
     dependentUpdates.push(update);
     preview.body.append(unknown, details);
     const notice = card('設定の反映', '設定を保存しても、WUIやOperatorは自動的に再起動しません。');
-    notice.body.innerHTML = '<ul class="settings-notes"><li>変更した項目ごとの反映条件を、保存確認画面と保存成功後の案内に表示します。</li><li>WUI再起動が必要な場合は、保存成功後に再起動ボタンを表示します。</li><li>Operatorをこの画面から停止・再起動することはありません。</li></ul>';
+    notice.body.innerHTML = '<ul class="settings-notes"><li>再起動が必要かどうかを、保存確認画面と保存成功後の案内に表示します。</li><li>WUI再起動が必要な場合は、保存成功後に再起動ボタンを表示します。</li><li>Operatorをこの画面から停止・再起動することはありません。</li></ul>';
     tab.append(preview.section, notice.section);
     return tab;
   }

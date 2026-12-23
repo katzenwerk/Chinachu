@@ -166,15 +166,11 @@ export function configApplicationEffects(before, after) {
 
 export function configApplicationMessages(effects) {
   const messages = [];
-  if (effects.operator && effects.wui) messages.push('Operator・WUIの再起動が必要です。WUIだけを再起動しても、Operator側の変更は反映されません。');
-  else if (effects.operator) messages.push('Operatorの再起動が必要です。');
-  else if (effects.wui) messages.push('WUIの再起動が必要です。');
-  const prefix = effects.operator || effects.wui ? '' : '再起動不要：';
-  if (effects.scheduler) messages.push(`${prefix}次回Scheduler実行時に反映されます。`);
-  if (effects.epg) messages.push(`${prefix}次回EPG取得時に反映されます。`);
-  if (effects.history) messages.push(`${prefix}次回履歴・照合処理時に反映されます。`);
-  if (effects.seriesRename) messages.push(`${prefix}次回のシリーズファイル名整理から反映されます。`);
-  if (effects.transcode && !effects.wui) messages.push(`${prefix}次に始めるトランスコードの再生から反映されます。`);
+  const restart = [effects.operator && 'Operator', effects.wui && 'WUI'].filter(Boolean);
+  if (restart.length) messages.push(`保存後、${restart.join('・')}の再起動が必要です。`);
+  else if (effects.scheduler || effects.epg || effects.history || effects.seriesRename || effects.transcode) {
+    messages.push('再起動は不要です。次の処理から反映されます。');
+  }
   if (effects.connectionChanged) messages.push('待受IP・ポート・アクセス制限の変更により、WUI再起動後は現在のURLで接続できなくなる可能性があります。');
   if (effects.unknown.length) messages.push(`反映条件を確認できない設定：${effects.unknown.join(', ')}`);
   return messages;

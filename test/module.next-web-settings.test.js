@@ -54,11 +54,12 @@ test('settings model preserves unknown and untouched values while validating exp
 	assert.deepStrictEqual(model.configApplicationMessages(effects({ vaapiEnabled: false }, { vaapiEnabled: false, vaapiDevice: '/dev/dri/other' })), []);
 	assert.strictEqual(effects({ vaapiEnabled: true }, { vaapiEnabled: true, vaapiDevice: '/dev/dri/renderD128' }).wui, false);
 	assert.ok(model.configApplicationMessages(effects({}, { wuiOpenPort: 20773 })).some(text => text.includes('現在のURL')));
-	assert.ok(model.configApplicationMessages(effects({}, { recordedFolderOrganizeEnabled: true })).some(text => text.includes('WUIだけを再起動しても')));
-	assert.ok(model.configApplicationMessages(effects({}, { serviceOrder: [211] }))[0].startsWith('再起動不要'));
+	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { recordedFolderOrganizeEnabled: true })), ['保存後、Operator・WUIの再起動が必要です。']);
+	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { recordedCommandSerial: false })), ['保存後、Operatorの再起動が必要です。']);
+	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { serviceOrder: [211] })), ['再起動は不要です。次の処理から反映されます。']);
 	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { externalNotifications: {} })), []);
-	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { epgTitleHalfWidthEnabled: true })), ['再起動不要：次回EPG取得時に反映されます。']);
-	assert.deepStrictEqual(model.configApplicationMessages(effects({ epgTitleHalfWidthEnabled: true }, { epgTitleHalfWidthEnabled: false })), ['再起動不要：次回EPG取得時に反映されます。']);
+	assert.deepStrictEqual(model.configApplicationMessages(effects({}, { epgTitleHalfWidthEnabled: true })), ['再起動は不要です。次の処理から反映されます。']);
+	assert.deepStrictEqual(model.configApplicationMessages(effects({ epgTitleHalfWidthEnabled: true }, { epgTitleHalfWidthEnabled: false })), ['再起動は不要です。次の処理から反映されます。']);
 	assert.ok(!Object.hasOwn(model.configForSave({}), 'epgTitleHalfWidthEnabled'));
 	for (const enabled of [false, true]) {
 		const config = { recordedDir: '/recorded', epgTitleHalfWidthEnabled: enabled };
