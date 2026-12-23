@@ -362,3 +362,12 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
 :root[data-palette-style="duo"] .nav-item.is-active .recorded-count-missed { color: color-mix(in srgb,var(--nav-ink) 85%,var(--warning)); }
 :root[data-palette-style="duo"] :is(.series-list-row:hover,.series-list-entry.is-attention:hover,.reservation-list-row:hover,.rule-row:hover,.rule-row:focus-visible,.program-search-row.is-actionable:hover,.program-search-row.is-actionable:focus-visible) { background: color-mix(in srgb,var(--accent) 14%,var(--panel)); }
 :root[data-palette-style="duo"] :is(.rule-row.is-selected,.reservation-list-row.is-jump-target) { background: var(--sub-light); }
+.tv-scroll-pad { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: grid; grid-template: repeat(3,48px) / repeat(3,48px); gap: 4px; pointer-events: none; }
+.tv-scroll-pad .button { min-width: 0; padding: 0; font-size: 18px; opacity: .85; pointer-events: auto; }
+.tv-scroll-pad [data-scroll-page="0,-1"] { grid-area: 1 / 2; }
+.tv-scroll-pad [data-scroll-page="-1,0"] { grid-area: 2 / 1; }
+.tv-scroll-pad [data-scroll-page="1,0"] { grid-area: 2 / 3; }
+.tv-scroll-pad [data-scroll-page="0,1"] { grid-area: 3 / 2; }
+.tv-scroll-pad.is-vertical { grid-template: repeat(2,48px) / 48px; }
+.tv-scroll-pad.is-vertical [data-scroll-page="0,-1"] { grid-area: 1 / 1; }
+.tv-scroll-pad.is-vertical [data-scroll-page="0,1"] { grid-area: 2 / 1; }

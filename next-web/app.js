@@ -1,5 +1,5 @@
 import { createAppShell } from './components/app-shell.js';
-import { createPageScrollHistory } from './components/page-scroll.js';
+import { createPageScrollHistory, installTvScrollPad } from './components/page-scroll.js';
 import { initializeUiScale } from './services/ui-scale.js';
 import { installProgramDetailDialogLinks } from './components/program-detail-dialog.js';
 import { renderHomePage } from './pages/home-page.js';
@@ -51,6 +51,7 @@ const authentication = await initializeAuthentication(appRoot);
 await loadSeriesTitleDisplay().catch(() => {});
 const shell = createAppShell(appRoot);
 const pageScrollHistory = createPageScrollHistory(shell.pageScroll, shell.outlet);
+installTvScrollPad(shell.pageScroll);
 const unsubscribeDeletionProgress = subscribeRecordedDeletionProgress(receiveRecordedDeletionProgress);
 const unsubscribeDeletions = subscribeRecordedDeletions(shell.setRecordedDeletions);
 const unsubscribeDeletionResults = subscribeRecordedDeletionResults(({ message, level }) => {

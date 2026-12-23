@@ -1,4 +1,5 @@
 import { getUiZoom } from '../services/ui-scale.js';
+import { setTvScrollTarget } from '../components/page-scroll.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from '../components/program-hover.js';
 import { createChannelLogo } from '../components/channel-logo.js';
 import { createMonthCalendar } from '../components/month-calendar.js';
@@ -10,7 +11,6 @@ import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor
 import { closeActiveLiveOverlay } from '../services/live-player-adapter.js';
 import { programActionTitle } from '../services/program-actions.js';
 import { channelDetailText } from '../services/recording-model.js';
-import { DEVICE_TV, detectDeviceClass } from '../lib/player-device.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { CONFLICT_DESCRIPTION, ruleAction } from '../services/program-detail-model.js';
 import {
@@ -220,6 +220,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
   let renderedHourHeight = config.hourHeight;
   let renderedChannelWidth = config.channelWidth;
   let keyScrollDispose = null;
+  let tvScrollDispose = null;
   let layoutSignature = '';
   let layoutFrame = null;
   let layoutObserver = null;
@@ -533,15 +534,6 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     const availableTypes = TYPES.filter(type => data.schedule.some(channel => channel.type === type));
     const currentDayStart = broadcastDayStart();
     container.innerHTML = '<section class="guide-scroll" tabindex="0" aria-label="番組表"></section>';
-    // Silk on Fire TV moves a cursor and scrolls only the whole page, never this frame.
-    if (detectDeviceClass() === DEVICE_TV) {
-      container.insertAdjacentHTML('beforeend', `<div class="guide-scroll-pad" role="group" aria-label="番組表の移動">
-        <button class="button" type="button" data-scroll-page="0,-1" aria-label="上へ移動">▲</button>
-        <button class="button" type="button" data-scroll-page="-1,0" aria-label="左へ移動">◀</button>
-        <button class="button" type="button" data-scroll-page="1,0" aria-label="右へ移動">▶</button>
-        <button class="button" type="button" data-scroll-page="0,1" aria-label="下へ移動">▼</button>
-      </div>`);
-    }
     const toolbar = document.createElement('div');
     toolbar.className = 'guide-header-toolbar';
     toolbar.innerHTML = `<details class="guide-header-controls" open>
@@ -685,14 +677,11 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     scroll.addEventListener('scroll', () => programHover.close(), { passive: true });
     dragDispose = enableMouseDragScroll(scroll);
     keyScrollDispose = enableGuideKeyScroll(scroll, () => ({ x: renderedChannelWidth, y: renderedHourHeight }));
-    container.querySelector('.guide-scroll-pad')?.addEventListener('click', event => {
-      const button = event.target.closest('[data-scroll-page]');
-      if (!button) return;
-      const [dx, dy] = button.dataset.scrollPage.split(',').map(Number);
-      // Whole columns and whole hours, so the page keeps lining up with the grid.
+    tvScrollDispose = setTvScrollTarget(scroll, (dx, dy) => {
+      // Whole columns and whole hours, so the guide keeps lining up with the grid.
       const columns = Math.max(1, Math.floor((scroll.clientWidth - AXIS_WIDTH) / renderedChannelWidth));
       const hours = Math.max(1, Math.floor((scroll.clientHeight - HEADER_HEIGHT) / renderedHourHeight));
-      scroll.scrollBy({ left: dx * columns * renderedChannelWidth, top: dy * hours * renderedHourHeight, behavior: 'smooth' });
+      return { left: dx * columns * renderedChannelWidth, top: dy * hours * renderedHourHeight };
     });
     renderGrid();
     layoutObserver = new ResizeObserver(scheduleLayout);
@@ -732,6 +721,7 @@ export function renderGuidePage(container, { setHeaderActions = () => {} } = {})
     setHeaderActions();
     dragDispose?.();
     keyScrollDispose?.();
+    tvScrollDispose?.();
     dateCalendar?.destroy();
     logoHandles.forEach(handle => handle.dispose());
     closeActiveLiveOverlay();
