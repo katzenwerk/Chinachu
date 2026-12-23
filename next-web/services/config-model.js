@@ -14,7 +14,7 @@ const STORAGE_THRESHOLD_KEYS = new Set([...STORAGE_THRESHOLD_GB_KEYS, ...STORAGE
 const KNOWN_KEYS = new Set([
   'externalNotifications', 'uid', 'gid', 'mirakurunPath', 'recordedDir', 'recordedStorage', 'recordedDirs',
   'recordedFormat', 'recordedSeriesTitleEnabled', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
-  'recordedThumbnailAutoEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
+  'recordedThumbnailAutoEnabled', 'dlnaThumbnailLinkEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
   'vaapiEnabled', 'vaapiDevice', 'transcodeProfile', 'recordingBoundaryPolicy', 'recordingPriority', 'conflictedPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
   'recordedStorageWakeupBeforeSec', ...STORAGE_THRESHOLD_KEYS,
@@ -96,6 +96,7 @@ const CONFIG_APPLICATION = {
   ffprobeCommand: application(['operator'], value => typeof value === 'string' && value.trim() || 'ffprobe'),
   recordedDurationProbeTimeoutMs: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.min(Math.floor(Number(value)), 0x7fffffff) : 8000),
   recordedThumbnailAutoEnabled: application(['operator'], defaultOn),
+  dlnaThumbnailLinkEnabled: application(['operator'], enabled),
   recordingFilenamePrefixEnabled: application(['operator'], enabled),
   recordedFolderOrganizeEnabled: application(['operator', 'wui'], enabled),
   recordedFolderOrganizeOrder: application(['operator'], value => value || 'filename'),
@@ -323,6 +324,9 @@ export function validateConfig(config) {
   }
   if (config.recordedThumbnailAutoEnabled !== undefined && typeof config.recordedThumbnailAutoEnabled !== 'boolean') {
     errors.push('サムネイル自動作成は真偽値で指定してください。');
+  }
+  if (config.dlnaThumbnailLinkEnabled !== undefined && typeof config.dlnaThumbnailLinkEnabled !== 'boolean') {
+    errors.push('DLNAサーバー向けサムネイルは真偽値で指定してください。');
   }
   if (config.recordedFolderOrganizeEnabled !== undefined && typeof config.recordedFolderOrganizeEnabled !== 'boolean') {
     errors.push('recordedFolderOrganizeEnabledは真偽値で指定してください。');
