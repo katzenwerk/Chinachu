@@ -14,22 +14,22 @@ const { WikipediaClient, StopFetch } = require('../lib/drama-wikipedia-client');
 test('Wikipedia HTML retains catalogue links, edition identity, and episode table details', async () => {
 	const listing = { html: `<h2>2026年</h2><table><tr><th rowspan="2">放送局</th><th colspan="2">放送予定</th></tr>
 		<tr><th>放送日</th><th>作品名</th></tr>
-		<tr><td rowspan="2">NHK</td><td>10月1日</td><td><a href="./架空の作品">架空の作品</a></td></tr>
+		<tr><td rowspan="2">架空テレビ</td><td>10月1日</td><td><a href="./架空の作品">架空の作品</a></td></tr>
 		<tr><td>10月2日</td><td>架空の単発</td></tr></table>` };
 	assert.deepEqual(discoveryCandidates(listing, 2026), [
-		['架空の作品', '架空の作品', 'NHK', true],
-		['架空の単発', '架空の単発', 'NHK', true]
+		['架空の作品', '架空の作品', '架空テレビ', true],
+		['架空の単発', '架空の単発', '架空テレビ', true]
 	]);
 
 	const page = { id: 101, title: '架空の作品', latest: { id: 201 }, html: `<table class="infobox">
 		<tr><th>国・地域</th><td>日本</td></tr>
-		<tr><th>放送局</th><td>NHK</td></tr>
+		<tr><th>放送局</th><td>架空テレビ</td></tr>
 		<tr><th>放送期間</th><td>2026年10月1日 - 1月3日</td></tr></table>
 		<h2 id="放送日程">放送日程</h2><table>
 		<tr><th>話数</th><th>放送日</th><th>サブタイトル<br>EPG</th></tr>
 		<tr><th>第1話</th><td>10月1日</td><td>始まり &amp; 続き<sup class="mw-ref">[1]</sup><br>番組表の副題</td></tr>
 		<tr><th>最終話</th><td>1月3日</td><td>おわり</td></tr></table>` };
-	const seed = { year: 2026, season: null, title: page.title, name: page.title, listed: true, network: 'NHK' };
+	const seed = { year: 2026, season: null, title: page.title, name: page.title, listed: true, network: '架空テレビ' };
 	const previous = [{ key: '2026:0:legacy', season: null, title: page.title, identity: [2026, null, '', ''],
 		candidates: [[2026, page.title, null, page.title]] }];
 	const [editions, candidates, removed] = await extractArticle(page, tableContext(parseHtml(page.html)),
