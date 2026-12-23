@@ -185,7 +185,7 @@ process.on('uncaughtException', err => {
 		return;
 	}
 
-	console.error('uncaughtException: ' + err);
+	console.error('uncaughtException: ' + (err && err.stack || err));
 });
 
 // root管理方式ではsupplementary groupsを初期化してから権限を降格する。
@@ -370,8 +370,6 @@ mirakurun.userAgent = `Chinachu/${pkg.version} (wui)`;
 mirakurun.priority = 0;
 
 const channelPreview = require('./lib/channel-preview').createChannelPreview(mirakurun);
-
-console.info(mirakurun);
 
 const healthDiagnostics = healthDiagnosticsModule.createHealthDiagnostics({
 	rootDir: __dirname,
