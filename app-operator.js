@@ -3541,13 +3541,15 @@ function prepRecord(program) {
 	operatorLog('PREPARE: ' + printProgram(program));
 
 	// set priority
-	mirakurun.priority = program.priority = program.priority || (program.isConflict ? conflictedPriority : recordingPriority);
+	// クライアント全体の mirakurun.priority は書き換えない。起動直後はAPI情報の取得を待つ間に
+	// 別の録画が値を書き換えうるため、この録画の優先度を要求ごとに渡す。
+	program.priority = program.priority || (program.isConflict ? conflictedPriority : recordingPriority);
 
 	// LACKはここでは実行しない。
 	// まず通常どおりstream取得を試し、チューナー不足等で失敗した場合だけ終了直前の録画を短縮する。
 
 	// get stream
-	mirakurun.getProgramStream(parseInt(program.id, 36), true)
+	mirakurun.getProgramStream(parseInt(program.id, 36), true, program.priority)
 		.then(stream => {
 			if (!isCurrentAttempt()) {
 				operatorLog('DROP STREAM: ' + printProgram(program));
