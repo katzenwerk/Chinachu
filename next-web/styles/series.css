@@ -20,6 +20,8 @@
 .series-header-secondary { flex: 1 1 auto; justify-content: flex-end; margin-left: auto; }
 .series-header-detail { margin-left: auto; }
 .series-header-mobile-columns { display: none; }
+.series-gap-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.series-gap-options select { min-height: 36px; padding: 4px 28px 4px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 .series-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel-subtle); }
 .series-tabs a { min-height: 36px; padding: 7px 14px; border-radius: 8px; color: var(--muted); text-decoration: none; white-space: nowrap; }
 .series-tabs a[aria-selected="true"] { background: var(--panel); color: var(--text); font-weight: var(--font-heading-weight); box-shadow: 0 1px 5px color-mix(in srgb,var(--shadow-ink) 8%,transparent); }
@@ -91,6 +93,7 @@
 .series-detail-description { display: -webkit-box; margin: 12px 0 0; overflow: hidden; color: var(--muted); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 @media (min-width:761px) { .series-detail-description { word-break: keep-all; overflow-wrap: break-word; text-wrap: pretty; } }
 .series-episode-grid { --series-card-min: 220px; display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--series-card-min)),1fr)); gap: var(--space-3); min-width: 0; }
+.series-episode-grid.is-duplicates { --series-card-min: 340px; }
 .series-episode-grid[data-columns="3"] { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .series-episode-grid[data-columns="4"] { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .series-episode-grid[data-columns="5"] { grid-template-columns: repeat(5,minmax(0,1fr)); }
@@ -112,6 +115,8 @@
 .series-episode-absence { font-size: 11px; }
 .series-event-rows { display: flex; flex-direction: column; gap: 0; min-width: 0; margin-top: 2px; }
 .series-event-row { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 4px; align-items: center; min-width: 0; }
+.series-duplicate-row { display: grid; grid-template-columns: 50px minmax(0,1fr) auto; gap: 8px; align-items: center; min-width: 0; padding: 3px 0; font-size: 12px; }
+.series-duplicate-mark.is-spare { border-color: var(--warning); color: var(--warning); }
 .series-event-row-label { color: var(--muted); font-size: 10px; line-height: 1.2; word-break: keep-all; }
 .series-recording-logos { display: flex; flex-wrap: nowrap; align-items: center; gap: 3px; min-width: 0; min-height: 28px; }
 .series-event-logo-entry { position: relative; display: inline-flex; flex: 0 1 auto; align-items: center; min-width: 0; }
@@ -178,7 +183,7 @@
 @media (max-width:1320px) {
   .series-episode-grid[data-columns="6"],.series-episode-grid[data-columns="5"] { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
-@media (max-width:1320px) {
+@media (max-width:1440px) {
   .app-header .series-header-controls { flex: 0 0 auto; margin-left: auto; }
   .app-header .series-header-controls > summary { display: block; padding: 6px 10px; border: 1px solid color-mix(in srgb,var(--header-ink) 65%,transparent); border-radius: var(--radius-sm); color: var(--header-ink); font-size: var(--header-control-font-size); cursor: pointer; }
   .app-header .series-header-controls > .series-header-toolbar { position: absolute; top: calc(var(--header-height) + 6px); right: 12px; z-index: 60; display: grid; width: min(620px,calc(var(--wui-viewport-width) - 24px)); max-height: calc(var(--wui-viewport-dynamic-height) - var(--header-height) - 24px); overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--brand); box-shadow: var(--shadow); }
@@ -239,6 +244,7 @@
   .mobile-page-toolbar .series-header-toolbar .series-data-button { min-height: 44px; border-color: var(--border); background: var(--panel); color: var(--text); }
   .mobile-page-toolbar .series-header-toolbar select { min-height: 44px; border-color: var(--border); }
   .mobile-page-toolbar .series-header-toolbar .series-header-search { width: 100%; max-width: none; }
+  .series-gap-options select { flex: 1 1 100%; }
   .mobile-page-toolbar .series-header-search input { min-height: 44px; border-color: var(--border); background: var(--panel); color: var(--text); font-size: 16px; }
 }
 @media (hover:none), (pointer:coarse) {
