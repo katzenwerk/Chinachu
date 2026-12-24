@@ -620,6 +620,7 @@ fs.watchFile(path.join(__dirname, 'data', 'notification-events.jsonl'), { interv
 let openServer;
 let socketServer;
 let shutdownStarted = false;
+const SHUTDOWN_CONNECTION_GRACE_MS = 1000;
 let openServerStartRetryTimer = null;
 let openServerHostRetryLogged = false;
 
@@ -661,6 +662,13 @@ function shutdownWui(signal) {
 		openServer.close(complete);
 	} else {
 		complete();
+	}
+
+	// close() waits for every response to end, and a log stream (tail -F) or a playback stream
+	// never does: the shutdown used to wait the full timeout. Ordinary API responses finish within
+	// this grace; whatever is still open after it is cut, which also stops the log stream's tail.
+	if (openServer) {
+		setTimeout(() => openServer.closeAllConnections(), SHUTDOWN_CONNECTION_GRACE_MS);
 	}
 }
 
