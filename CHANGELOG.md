@@ -1,3 +1,42 @@
+# Chinachu 0.10.7-thorn.54
+
+## Recording
+
+- Cut-off head and tail warnings are judged by the broadcast clock, so a recording that starts a little early is no longer flagged. The programme details show the recording's start and end on that clock. For older recordings, run ffprobe again from maintenance.
+- A recording whose TS analysis has not finished yet is shown as waiting for it, not as incomplete.
+- Fix recordings that started right after the Operator started being requested with the wrong priority.
+
+## Storage and Notifications
+
+- Recording destinations are now checked every minute, even with no reservations. A new "録画先の異常" notification is sent when one is disconnected, not mounted or read-only, every 24 hours while it lasts, and when it is back. It also appears as a notice. Sleeping HDDs are not woken.
+- The storage item in the side menu shows a dot for storage warnings: amber at the warning threshold, red for low space, unavailable storage or SMART errors.
+
+## Series
+
+- Renaming a series right after saving a correction waits for the series to be rebuilt instead of failing.
+- Small display fixes in the episode cards: the recording row counts only recordings that still exist, logos stay on one line, MP4s are listed like recordings, and TS findings marked OK no longer put a mark on the logo.
+
+## Library
+
+- MP4s show an "MP4" tag instead of the broadcaster logo, in the library, the series and the player.
+
+## Web UI
+
+- The side menu shows counts for series, the library and rules, and each count opens its list.
+- The header filter fields look and behave alike. On the guide, typing moves to programme search. On Home, typing lists where to look (series, recorded results, reservations, rules or the guide).
+- Settings are regrouped into clearer tabs, and their descriptions say what you will see. Config keys are unchanged. The save notice says only whether the Operator or the WUI needs a restart.
+- The rule editor names the rule being edited. The hour range help explains empty ends and ranges that cross midnight.
+- On TVs such as Fire TV, buttons at the bottom right scroll every page, and arrow keys move the guide.
+- Fix a regenerated thumbnail that kept showing the old image.
+- Small display fixes: the menu dots and header icons line up, and the phone header is lower.
+
+## Miscellaneous
+
+- A DLNA server such as Gerbera can show Chinachu's thumbnails instead of its own. The author added this to use Chinachu's thumbnails in Gerbera. It needs detailed changes on the DLNA server, so it is set only in `config.json` (`dlnaThumbnailLinkEnabled`) and not shown in the settings; see the help.
+- Lighter operation: the guide's data is downloaded again only when it has changed (`/api/schedule.json` answers with 304; the response is unchanged), the Operator reads and writes its ledgers less often, and drama dictionary changes rebuild the series at most every six hours. An unused font (5.7MB) is removed.
+- Restarting the WUI no longer waits 10 seconds when the log screen or playback is open.
+- Status polling no longer fills the WUI access log. Uncaught WUI errors are logged with their stack.
+
 # Chinachu 0.10.7-thorn.53
 
 ## Installing and Updating Chinachu
