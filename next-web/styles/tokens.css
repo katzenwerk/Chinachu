@@ -171,8 +171,12 @@
   --header-search-ink: var(--base);
   --header-search-button: var(--base);
   --header-search-hover: var(--main-light);
-  --tooltip-bg: #202124;
-  --tooltip-muted: #ddd;
+  /* Tooltips and toasts: a deep shade of the palette, white text. */
+  --tooltip-bg: color-mix(in srgb,var(--base) 50%,#121416);
+  --tooltip-text: #fff;
+  --tooltip-muted: color-mix(in srgb,var(--tooltip-text) 80%,var(--tooltip-bg));
+  --tooltip-radius: 7px;
+  --tooltip-border: color-mix(in srgb,var(--tooltip-text) 14%,var(--tooltip-bg));
   --guide-bg: var(--panel-subtle);
   --guide-text: var(--text);
   --guide-description: var(--muted);
@@ -208,6 +212,9 @@
   --timeline-label: var(--brand-text);
 }
 :root[data-theme="dark"] {
+  /* Inverted on dark screens: a light tint of the palette with dark text stands apart from the panels. */
+  --tooltip-bg: color-mix(in srgb,var(--accent) 18%,#f4f5f2);
+  --tooltip-text: #1c1f1d;
   --brand-text: var(--accent);
   --link-color: var(--accent);
   --brand-soft: var(--main-light);

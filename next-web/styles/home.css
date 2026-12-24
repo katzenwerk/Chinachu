@@ -68,7 +68,7 @@
 .recording-playback-button .icon { width: 20px; height: 20px; }
 .recording-playback-button:hover:not(:disabled),.recording-playback-button:focus-visible { transform: scale(1.06); background: var(--play-hover); }
 .recording-playback-button:disabled { opacity: .42; cursor: default; }
-.recording-playback-tip { position: absolute; top: calc(100% + 6px); left: 50%; z-index: 5; width: max-content; padding: 4px 8px; border: 1px solid color-mix(in srgb,var(--border) 68%,transparent); border-radius: 6px; background: var(--tooltip-bg); color: #fff; box-shadow: var(--shadow); font-size: 11px; line-height: 1.4; opacity: 0; pointer-events: none; transform: translate(-50%,-3px); transition: opacity .12s ease,transform .12s ease; }
+.recording-playback-tip { position: absolute; top: calc(100% + 6px); left: 50%; z-index: 5; width: max-content; padding: 4px 8px; border: 1px solid var(--tooltip-border); border-radius: var(--tooltip-radius); background: var(--tooltip-bg); color: var(--tooltip-text); box-shadow: var(--shadow); font-size: 11px; line-height: 1.4; opacity: 0; pointer-events: none; transform: translate(-50%,-3px); transition: opacity .12s ease,transform .12s ease; }
 .recording-playback-button:is(:hover,:focus-visible) .recording-playback-tip { opacity: 1; transform: translate(-50%,0); }
 .recording-detail { flex: 0 0 auto; color: var(--link-color); font-weight: var(--font-title-weight); text-decoration: none; white-space: nowrap; }
 .recording-detail:hover { text-decoration: underline; }

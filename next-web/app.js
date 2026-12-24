@@ -1,6 +1,7 @@
 import { createAppShell } from './components/app-shell.js';
 import { createPageScrollHistory, installTvScrollPad } from './components/page-scroll.js';
 import { initializeUiScale } from './services/ui-scale.js';
+import { installTooltips } from './components/tooltip.js';
 import { installProgramDetailDialogLinks } from './components/program-detail-dialog.js';
 import { renderHomePage } from './pages/home-page.js';
 import { renderRecordingPage } from './pages/recording-page.js';
@@ -47,6 +48,7 @@ import { loadSeriesTitleDisplay } from './services/wui-config-client.js';
 
 const appRoot = document.querySelector('#app');
 initializeUiScale();
+installTooltips();
 const authentication = await initializeAuthentication(appRoot);
 await loadSeriesTitleDisplay().catch(() => {});
 const shell = createAppShell(appRoot);
