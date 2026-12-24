@@ -7,12 +7,26 @@
 
 ## Storage and Notifications
 
+- While a recording destination is below the warning threshold, the repeated warning, Home and the Storage page now say when it is expected to run low on space. The date is worked out from your reservations and each channel's bitrate. Beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account.
 - NVMe drives are no longer reported as not responding.
 - A recording destination that fails to mount at startup is now noticed even after the low-space settings were changed.
+
+## Series
+
+- New tabs list series with missing episodes, series with duplicate recordings, and series with every episode recorded.
+  - Missing: episodes with no good recording. Recordings with TS findings or a cut-off head do not count as good. You can choose whether to count from episode 1, and whether recordings that are too short count as missing.
+  - Duplicates: the recordings of each episode are marked as the one suggested to keep or as spare. Nothing is deleted automatically.
+- The series search also looks in subtitles, cast, staff, channels and years.
+
+## Web UI
+
+- Fix an empty search page that could open by itself after typing in the guide's search field and moving to another page.
+- Fix errors from tooltips in older browsers.
 
 ## Miscellaneous
 
 - DLNA thumbnails: one recording whose link cannot be made no longer stops the links of the others.
+- DLNA thumbnails: links are updated at most every 30 seconds, which is lighter with many recordings.
 
 # Chinachu 0.10.7-thorn.54
 
