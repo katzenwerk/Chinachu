@@ -97,8 +97,8 @@ html:has(.rules-page) { min-width: 0; }
 .rule-dialog { width: min(960px,calc(var(--wui-viewport-width) - 40px)); max-height: calc(var(--wui-viewport-height) - 40px); padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
 .rule-dialog::backdrop { background: color-mix(in srgb,var(--backdrop-ink) 62%,transparent); backdrop-filter: blur(2px); }
 .rule-dialog article { display: grid; grid-template-rows: auto minmax(0,1fr); max-height: calc(var(--wui-viewport-height) - 40px); }
-.rule-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 18px; border-bottom: 1px solid var(--border); }
-.rule-dialog header h2 { margin: 0; font-size: 17px; font-weight: var(--font-heading-weight); }
+.rule-dialog header { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 18px; border-bottom: 1px solid var(--border); }
+.rule-dialog header h2 { flex: 1 1 auto; min-width: 0; max-width: 100%; margin: 0; overflow: hidden; font-size: 17px; font-weight: var(--font-heading-weight); text-overflow: ellipsis; white-space: nowrap; }
 .rule-dialog-header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .rule-enabled-label { color: var(--muted); font-size: 11px; }
 .rule-enabled-switch .settings-switch-state { min-width: 30px; }

@@ -365,8 +365,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     editor = openRuleEditorDialog({
       row,
       initialRule: copyFrom?.rule || null,
-      title: row ? 'ルール #' + (row.index + 1) + ' を編集' :
-        copyFrom ? `ルール #${copyFrom.index + 1} を複製（新規作成）` : 'ルールを追加',
+      title: copyFrom ? `ルール #${copyFrom.index + 1} を複製（新規作成）` : 'ルールを追加',
       onSaved: async ({ schedulerRan, schedulerResult, schedulerError }) => {
         // A refresh while ruleUid remains set would reopen this editor after saving.
         openRuleUid = null;

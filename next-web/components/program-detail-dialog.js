@@ -646,7 +646,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     editor = openRuleEditorDialog({
       row: action.mode === 'edit' ? { index: action.index, uid: action.ruleUid, rule: action.rule } : null,
       initialRule: action.mode === 'create' ? programRuleSeed(model.ruleSeed) : null,
-      title: action.mode === 'create' ? 'ルールを作成' : `ルール #${action.index + 1} を編集`,
+      title: action.mode === 'create' ? 'ルールを作成' : null,
       onSaved: async result => {
         if (result.mode === 'create') preferredRuleUid = result.rule?.ruleUid || null;
         await refreshAfterMutation();

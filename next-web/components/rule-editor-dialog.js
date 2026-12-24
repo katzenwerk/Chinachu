@@ -1,6 +1,6 @@
 import { createChannelLogo } from './channel-logo.js';
 import { openChannelSelector } from './channel-selector-dialog.js';
-import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
+import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, ruleSummary, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
 import { createRule, deleteRule, loadRuleEditorData, runScheduler, updateRule } from '../services/rules-client.js';
 import { previewRuleMatches, schedulePrograms } from '../services/rule-match-preview.js';
 import { programState, programTitlePresentation } from '../services/timetable-model.js';
@@ -189,7 +189,10 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
   const article = document.createElement('article');
   const header = document.createElement('header');
   const heading = document.createElement('h2');
-  heading.textContent = title || (row ? `ルール #${row.index + 1} を編集` : 'ルールを追加');
+  // An existing rule is named by its list number and what it matches, the
+  // same number the rules list and program details show.
+  heading.textContent = row ? `#${row.index + 1} ${ruleSummary(row.rule)}` : (title || 'ルールを追加');
+  heading.title = heading.textContent;
   const headerActions = document.createElement('div');
   headerActions.className = 'rule-dialog-header-actions';
   const closeButton = document.createElement('button');
@@ -378,7 +381,7 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
       )
     );
 
-    const hours = fieldset('時間帯', '0〜24時の既存判定を使用します。');
+    const hours = fieldset('時間帯', '空欄の側は制限しません（開始は0時、終了は24時として扱います）。23時〜5時のように日をまたぐ指定もできます。');
     hours.innerHTML += '<div class="rule-compact-range"><span>開始</span><label><input type="number" name="hour_start" min="0" max="24" step="1"><span>時</span></label><span>〜 終了</span><label><input type="number" name="hour_end" min="0" max="24" step="1"><span>時</span></label></div>';
     const duration = fieldset('番組の長さ', '空欄の側は制限しません。指定した長さちょうどの番組も含みます（最短6分なら6分の番組も対象）。');
     duration.innerHTML += '<div class="rule-compact-range"><span>最短</span><label><input type="number" name="duration_min" min="0" step="any"><span>分</span></label><span>〜 最長</span><label><input type="number" name="duration_max" min="0" step="any"><span>分</span></label></div>';
