@@ -2,14 +2,14 @@
 
 ## Recording
 
-- Cut-off head and tail warnings are judged by the broadcast clock, so a recording that starts a little early is no longer flagged. The programme details show the recording's start and end on that clock. For older recordings, run ffprobe again from maintenance.
+- Cut-off head and tail warnings no longer appear on recordings that start a little early. They were judged by the time Chinachu started recording, which can differ from where the file really begins (Mirakurun's buffer, server clock); they are now judged by the broadcast clock in the file. The programme details show the recording's start and end on that clock. For older recordings, run ffprobe again from maintenance.
 - A recording whose TS analysis has not finished yet is shown as waiting for it, not as incomplete.
 - Fix recordings that started right after the Operator started being requested with the wrong priority.
 
 ## Storage and Notifications
 
-- Recording destinations are now checked every minute, even with no reservations. A new "録画先の異常" notification is sent when one is disconnected, not mounted or read-only, every 24 hours while it lasts, and when it is back. It also appears as a notice. Sleeping HDDs are not woken.
-- The storage item in the side menu shows a dot for storage warnings: amber at the warning threshold, red for low space, unavailable storage or SMART errors.
+- Chinachu now checks every minute that each recording destination is ready to record to, even with no reservations, in a way designed not to wake sleeping HDDs. Problems are notified. This is separate from the smartd notifications, which report the health of the disk itself.
+- The storage item in the side menu shows a dot for storage warnings: amber at the warning threshold, red for low space, unavailable storage or SMART errors not yet marked as checked. The dot does not follow the smartd notification settings.
 
 ## Series
 
