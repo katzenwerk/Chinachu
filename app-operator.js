@@ -106,6 +106,17 @@ function dlnaThumbnailLink(action, recordedPath, ...args) {
 	catch (error) { operatorLog('WARNING: DLNA thumbnail link ' + action + ' failed: ' + recordedPath + ' (' + error.message + ')'); }
 }
 
+// The full sync walks every recording, so changes to the ledger are gathered and synced once at most
+// every 30 seconds instead of after each save. Single links are placed right away where a recording
+// starts, is renamed or gets its thumbnail.
+const DLNA_SYNC_DELAY_MS = 30 * 1000;
+let dlnaSyncTimer = null;
+function scheduleDlnaThumbnailSync() {
+	if (dlnaSyncTimer !== null) return;
+	dlnaSyncTimer = setTimeout(() => { dlnaSyncTimer = null; syncDlnaThumbnailLinks(); }, DLNA_SYNC_DELAY_MS);
+	dlnaSyncTimer.unref();
+}
+
 function syncDlnaThumbnailLinks() {
 	try {
 		// Keep the links of recordings still being written.
@@ -576,7 +587,7 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		callback: (duration, _queuedAt, _reason, broadcastTime) => resolve({ duration, broadcastTime }) })),
 	onChanged: () => { if (pendingRecordedLedgerWrites !== 0) return; try {
 		recorded = reservationStore.readArray(RECORDED_DATA_FILE);
-		syncDlnaThumbnailLinks();
+		scheduleDlnaThumbnailSync();
 	} catch (error) {
 		operatorLog('WARNING: maintenance ledger reload failed: ' + error.message);
 	} }
@@ -603,7 +614,7 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 			rememberPostProcessing(fileOrganizeType(job), fileOrganizeTitle(job), counts.failed || job.error ? 'failed' : counts.held ? 'held' : 'complete',
 				job.startedAt, null, [counts.text, job.error?.message].filter(Boolean).join('・'));
 		}
-		try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); syncDlnaThumbnailLinks(); }
+		try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); scheduleDlnaThumbnailSync(); }
 		catch (error) { operatorLog('WARNING: folder organize ledger reload failed: ' + error.message); }
 		wakePostProcessing();
 		wakeRecordedCommandQueue();
@@ -1352,7 +1363,7 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 					operatorLog('WARNING: recorded ledger reload failed: ' + error.message);
 				}
 			} else if (latest) recorded = latest;
-			syncDlnaThumbnailLinks();
+			scheduleDlnaThumbnailSync();
 		}
 		wakePostProcessing();
 		completeOperatorShutdown();
