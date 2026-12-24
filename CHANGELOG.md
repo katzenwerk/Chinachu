@@ -2,31 +2,28 @@
 
 ## Recording
 
-- A recording whose file ends partway through its last packet is no longer shown as a failed TS analysis. The rest of the file is analysed, and the details note the few bytes left at the end. For recordings already shown as failed, run the TS analysis again from maintenance.
-- Why a TS analysis stopped or failed is shown in plain words.
+- A recording whose file is cut off in its last packet is no longer shown as a failed TS analysis; the details note the few bytes left over. For recordings already shown as failed, run the TS analysis again from maintenance. When an analysis does stop or fail, the reason is now shown in plain words.
 
 ## Storage and Notifications
 
-- While a recording destination is below the warning threshold, the repeated warning, Home and the Storage page now say when it is expected to run low on space. The date is worked out from your reservations and each channel's bitrate. Beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account.
-- NVMe drives are no longer reported as not responding.
-- A recording destination that fails to mount at startup is now noticed even after the low-space settings were changed.
+- Low-space warnings now say when the disk is expected to run low, in the repeated notification, on Home and on the Storage page. The date comes from your reservations and each channel's bitrate; beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account.
+- Recording destination checks: NVMe drives are no longer reported as not responding, and a destination that fails to mount at startup is noticed even after the low-space settings were changed.
 
 ## Series
 
-- New tabs list series with missing episodes, series with duplicate recordings, and series with every episode recorded.
-  - Missing: episodes with no good recording. Recordings with TS findings or a cut-off head do not count as good. You can choose whether to count from episode 1, and whether recordings that are too short count as missing.
-  - Duplicates: the recordings of each episode are marked as the one suggested to keep or as spare. Nothing is deleted automatically.
+- New tabs list series that need attention or are complete:
+  - Missing: series with episodes that have no good recording. Recordings with TS findings or a cut-off head do not count as good. You can choose whether to count from episode 1, and whether recordings that are too short count as missing.
+  - Duplicates: series with more recordings than needed. Each is marked as suggested to keep or as spare; nothing is deleted automatically.
+  - Complete: series with every episode recorded.
 - The series search also looks in subtitles, cast, staff, channels and years.
 
 ## Web UI
 
-- Fix an empty search page that could open by itself after typing in the guide's search field and moving to another page.
-- Fix errors from tooltips in older browsers.
+- Fix an empty search page that could open by itself after leaving the guide's search field, and tooltip errors in older browsers.
 
 ## Miscellaneous
 
-- DLNA thumbnails: one recording whose link cannot be made no longer stops the links of the others.
-- DLNA thumbnails: links are updated at most every 30 seconds, which is lighter with many recordings.
+- DLNA thumbnails: one link that cannot be made no longer stops the others, and links are updated at most every 30 seconds, which is lighter with many recordings.
 
 # Chinachu 0.10.7-thorn.54
 
