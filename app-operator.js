@@ -73,6 +73,7 @@ const recordingAttempt = require('./lib/recording-attempt');
 const reservedSeriesName = require('./lib/reserved-series-name');
 const storageLow = require('./lib/storage-low');
 const storageHealth = require('./lib/storage-health');
+const storageForecast = require('./lib/storage-forecast');
 const { StorageMonitor } = require('./lib/storage-monitor');
 const storageRuntimeState = require('./lib/storage-runtime-state');
 const storageRefreshIpc = require('./lib/storage-refresh-ipc');
@@ -4454,6 +4455,16 @@ function logStorageGroup(group, recordingEvent) {
 	}
 }
 
+// Runs only when a warning is about to be sent.
+function describeStorageForecast(group) {
+	return storageForecast.describeForecast(storageForecast.forecastShortage({
+		group, config, reserves, recording, recorded,
+		bitrateChannels: bitrateStats.readState(fs, BITRATE_STATS_FILE).channels,
+		limitBytes: storageLowSpaceThresholdMB * 1024 * 1024,
+		now: Date.now()
+	}));
+}
+
 function handleStorageGroup(group, recordingEvent) {
 	if (!group || !group.filesystemKey) return;
 	logStorageGroup(group, recordingEvent);
@@ -4470,7 +4481,8 @@ function handleStorageGroup(group, recordingEvent) {
 	externalNotifier.storage(group, {
 		warningIntervalMs: storageLowSpaceWarningIntervalTime,
 		warningThresholdMB: storageLowSpaceWarningThresholdMB,
-		cleanupThresholdMB: storageLowSpaceThresholdMB
+		cleanupThresholdMB: storageLowSpaceThresholdMB,
+		forecast: () => describeStorageForecast(group)
 	});
 	notifyStorageGroup(group);
 	if (group.phase !== 'cleanup') {

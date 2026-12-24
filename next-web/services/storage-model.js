@@ -110,6 +110,11 @@ function referenceCheckedText(storage, state, now) {
   return `最終確認：${formatCheckedAgo(storage.capacityCheckedAt, now)}（${suffix}）`;
 }
 
+// When the disk is expected to run short, worded by the server as in the external notification.
+function forecastLines(storage) {
+  return storage.shortageForecast ? [storage.shortageForecast] : [];
+}
+
 function noteFor(storage, state, thresholds, now) {
   if (state.key === 'normal') return [];
   if (state.key === 'safety-error' && state.safetyCode === 'system-filesystem') {
@@ -123,12 +128,12 @@ function noteFor(storage, state, thresholds, now) {
     return ['録画先のファイルシステムを安全に確認できないため、録画を禁止しています。', '録画禁止中'];
   }
   if (state.stale && state.key === 'warning') {
-    return ['空き容量に注意してください。', referenceCheckedText(storage, state, now)];
+    return ['空き容量に注意してください。', ...forecastLines(storage), referenceCheckedText(storage, state, now)];
   }
   if (state.stale && state.key === 'low') {
     return ['空き容量に注意してください。', referenceCheckedText(storage, state, now)];
   }
-  if (state.key === 'warning') return ['空き容量に注意してください。'];
+  if (state.key === 'warning') return ['空き容量に注意してください。', ...forecastLines(storage)];
   if (state.key === 'low') {
     const notes = ['空き容量に注意してください。'];
     notes.push(thresholds.action === 'remove'
@@ -521,6 +526,7 @@ export function buildHomeStorageWarning(storageData, snapshotUnavailable = false
     return [{ id: model.id, name: model.name, level: model.state.key,
       free: storage.capacityReliable === true ? formatCapacity(storage.available, Math.max(storage.available, 1)) : '未取得',
       usagePercent: model.usagePercent,
+      forecast: model.state.key === 'warning' && !snapshotUnavailable ? forecastLines(storage)[0] || '' : '',
       note: snapshotUnavailable ? '参考値・最新の取得状態を確認できません' : model.state.stale ? `参考値・${model.checkedAgo}` : control }];
   }).sort((a, b) => Number(b.level === 'low') - Number(a.level === 'low') || a.name.localeCompare(b.name, 'ja'));
   if (!entries.length) return null;

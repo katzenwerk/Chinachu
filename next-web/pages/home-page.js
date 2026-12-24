@@ -734,7 +734,7 @@ export function createHomeStorageWarningRenderer(host) {
         row.gauge.setAttribute('aria-label', `${item.name} 使用率 ${item.usagePercent}%`);
         row.gauge.title = `使用率 ${item.usagePercent}%`;
       }
-      const note = item.note?.startsWith('参考値') ? '' : item.note;
+      const note = item.forecast || (item.note?.startsWith('参考値') ? '' : item.note);
       row.note.textContent = note || ''; row.note.hidden = !note;
       if (row.root === cursor) cursor = cursor.nextSibling;
       else list.insertBefore(row.root, cursor);

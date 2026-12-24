@@ -15,6 +15,7 @@ const RESERVES2_DATA_FILE = __dirname + '/data/reserves2.json';
 const SCHEDULE_DATA_FILE = __dirname + '/data/schedule.json';
 const RECORDING_DATA_FILE = __dirname + '/data/recording.json';
 const RECORDED_DATA_FILE = __dirname + '/data/recorded.json';
+const BITRATE_STATS_FILE = __dirname + '/data/bitrate-stats.json';
 const MATCH_DATA_FILE = __dirname + '/data/match.json';
 const SERIES_DICTIONARY_FILE = __dirname + '/data/dictionary.sqlite3';
 const SERIES_CHANNEL_CATALOG_FILE = __dirname + '/data/syobocal-channel-catalog.json';
@@ -94,8 +95,10 @@ const serviceControlModule = require('./lib/service-control');
 const { createReleaseCheck } = require('./lib/release-check');
 const mediaDeliveryModule = require('./lib/media-delivery');
 const storageHealth = require('./lib/storage-health');
+const bitrateStats = require('./lib/bitrate-stats');
 const storageLow = require('./lib/storage-low');
 const storageRuntimeState = require('./lib/storage-runtime-state');
+const readStorageForecast = require('./lib/storage-forecast').createForecastReader();
 const storageRefreshIpc = require('./lib/storage-refresh-ipc');
 const recordedThumbnail = require('./lib/recorded-thumbnail');
 const recordedMaintenanceFiles = require('./lib/recorded-maintenance-files');
@@ -1287,6 +1290,10 @@ function httpServerMain(req, res, query) {
 				storageLow   : storageLow,
 				storageRuntimeState: storageRuntimeState,
 				storageRefreshIpc: storageRefreshIpc,
+				storageForecast: (group, limitBytes) => readStorageForecast({
+					group, limitBytes, config, reserves, recording, recorded, now: Date.now(),
+					bitrateChannels: bitrateStats.readState(fs, BITRATE_STATS_FILE).channels
+				}),
 				notifyRecordedDeletion: function (phase) {
 					const token = req.headers['x-chinachu-recorded-deletion'];
 					if (typeof token === 'string' && /^[0-9a-f]{32}$/.test(token)) {

@@ -250,6 +250,10 @@ test('settings model preserves unknown and untouched values while validating exp
 	assert.strictEqual(homeWarning.entries[0].free, '8.00 GB');
 	assert.strictEqual(homeWarning.entries[0].usagePercent, '60.0');
 	assert.strictEqual(homeWarning.entries[0].note, '');
+	const outlook = '1月3日ごろに容量不足になる見込みです。';
+	const outlookData = { ...capacityData, storages: [{ ...capacityData.storages[0], shortageForecast: outlook }] };
+	assert.strictEqual(storage.buildHomeStorageWarning(outlookData).entries[0].forecast, outlook);
+	assert.ok(storage.buildStorageViewModels({ storage: outlookData, rules: [], reserves: [] })[0].notes.includes(outlook));
 	const low = { ...storageSample, id: 'two', name: 'Two', status: 'low-space', lowSpacePhase: 'cleanup', available: GiB };
 	capacityData.storages.push(low, { ...low, id: 'three', name: 'Three' });
 	const homeLow = storage.buildHomeStorageWarning(capacityData);

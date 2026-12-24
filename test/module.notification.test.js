@@ -378,12 +378,18 @@ describe('notification behavior contracts', function() {
 		notifier.storage(warning, warningOptions); await drain();
 		assert.strictEqual(delivered.length, 9);
 		warningNow++;
-		notifier.storage(warning, warningOptions); await drain();
+		notifier.storage(warning, { ...warningOptions, forecast: () => '1月3日ごろに容量不足になる見込みです。' }); await drain();
 		assert.strictEqual(delivered.length, 10);
+		assert.match(delivered.at(-1), /1月3日ごろに容量不足になる見込みです。\n空き容量:/);
 		notifier.storage(low); notifier.storage(low); await drain();
 		assert.strictEqual(delivered.length, 11);
 		assert.match(delivered.at(-1), /ストレージ容量不足/);
-		notifier.storage({ ...low, phase: null }); notifier.storage(warning, warningOptions); await drain();
+		// The warning is still sent when its forecast fails.
+		const forecastLogs = [];
+		notifier = external.createNotifier(temporaryDir, line => forecastLogs.push(line), { ...dependencies, now: () => warningNow });
+		notifier.storage({ ...low, phase: null });
+		notifier.storage(warning, { ...warningOptions, forecast: () => { throw new Error('fixture forecast'); } }); await drain();
+		assert.deepStrictEqual(forecastLogs, ['WARNING: Storage forecast failed: fixture forecast']);
 		assert.strictEqual(delivered.length, 12);
 		external.update(temporaryDir, { events: { storageWarning: false } });
 		warningNow += 60000;

@@ -84,6 +84,24 @@
 				return storage;
 			});
 
+			// The same outlook the Operator adds to its low space warning (lib/storage-forecast.js).
+			storageUsage.forEach(function (storage) {
+				storage.shortageForecast = null;
+				if (typeof storageForecast === 'undefined' || storage.capacityReliable !== true || !storage.filesystemId ||
+					storageLow.getPhase(storage.available / 1024 / 1024, cleanupThresholdMB, warningThresholdMB, warningEnabled) !== 'warning') return;
+				// Destinations on one disk may have been checked at different times.
+				var latest = storageUsage.filter(function (other) {
+					return other.filesystemId === storage.filesystemId && other.capacityReliable === true;
+				}).sort(function (a, b) { return b.capacityCheckedAt - a.capacityCheckedAt; })[0];
+				try {
+					storage.shortageForecast = storageForecast({
+						filesystemId: latest.filesystemId, roots: latest.roots, availableBytes: latest.available
+					}, cleanupThresholdMB * 1024 * 1024) || null;
+				} catch (e) {
+					util.log('WARNING: Storage forecast failed: ' + e.message);
+				}
+			});
+
 			var defaultStorage = storageUsage.find(function (storage) {
 				return storage.id === null;
 			}) || storageUsage[0] || {};
