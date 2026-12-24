@@ -13,7 +13,9 @@ export function applyStorageWarning(element, notice) {
   else element.removeAttribute('tabindex');
 }
 
-// Use the top layer so result tooltips also escape clipped cards and dialogs.
+// Use the top layer so result tooltips also escape clipped cards and dialogs. Browsers without the
+// Popover API show the tooltip in place on hover and focus, by the .storage-warning-tip styles.
+const popoverSupported = typeof HTMLElement.prototype.showPopover === 'function';
 export function applyResultWarningTooltip(element, description) {
   const label = element.textContent;
   const isLink = element.matches('a');
@@ -25,9 +27,10 @@ export function applyResultWarningTooltip(element, description) {
   }
   const tip = element.querySelector('.storage-warning-tip') || document.createElement('span');
   tip.className = 'storage-warning-tip'; tip.setAttribute('role', 'tooltip');
-  tip.setAttribute('popover', 'manual');
+  if (popoverSupported) tip.setAttribute('popover', 'manual');
   element.append(tip);
   const position = () => {
+    if (!popoverSupported) return;
     if (activeResultTooltip !== tip && activeResultTooltip?.matches(':popover-open')) activeResultTooltip.hidePopover();
     if (!tip.matches(':popover-open')) tip.showPopover();
     activeResultTooltip = tip;
@@ -38,7 +41,7 @@ export function applyResultWarningTooltip(element, description) {
     tip.style.top = viewportCssPixels(Math.max(margin, Math.min(above >= margin ? above : anchor.bottom + gap, window.innerHeight - panel.height - margin)));
   };
   const close = () => {
-    if (tip.matches(':popover-open')) tip.hidePopover();
+    if (popoverSupported && tip.matches(':popover-open')) tip.hidePopover();
     if (activeResultTooltip === tip) activeResultTooltip = null;
   };
   const update = (value, accessibleLabel = label) => {

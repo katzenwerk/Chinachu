@@ -70,6 +70,8 @@ function schedule(element) {
 }
 
 export function installTooltips(root = document) {
+  // Without the Popover API (older browsers) the browser's own title tooltips stay.
+  if (typeof HTMLElement.prototype.showPopover !== 'function') return;
   root.addEventListener('pointerover', event => {
     if (event.pointerType === 'touch') return;
     const element = titled(event.target);
