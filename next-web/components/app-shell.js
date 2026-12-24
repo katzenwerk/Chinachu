@@ -83,7 +83,7 @@ function navItem([route, iconName, label]) {
   const timelineIndicator = route === 'conflicts'
     ? '<span class="nav-alert-dot" id="timeline-conflict-dot" aria-hidden="true" hidden></span>'
     : '';
-  // A phone has no version in its menu: the mark leads to 設定 → サービス, which shows it.
+  // A phone has no version in its menu: the mark leads to 設定 → 基本設定, which shows it.
   const updateIndicator = route === 'settings' ? '<span class="sidebar-update-dot" aria-hidden="true" hidden></span>' : '';
   const statusDot = route === 'recording' || route === 'reserves'
     ? `<span class="nav-status-dot" id="${route === 'recording' ? 'recording' : 'reservation'}-status-dot" aria-hidden="true" hidden></span>`

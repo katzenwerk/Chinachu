@@ -43,8 +43,8 @@ import { openReleaseDialog } from '../components/release-dialog.js';
 import QrCreator from '../vendor/qr-creator.es6.min.js';
 
 const TABS = [
-  ['basic', '基本設定'], ['recording', '録画設定'], ['storage', 'Storage'],
-  ['history', '履歴管理'], ['services', 'サービス'], ['series', 'シリーズ'], ['auth', 'ログイン認証'],
+  ['basic', '基本設定'], ['programs', '番組・予約'], ['recording', '録画設定'], ['playback', '再生'],
+  ['storage', 'ストレージ'], ['history', '履歴管理'], ['series', 'シリーズ'], ['auth', 'ログイン認証'],
   ['clock', '時計'], ['notification', '通知'], ['advanced', '詳細設定']
 ];
 
@@ -74,8 +74,8 @@ const FIELD = {
     { value: 'history', label: '過去実績 → ファイル名 → 作品名' }
   ] },
   recordedCommand: { label: '録画後コマンド', type: 'text', empty: 'string' },
-  normalizationForm: { label: '予約ルールの文字正規化', type: 'text' },
-  recordingBoundaryPolicy: { label: '録画境界の優先方針', type: 'text', select: [
+  normalizationForm: { label: 'ルールの文字の照合', type: 'text' },
+  recordingBoundaryPolicy: { label: 'チューナー不足時の優先', type: 'text', select: [
     { value: 'end', label: '終了優先（末尾を守る）' }, { value: 'start', label: '開始優先（先頭を守る）' }
   ] },
   recordingPriority: { label: '通常録画の優先度', type: 'number', integer: true },
@@ -392,9 +392,9 @@ export function renderSettingsPage(container) {
 
   function createBasicTab() {
     const tab = sectionFor('basic');
-    const connection = card('接続と実行環境', '番組情報の取得や録画に使用するMirakurunと、Chinachuの実行環境を設定します。');
+    const connection = card('接続と実行環境', 'Mirakurunの接続先と、Chinachuを動かすユーザーを設定します。');
     connection.section.classList.add('settings-connection');
-    const path = bindValueField('mirakurunPath', '番組情報の取得やチューナーの制御に使用するMirakurunサーバーの接続先です。HTTP URLまたはUnix socketのURLを指定できます。', { placeholder: '例: http://127.0.0.1:40772/' });
+    const path = bindValueField('mirakurunPath', '番組情報の取得とチューナーの制御を受け持つ、Mirakurunの場所です。http:// で始まるURLか、Unix socketのURLを書きます。', { placeholder: '例: http://127.0.0.1:40772/' });
     connection.body.append(path.wrap);
     const privilege = document.createElement('div');
     privilege.className = 'settings-runtime-status settings-access-warning';
@@ -405,7 +405,7 @@ export function renderSettingsPage(container) {
     identityGrid.className = 'settings-fields';
     ['uid', 'gid'].forEach(key => {
       const shell = fieldShell(key === 'uid' ? '権限切替先ユーザー' : '権限切替先グループ', key,
-        `root権限でChinachuを起動する場合に、実際の処理を実行する${key === 'uid' ? 'ユーザー' : 'グループ'}を指定します。現在の起動方法で切り替えを行わない場合は編集できません。`, { compact: true });
+        `Chinachuをrootで起動したときに、実際に動かす${key === 'uid' ? 'ユーザー' : 'グループ'}です。この画面では変更できません。`, { compact: true });
       const input = document.createElement('input');
       input.className = 'settings-input';
       input.value = valueText(draft[key]);
@@ -414,8 +414,62 @@ export function renderSettingsPage(container) {
       identityGrid.append(shell.wrap);
     });
     connection.body.append(identityGrid, privilege);
+    tab.append(connection.section, createWuiCard().section, createReleaseCard().section);
+    return tab;
+  }
 
-    const video = card('動画処理', 'サーバーで変換して配信する再生（トランスコード）の変換方法と、GPUの利用を設定します。GPUを使うと、変換中のCPUの負荷を抑えられます。');
+  function createWuiCard() {
+    const wui = card('WUIサーバー・アクセス制限', 'Web画面を開くときのアドレスと、接続できる相手を設定します。');
+    const blockGlobal = bindBoolean('wuiBlockGlobalAccess', 'グローバルIPからの接続を拒否', '家庭内などのプライベートなIPアドレスからの接続だけを受け付けます。初期値はONです。', { defaultTrue: true });
+    const host = bindValueField('wuiOpenHost', 'Web画面を開くときに使う、このサーバーのIPアドレスです。空欄なら家庭内のアドレスを自動で選びます。見つからないとWeb画面は起動しません。', { placeholder: '自動で選ぶ' });
+    const port = bindValueField('wuiOpenPort', 'Web画面を開くときのポート番号です。変えると、ブラウザで開くURLも変わります。', { compact: true, placeholder: '例: 20772' });
+    const serverColumn = document.createElement('div');
+    serverColumn.className = 'settings-wui-column';
+    const serverHeading = document.createElement('h3');
+    serverHeading.textContent = 'WUIサーバー';
+    serverColumn.append(serverHeading, host.wrap, port.wrap);
+    const accessColumn = document.createElement('div');
+    accessColumn.className = 'settings-wui-column';
+    const accessHeading = document.createElement('h3');
+    accessHeading.textContent = 'アクセス制限';
+    const accessWarning = globalAccessWarning();
+    accessWarning.setAttribute('role', 'note');
+    accessColumn.append(accessHeading, blockGlobal.wrap, accessWarning);
+    dependentUpdates.push(() => { accessWarning.hidden = draft.wuiBlockGlobalAccess !== false; });
+    wui.body.append(serverColumn, accessColumn);
+    return wui;
+  }
+
+  function createReleaseCard() {
+    const release = card('Chinachuの更新', '新しいバージョンが公開されると、一度だけ通知し、更新するまでメニューに印を付けます。');
+    const releaseStatus = document.createElement('div');
+    releaseStatus.className = 'settings-release-status';
+    releaseStatus.setAttribute('role', 'status');
+    releaseStatus.textContent = '更新を確認しています…';
+    loadRelease(controller.signal).then(report => {
+      const text = document.createElement('p');
+      const [latest] = report.releases;
+      text.textContent = latest
+        ? `現在は${report.current}です。${latest.version}${latest.prerelease ? '（プレリリース）' : ''}に更新できます。`
+        : `現在は${report.current}です。新しいバージョンはありません。`;
+      releaseStatus.replaceChildren(text);
+      if (!latest) return;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'button';
+      open.textContent = '変更内容を見る';
+      open.addEventListener('click', () => openReleaseDialog(report));
+      releaseStatus.append(open);
+    }).catch(error => {
+      if (error?.name !== 'AbortError') releaseStatus.textContent = '更新を確認できませんでした。';
+    });
+    release.body.append(releaseStatus, bindValueField('updateNotifyReleases', 'プレリリースは、正式リリースの前に試すための版です。', { defaultValue: 'all' }).wrap);
+    return release;
+  }
+
+  function createPlaybackTab() {
+    const tab = sectionFor('playback');
+    const video = card('動画処理', '再生時にサーバーで映像を変換する方法（トランスコード）と、GPUの使い方を設定します。GPUを使うと、変換中のCPUの負荷が下がります。');
     const profile = bindValueField('transcodeProfile', 'GPUが使えるならVA-APIの方式がおすすめです。CPUの負荷が小さく、画質も標準より良くなります。VA-APIの方式は、使う前に短い映像で動くかを確かめます。GPUがインターレース解除に対応していなければその部分だけCPUで行い、GPUで変換できなければ標準の方式で変換します。画質はGPUの世代でも変わるので、実際に再生して見比べてください。', { defaultValue: 'software' });
     const tryRow = document.createElement('div');
     tryRow.className = 'settings-service-controls';
@@ -441,14 +495,14 @@ export function renderSettingsPage(container) {
     profile.input.addEventListener('change', () => { tryResult.textContent = ''; });
     tryRow.append(tryButton, tryResult);
     profile.control.append(tryRow);
-    const vaapi = bindBoolean('vaapiEnabled', 'VA-API（従来の視聴API）', '外部のアプリなどから使う従来の視聴・動画変換処理で、VA-APIを使用します。画面の再生には影響しません。利用するには対応GPUとドライバーが必要です。');
-    const device = bindValueField('vaapiDevice', '動画変換に使用するGPUデバイスを指定します。通常は変更する必要はありません。', { placeholder: '例: /dev/dri/renderD128' });
+    const vaapi = bindBoolean('vaapiEnabled', 'VA-API（従来の視聴API）', '外部のアプリなどが使う、以前からの視聴・変換の処理でGPU（VA-API）を使います。この画面での再生には影響しません。対応するGPUとドライバーが必要です。');
+    const device = bindValueField('vaapiDevice', '動画の変換に使うGPUです。通常は変える必要はありません。', { placeholder: '例: /dev/dri/renderD128' });
     dependentUpdates.push(() => {
       device.input.disabled = draft.vaapiEnabled !== true && !/^vaapi/.test(draft.transcodeProfile || '');
       device.wrap.classList.toggle('is-disabled', device.input.disabled);
     });
     video.body.append(profile.wrap, vaapi.wrap, device.wrap);
-    tab.append(connection.section, video.section, createPlaybackCard().section);
+    tab.append(createPlaybackCard().section, video.section);
     return tab;
   }
 
@@ -604,45 +658,25 @@ export function renderSettingsPage(container) {
   function createRecordingTab() {
     const tab = sectionFor('recording');
     tab.classList.add('settings-recording');
-    const destination = card('録画先', '録画ファイルを保存するフォルダと、保存先ごとの安全保護を設定します。');
-    const defaultDir = bindValueField('recordedDir', '録画ルールで保存先を指定していない場合に使用する録画先です。');
-    const rootProtection = fieldShell('システム領域への誤録画を防止', 'recordedStorage.protectRootFilesystem', '録画先がOSと同じ保存領域になった場合、録画を開始せず警告します。HDDのマウント外れによるシステムディスクへの誤録画を防ぎます。OSと同じ領域へ録画する構成ではOFFにしてください。');
-    const rootProtectionSwitch = switchControl('デフォルト録画先のシステム領域への誤録画を防止', draft.recordedStorage?.protectRootFilesystem === true);
-    rootProtectionSwitch.input.addEventListener('change', () => {
-      updateRecordedStorageRootProtection(draft, rootProtectionSwitch.input.checked);
-      markChanged();
-    });
-    rootProtection.control.append(rootProtectionSwitch.wrap);
-    if (typeof draft.recordedStorage?.expectedMount === 'string' && draft.recordedStorage.expectedMount.trim() !== '') {
-      const legacy = document.createElement('span');
-      legacy.className = 'settings-legacy-protection';
-      legacy.textContent = 'マウント先の確認による保護も設定されています。この保護はスイッチをOFFにしても引き続き動作します。';
-      rootProtection.control.append(legacy);
-    }
-    destination.body.append(defaultDir.wrap, rootProtection.wrap);
-    const dirs = fieldShell('追加録画先', null, '録画ルールごとに選択できる保存先を追加します。保存先を指定しないルールでは、デフォルト録画先を使用します。', { wide: true });
-    dirs.control.append(createRecordedDirsEditor());
-    destination.body.append(dirs.wrap);
-
-    const naming = card('録画ファイル名', '録画開始時のファイル名、シリーズ整理時の改名書式、放送属性を表す囲み文字の扱いを設定します。');
-    const format = bindValueField('recordedFormat', '録画ファイルの名前を決める書式です。通常は <fulltitle2> を使用し、確定した話数・サブタイトルを含めたい場合はシリーズへ紐付け、下の設定をONにして <fulltitle3> の形式を利用することを推奨します。', { wide: true });
+    const naming = card('録画ファイル名', '録画ファイルの名前の付け方を設定します。');
+    const format = bindValueField('recordedFormat', '録画ファイルの名前の付け方です。通常は <fulltitle2> を使います。話数や副題まで入れたいときは、番組をシリーズに紐付けて、下の設定をONにしてください。', { wide: true });
     const seriesTitle = bindBoolean('recordedSeriesTitleEnabled', 'シリーズに紐付いた番組情報を使用',
-      'シリーズに紐付いた予約の作品名・話数・辞書の副題が確定している場合、録画開始時に全体の録画書式の <fulltitle2> を <fulltitle3> として出力します。未紐付け・未確定の場合やOFF時は通常の録画書式を使用します。シリーズ情報を使った名前が、拡張子や【録画中】を含めて255バイト（文字数ではありません）を超える場合は <fulltitle> を使います。初期値はOFFですが、シリーズ機能を利用する場合はONを推奨します。画面表示の設定とは独立しています。', { wide: true });
-    const seriesFormat = bindValueField('seriesRenameFormat', 'シリーズ詳細の「ファイル名整理」で既存の録画を改名する際の書式です。録画開始時のファイル名設定とは別です。 確定した作品名・話数・サブタイトルを使う <fulltitle3> を推奨します。元の拡張子が付くため、書式に拡張子は含めません。拡張子込みで255バイトを超える名前は改名の対象外です。', {
+      '作品名・話数・副題が確定した予約では、書式の <fulltitle2> を、それらを使う <fulltitle3> に置き換えます。確定していない予約は、上の書式のままです。名前が長すぎる場合（拡張子などを含めて255バイト、日本語で約85文字まで）は <fulltitle> を使います。画面の表示には影響しません。シリーズ機能を使うならONがおすすめです。初期値はOFFです。', { wide: true });
+    const seriesFormat = bindValueField('seriesRenameFormat', 'シリーズの「ファイル名整理」で、録画済みのファイルの名前を変えるときの書式です。確定した作品名・話数・副題を使う <fulltitle3> がおすすめです。拡張子は自動で付くので、書かないでください。長すぎる名前（拡張子を含めて255バイト、日本語で約85文字まで）になるファイルは変更しません。', {
       wide: true, placeholder: '<fulltitle3> <channel-code>[<date:yyyy-mm-dd HHMM>]'
     });
-    const prefix = bindBoolean('recordingFilenamePrefixEnabled', '録画中ファイル名に【録画中】を付与', '録画中だけファイル名の先頭に付け、終了後に除去します。録画後コマンドで同様の処理をしている場合は併用しないでください。');
-    const replace = bindBoolean('recordedNameReplaceEnclosingCharacters', '囲み文字の置換', '録画ファイル名に含まれる「🈟」「🈞」「🈑」などを「[新]」「[再]」「[字]」へ置き換えます。番組表の表示は変更されません。');
+    const prefix = bindBoolean('recordingFilenamePrefixEnabled', '録画中ファイル名に【録画中】を付与', '録画中だけ、ファイル名の先頭に【録画中】を付けます。録画後コマンドで同じことをしている場合は、一緒に使わないでください。');
+    const replace = bindBoolean('recordedNameReplaceEnclosingCharacters', '囲み文字の置換', '録画ファイル名の「🈟」「🈞」「🈑」などを、「[新]」「[再]」「[字]」に置き換えます。番組表の表示は変わりません。');
     naming.body.append(format.wrap, seriesTitle.wrap, seriesFormat.wrap, prefix.wrap, replace.wrap);
 
-    const organizing = card('録画フォルダ振り分け', '録画終了後に既存サブフォルダへ振り分けます。変更内容の反映条件は保存確認画面に表示されます。');
-    const organizeEnabled = bindBoolean('recordedFolderOrganizeEnabled', '録画終了後に自動振り分け', '録画先直下の既存フォルダだけを使用します。別の録画先への移動やフォルダ作成はしません。');
-    const organizeOrder = bindValueField('recordedFolderOrganizeOrder', '自動振り分けOFF時も手動の振り分けで使用する順序です。');
+    const organizing = card('録画フォルダ振り分け', '録画が終わったファイルを、録画先の中にあるフォルダへ移します。');
+    const organizeEnabled = bindBoolean('recordedFolderOrganizeEnabled', '録画終了後に自動振り分け', '録画先のすぐ下に、すでにあるフォルダだけを使います。フォルダを新しく作ったり、別の録画先へ移したりはしません。');
+    const organizeOrder = bindValueField('recordedFolderOrganizeOrder', 'どのフォルダへ入れるかを決める手がかりの順番です。手動で振り分けるときにも使います。');
     if (draft.recordedFolderOrganizeOrder === undefined) organizeOrder.input.value = 'filename';
     organizing.body.append(organizeEnabled.wrap, organizeOrder.wrap);
 
-    const drop = card('DROP検出・保存TS解析', '検出方式と許可録画本数はOperator再起動後に反映されます。一時停止・再開は即時反映されます。');
-    const dropMode = bindValueField('dropDetectionMode', 'MirakurunのDROP監視、保存TSファイルの録画後解析、または両方を選択します。');
+    const drop = card('DROP検出・保存TS解析', '録画した映像に欠け（DROP）がないかを調べる方法を設定します。自動解析の一時停止・再開は、押すとすぐに反映されます。');
+    const dropMode = bindValueField('dropDetectionMode', '録画の映像が欠けていないかを調べる方法です。');
     if (draft.dropDetectionMode === undefined || draft.dropDetectionMode === null) {
       dropMode.input.value = 'mirakurun';
     } else if (['ts', 'both'].includes(draft.dropDetectionMode)) {
@@ -663,13 +697,13 @@ export function renderSettingsPage(container) {
     dropDescription.className = 'settings-muted';
     dependentUpdates.push(() => {
       dropDescription.textContent = DROP_DETECTION_MODES.find(option => option.value === dropMode.input.value)?.description ||
-        (['ts', 'both'].includes(dropMode.input.value) ? '既存のストリーム解析設定を維持しています。新方式への変更は明示的に選択してください。' :
+        (['ts', 'both'].includes(dropMode.input.value) ? '以前の方式の設定をそのまま使っています。新しい方式にするには、選び直してください。' :
           '保存するにはDROP検出方式を選び直してください。現在の設定値は自動では変更しません。');
     });
     dropMode.wrap.querySelector('.settings-field-help').append(dropDescription);
     const autoControls = document.createElement('div');
     autoControls.className = 'settings-auto-ts-controls';
-    const maxRecordings = bindValueField('autoTsMaxRecordings', '現在と今後5分の同時録画数がこの値以下のとき、自動解析を開始します。既定は0本です。', { compact: true });
+    const maxRecordings = bindValueField('autoTsMaxRecordings', '今の録画と、5分以内に始まる録画の本数が、この数以下のときに自動解析を始めます。初期値は0本（録画がないとき）です。', { compact: true });
     if (draft.autoTsMaxRecordings === undefined) maxRecordings.input.value = '0';
     const runtimeLine = document.createElement('p');
     runtimeLine.className = 'settings-muted';
@@ -709,38 +743,51 @@ export function renderSettingsPage(container) {
     dependentUpdates.push(updateAutoControls);
     drop.body.append(dropMode.wrap, maxRecordings.wrap, autoControls);
 
-    const commands = card('録画後処理と予約照合', '録画終了後の処理と、予約ルールの照合方法を設定します。変更内容の反映条件は保存確認画面に表示されます。');
-    const fields = commands.body;
-    const recordedCommand = bindValueField('recordedCommand', '録画終了後、ファイルの書き込み・クローズと履歴保存が成功してから実行する外部コマンドです。録画開始後の手動中止・尻切れも対象です。空欄では何も実行しません。', { multiline: true, wide: true });
-    const autoThumbnail = bindBoolean('recordedThumbnailAutoEnabled', 'サムネイル自動作成', '録画終了後のサムネイル作成と、未作成サムネイルの自動補完を行います。初期値はONです。OFFでも手動作成は利用でき、作成済み画像は削除しません。', { defaultTrue: true });
-    const normalization = bindValueField('normalizationForm', '番組名や番組説明と予約ルールを照合する際に、文字の表現の違いを調整します。変更すると、ルールに一致する番組が変わる場合があります。通常はNFKCを使用します。', {
-      select: [{ value: '', label: '未指定（正規化なし）' }, { value: 'NFC', label: 'NFC' }, { value: 'NFD', label: 'NFD' }, { value: 'NFKC', label: 'NFKC' }, { value: 'NFKD', label: 'NFKD' }]
-    });
-    const epgTitleHalfWidth = bindBoolean('epgTitleHalfWidthEnabled', '番組タイトルの英数字を半角に統一', 'ONにすると、EPG取得時に全角英数字を半角へ統一し、一部の記号表記も整えます。既存の録画履歴やファイル名は変更しません。');
-    fields.append(autoThumbnail.wrap, epgTitleHalfWidth.wrap, normalization.wrap);
-    const boundary = bindValueField('recordingBoundaryPolicy', 'チューナー不足で録画を切り替えるとき、先行録画の末尾と後続録画の先頭のどちらを優先するかを選びます。未指定時は終了優先です。ルールで優先保護された番組と通常の番組が切り替わる場合は、保護された番組を優先します。変更はOperator再起動後に反映されます。', { compact: true });
+    const priority = card('録画の優先順位', 'チューナーが足りないときに、どの録画を優先するかを設定します。');
+    const boundary = bindValueField('recordingBoundaryPolicy', 'チューナーが足りず番組が続くとき、前の番組の終わりと次の番組の始まりのどちらを守るかです。ルールで「優先保護」にした番組があれば、そちらを守ります。初期値は終了優先です。', { compact: true });
     if (draft.recordingBoundaryPolicy === undefined) boundary.input.value = 'end';
-    fields.append(boundary.wrap);
-    ['recordingPriority', 'conflictedPriority', 'handoffPrepSeconds'].forEach(key => {
-      const descriptions = {
-        recordingPriority: 'Mirakurunに通常録画を要求する際の優先度です。値が大きい要求が優先され、0を指定すると既定値の2が使われます。',
-        conflictedPriority: '予約競合がある番組を録画する際の優先度です。通常録画より低くすると通常録画を優先でき、0を指定すると既定値の1が使われます。',
-        handoffPrepSeconds: '取得準備を始める秒数と、前番組の末尾を短縮できる秒数の共通設定です。未指定時は10秒、0〜60秒の範囲で使用します。番組開始の指定秒数前から取得を試み、ストリーム取得成功後に録画を開始します。チューナー不足時に前番組の残りが指定秒数以内なら、開始・終了優先とルールの優先保護などの条件に従って短縮候補にします。'
-      };
-      fields.append(bindValueField(key, descriptions[key], { compact: true }).wrap);
-    });
-    const recordedCommandSerial = bindBoolean('recordedCommandSerial', '録画後コマンドを直列実行', '初期値はONです。ONでは受付順に1件ずつ実行し、OFFでは先行コマンドの終了を待たず並列実行します。両モードとも録画開始・終了前後15秒は新規起動を待ちます。実行中コマンドの負荷は抑制しません。変更はOperator再起動後に反映されます。', { defaultTrue: true });
-    commands.body.append(recordedCommand.wrap, recordedCommandSerial.wrap);
-    tab.append(destination.section, naming.section, organizing.section, drop.section, commands.section);
+    priority.body.append(boundary.wrap,
+      bindValueField('handoffPrepSeconds', '番組が始まる何秒前から録画の準備をするかです。チューナーが足りないときは、前の番組の終わりをこの秒数まで早く切り上げることがあります。空欄なら10秒、最大60秒です。', { compact: true }).wrap,
+      bindValueField('recordingPriority', 'ほかのソフトともチューナーを分け合うときの優先度です。数字が大きいほど優先されます。空欄か0なら2です。', { compact: true }).wrap,
+      bindValueField('conflictedPriority', '予約が競合している番組の優先度です。通常の録画より小さくすると、通常の録画を優先します。空欄か0なら1です。', { compact: true }).wrap
+    );
+
+    const commands = card('録画後の処理', '録画が終わった後に、自動で行う処理を設定します。');
+    commands.body.append(
+      bindValueField('recordedCommand', '録画が終わり、ファイルの保存が済んだ後に実行するコマンドです。途中で止めた録画でも実行します。空欄なら何もしません。', { multiline: true, wide: true }).wrap,
+      bindBoolean('recordedCommandSerial', '録画後コマンドを1件ずつ実行', 'ONなら順番に1件ずつ、OFFなら同時に実行します。録画の開始・終了の前後15秒は、新しいコマンドを始めません。初期値はONです。', { defaultTrue: true }).wrap,
+      bindBoolean('recordedThumbnailAutoEnabled', 'サムネイル自動作成', '録画が終わるとサムネイルを作ります。まだない録画の分も、あとから自動で作ります。OFFでも手動で作れます。作成済みの画像は消しません。初期値はONです。', { defaultTrue: true }).wrap
+    );
+    tab.append(naming.section, priority.section, commands.section, organizing.section, drop.section);
     return tab;
   }
 
   function createStorageTab() {
     const tab = sectionFor('storage');
-    const wake = card('録画先HDDの事前起動', '録画開始前に休止中の録画先HDDを起動し、起動待ちによる録画冒頭の欠けを防ぎます。0または未指定で無効です。');
-    wake.body.append(bindValueField('recordedStorageWakeupBeforeSec', '録画開始の何秒前に起動するかを指定します。300なら5分前です。', { compact: true }).wrap);
+    const destination = card('録画先', '録画ファイルを保存する場所と、間違った場所への録画を防ぐ設定です。');
+    const defaultDir = bindValueField('recordedDir', 'ルールで録画先を選んでいない番組は、ここに保存します。');
+    const rootProtection = fieldShell('システム領域への誤録画を防止', 'recordedStorage.protectRootFilesystem', '録画先がOSと同じ領域になっているときは、録画を始めずに警告します。HDDが外れたまま、OSのディスクに録画してしまうのを防ぎます。OSと同じ領域に録画する場合はOFFにしてください。');
+    const rootProtectionSwitch = switchControl('デフォルト録画先のシステム領域への誤録画を防止', draft.recordedStorage?.protectRootFilesystem === true);
+    rootProtectionSwitch.input.addEventListener('change', () => {
+      updateRecordedStorageRootProtection(draft, rootProtectionSwitch.input.checked);
+      markChanged();
+    });
+    rootProtection.control.append(rootProtectionSwitch.wrap);
+    if (typeof draft.recordedStorage?.expectedMount === 'string' && draft.recordedStorage.expectedMount.trim() !== '') {
+      const legacy = document.createElement('span');
+      legacy.className = 'settings-legacy-protection';
+      legacy.textContent = 'マウント先の確認による保護も設定されています。この保護はスイッチをOFFにしても引き続き動作します。';
+      rootProtection.control.append(legacy);
+    }
+    destination.body.append(defaultDir.wrap, rootProtection.wrap);
+    const dirs = fieldShell('追加録画先', null, 'ルールごとに選べる録画先を追加します。', { wide: true });
+    dirs.control.append(createRecordedDirsEditor());
+    destination.body.append(dirs.wrap);
 
-    const capacity = card('ストレージ容量の監視', '空き容量の警告と容量不足時の動作を設定します。変更内容の反映条件は保存確認画面に表示されます。');
+    const wake = card('録画先HDDの事前起動', '録画の前に、休止中のHDDを起こしておきます。HDDの起動を待つ間に、録画の冒頭が欠けるのを防ぎます。');
+    wake.body.append(bindValueField('recordedStorageWakeupBeforeSec', '録画開始の何秒前に起こすかです。300なら5分前です。空欄か0なら起こしません。', { compact: true }).wrap);
+
+    const capacity = card('ストレージ容量の監視', '録画先の空きが少なくなったときの、警告と動作を設定します。');
     const warningGroup = document.createElement('section');
     warningGroup.className = 'settings-field-group';
     const warningHeading = document.createElement('h3');
@@ -748,10 +795,10 @@ export function renderSettingsPage(container) {
     warningHeading.textContent = '容量警告';
     const warningNote = document.createElement('p');
     warningNote.className = 'settings-muted is-wide';
-    warningNote.textContent = '警告する空き容量が容量不足の閾値以下の場合、警告は無効です。';
+    warningNote.textContent = '警告する空き容量は、「容量不足と判定する空き容量」より大きくしてください。同じか小さいと、警告は出ません。';
     warningGroup.append(warningHeading, warningNote,
-      bindValueField('storageLowSpaceWarningThresholdGB', '空き容量がこの値を下回ると警告します。0または空欄で無効です。', { compact: true }).wrap,
-      bindValueField('storageLowSpaceWarningIntervalMinutes', '容量警告が解消しない場合の再通知間隔です。単位は分で、1440なら24時間です。', { compact: true }).wrap
+      bindValueField('storageLowSpaceWarningThresholdGB', '空き容量がこの値を下回ると警告します。空欄か0なら警告しません。', { compact: true }).wrap,
+      bindValueField('storageLowSpaceWarningIntervalMinutes', '空きが少ないままのとき、何分ごとに知らせ直すかです。1440なら24時間ごとです。', { compact: true }).wrap
     );
     capacity.body.append(warningGroup);
 
@@ -761,21 +808,26 @@ export function renderSettingsPage(container) {
     lowHeading.className = 'settings-subsection-title';
     lowHeading.textContent = '容量不足';
     lowGroup.append(lowHeading,
-      bindValueField('storageLowSpaceThresholdGB', '空き容量がこの値を下回ると、選択した容量不足対策を実行します。空欄の場合は3 GBです。', { compact: true }).wrap,
-      bindValueField('storageLowSpaceCriticalNotifyIntervalMinutes', '容量不足が解消しない場合の再通知間隔です。単位は分です。', { compact: true }).wrap
+      bindValueField('storageLowSpaceThresholdGB', '空き容量がこの値を下回ると、下で選んだ動作をします。空欄なら3 GBです。', { compact: true }).wrap,
+      bindValueField('storageLowSpaceCriticalNotifyIntervalMinutes', '容量不足のままのとき、何分ごとに知らせ直すかです。', { compact: true }).wrap
     );
-    const action = bindValueField('storageLowSpaceAction', '「新規録画のみ停止」は録画中の番組を継続しますが、容量枯渇によって完走できない場合があります。「録画中を含めて停止」は対象filesystemの新規録画と録画中番組を停止します。「古い録画ファイルを削除」は対象filesystemの録画先サブフォルダも含めてTS/M2TSを古い順に削除し、削除不能時は録画中も停止します。symlinkや別mountは対象外です。');
+    const action = bindValueField('storageLowSpaceAction', [
+      '空きが足りなくなった録画先での動きを選びます。',
+      '・新規録画のみ停止：録画中の番組は続けます。空きがなくなると途中で切れることがあります。',
+      '・録画中を含めて停止：録画中の番組も止めます。',
+      '・古い録画ファイルを削除：録画先とその中のフォルダにあるTS・M2TSを、古い順に消します。自分で置いたファイルも消えます。消せないときは、録画中の番組も止めます。'
+    ].join('\n'), { wide: true });
     if (!FIELD.storageLowSpaceAction.select.some(option => option.value === draft.storageLowSpaceAction)) action.input.value = 'stop';
     lowGroup.append(action.wrap);
     capacity.body.append(lowGroup);
-    tab.append(wake.section, capacity.section);
+    tab.append(destination.section, wake.section, capacity.section);
     return tab;
   }
 
   function createHistoryTab() {
     const tab = sectionFor('history');
-    const retention = card('履歴保持期間', '履歴を自動整理するまでの日数を指定します。0で自動整理を無効にし、未指定時は365日です。録画ファイル自体は削除しません。');
-    const shell = fieldShell('履歴の保持期間', null, '共通の日数を変更したときだけ、予約・録画照合履歴、予約履歴、録画済み履歴すべてに適用します。', { compact: true });
+    const retention = card('履歴保持期間', '予約や録画の履歴を、何日残すかを設定します。録画ファイルは消えません。');
+    const shell = fieldShell('履歴の保持期間', null, '予約と録画の履歴を残す日数です。0なら自動で消しません。ここを変えると、3種類の履歴すべてが同じ日数になります。初期値は365日です。', { compact: true });
     const input = document.createElement('input');
     input.className = 'settings-input';
     input.type = 'number';
@@ -822,7 +874,7 @@ export function renderSettingsPage(container) {
     retention.body.append(shell.wrap);
     const behavior = card('録画結果の記録', '録画結果をCSVファイルにも保存するか設定します。');
     behavior.body.append(
-      bindBoolean('recordingResultCsvEnabled', '録画結果CSVの自動保存', '録画結果を月ごとのCSVファイルへ自動で追記します。未指定時は無効です。').wrap
+      bindBoolean('recordingResultCsvEnabled', '録画結果CSVの自動保存', '録画の結果を、月ごとのCSVファイルに書き足します。初期値はOFFです。').wrap
     );
     tab.append(retention.section, behavior.section);
     return tab;
@@ -848,28 +900,17 @@ export function renderSettingsPage(container) {
     markChanged();
   }
 
-  function createServicesTab() {
-    const tab = sectionFor('services');
-    const wui = card('WUIサーバー・アクセス制限', 'ChinachuのWeb画面と、接続元IPアドレスによるアクセス制限を設定します。変更はWUIの再起動後に反映されます。');
-    const blockGlobal = bindBoolean('wuiBlockGlobalAccess', 'グローバルIPからの接続を拒否', 'ONにすると、接続元IPアドレスがローカル・プライベートネットワークに属する接続だけを受け付けます。', { defaultTrue: true });
-    const host = bindValueField('wuiOpenHost', 'WUIが接続を受け付ける、このサーバー側のIPアドレスです。未指定時は、内部インターフェース以外のプライベート・リンクローカルIPv4アドレスから最初の1つを自動選択します。該当するアドレスがなければ起動しません。', { placeholder: '自動選択（未指定）' });
-    const port = bindValueField('wuiOpenPort', 'Web画面への接続に使用するポート番号です。変更するとブラウザでアクセスするURLも変わります。', { compact: true, placeholder: '例: 20772' });
-    const serverColumn = document.createElement('div');
-    serverColumn.className = 'settings-wui-column';
-    const serverHeading = document.createElement('h3');
-    serverHeading.textContent = 'WUIサーバー';
-    serverColumn.append(serverHeading, host.wrap, port.wrap);
-    const accessColumn = document.createElement('div');
-    accessColumn.className = 'settings-wui-column';
-    const accessHeading = document.createElement('h3');
-    accessHeading.textContent = 'アクセス制限';
-    const accessWarning = globalAccessWarning();
-    accessWarning.setAttribute('role', 'note');
-    accessColumn.append(accessHeading, blockGlobal.wrap, accessWarning);
-    dependentUpdates.push(() => { accessWarning.hidden = draft.wuiBlockGlobalAccess !== false; });
-    wui.body.append(serverColumn, accessColumn);
+  function createProgramsTab() {
+    const tab = sectionFor('programs');
+    const matching = card('番組名とルールの照合', '番組名のそろえ方と、予約ルールに当てはまる番組の探し方を設定します。');
+    matching.body.append(
+      bindBoolean('epgTitleHalfWidthEnabled', '番組タイトルの英数字を半角に統一', '番組表を取得するときに、番組名の全角の英数字と一部の記号を半角にそろえます。すでにある録画の記録やファイル名は変わりません。').wrap,
+      bindValueField('normalizationForm', '全角・半角などの違いを、同じ文字とみなして番組を探します。通常はNFKCのままにしてください。変えると、当てはまる番組が変わることがあります。', {
+        select: [{ value: '', label: '使わない（違う文字として扱う）' }, { value: 'NFC', label: 'NFC' }, { value: 'NFD', label: 'NFD' }, { value: 'NFKC', label: 'NFKC' }, { value: 'NFKD', label: 'NFKD' }]
+      }).wrap
+    );
 
-    const serviceCard = card('放送サービス', '番組表や録画予約で使用しないサービスを選び、画面上の表示順を指定します。除外するサービスにチェックを入れてください。');
+    const serviceCard = card('放送サービス', '使わないチャンネルを番組表と録画予約から外し、残りの並び順を決めます。外すものにチェックを入れてください。');
     const controls = document.createElement('div');
     controls.className = 'settings-service-controls';
     const load = document.createElement('button');
@@ -983,37 +1024,14 @@ export function renderSettingsPage(container) {
     });
     controls.append(load, status);
     serviceCard.body.append(controls, list);
-    const release = card('Chinachuの更新', '新しいバージョンが公開されると、一度だけ通知し、更新するまでメニューに印を付けます。');
-    const releaseStatus = document.createElement('div');
-    releaseStatus.className = 'settings-release-status';
-    releaseStatus.setAttribute('role', 'status');
-    releaseStatus.textContent = '更新を確認しています…';
-    loadRelease(controller.signal).then(report => {
-      const text = document.createElement('p');
-      const [latest] = report.releases;
-      text.textContent = latest
-        ? `現在は${report.current}です。${latest.version}${latest.prerelease ? '（プレリリース）' : ''}に更新できます。`
-        : `現在は${report.current}です。新しいバージョンはありません。`;
-      releaseStatus.replaceChildren(text);
-      if (!latest) return;
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'button';
-      open.textContent = '変更内容を見る';
-      open.addEventListener('click', () => openReleaseDialog(report));
-      releaseStatus.append(open);
-    }).catch(error => {
-      if (error?.name !== 'AbortError') releaseStatus.textContent = '更新を確認できませんでした。';
-    });
-    release.body.append(releaseStatus, bindValueField('updateNotifyReleases', 'プレリリースは、正式リリースの前に試すための版です。', { defaultValue: 'all' }).wrap);
-    tab.append(wui.section, release.section, serviceCard.section);
+    tab.append(matching.section, serviceCard.section);
     return tab;
   }
 
   function createSeriesTab() {
     const tab = sectionFor('series');
     const info = card('シリーズ辞書',
-      'シリーズの作品名・話数・サブタイトルの判定に利用する外部辞書を設定します。無効にした辞書は、取得・更新およびシリーズ判定への利用を停止します。取得済みのデータは保持されます。');
+      'シリーズの作品名・話数・副題を調べるための、外部の辞書を選びます。OFFにした辞書は、取得も利用もしません。取得済みのデータは残ります。');
     const grid = document.createElement('div');
     grid.className = 'settings-series-dictionary';
     const usageHeading = document.createElement('h3');
@@ -1023,15 +1041,15 @@ export function renderSettingsPage(container) {
     acquisitionHeading.textContent = '取得設定・取得状況';
     acquisitionHeading.className = 'settings-series-acquisition';
     const syobocal = bindBoolean('seriesUseSyobocal', 'しょぼいカレンダーを利用する',
-      '主にアニメの作品・話数・サブタイトル・放送情報を補完します。', { defaultTrue: true }).wrap;
+      '主にアニメの作品名・話数・副題・放送の情報を補います。', { defaultTrue: true }).wrap;
     const bangumi = bindBoolean('bangumiEnabled', 'Bangumiを利用する',
-      '主に国内の実写作品・各話情報を補完します。Bangumi Archiveから辞書を取得します。').wrap;
+      '主に国内の実写作品と、各話の情報を補います。Bangumi Archiveから取得します。').wrap;
     const wikipedia = bindBoolean('wikipediaEnabled', 'Wikipediaを利用する',
-      '日本語Wikipediaから実写作品の放送版・各話・サブタイトル等の情報を取得し、補完します。').wrap;
+      '日本語版Wikipediaから、実写作品の放送・各話・副題の情報を取得して補います。').wrap;
     syobocal.classList.add('settings-series-syobocal');
     bangumi.classList.add('settings-series-bangumi');
     wikipedia.classList.add('settings-series-wikipedia');
-    const startYear = bindValueField('wikipediaStartYear', '現在年から指定した年まで遡って作品情報を収集します。取得済みのデータは、開始年を変更しても保持されます。', {
+    const startYear = bindValueField('wikipediaStartYear', '今年からこの年まで、さかのぼって作品の情報を集めます。変えても、取得済みのデータは残ります。', {
       label: 'Wikipediaの取得開始年', type: 'number', integer: true, min: 1, max: 9999, required: true, defaultValue: 2000
     }).wrap;
     startYear.classList.add('settings-series-start-year');
@@ -1043,11 +1061,10 @@ export function renderSettingsPage(container) {
       '<progress hidden aria-label="処理中の年度の候補処理進捗"></progress></section>';
     grid.append(usageHeading, syobocal, bangumi, wikipedia, acquisitionHeading, startYear, status);
     info.body.append(grid);
-    const display = card('番組情報の表示', 'シリーズに紐付いた番組情報を表示する画面を設定します。録画ファイル名の設定とは独立しています。');
+    const display = card('番組情報の表示', 'シリーズに紐付いた番組の表示を、画面ごとに選びます。録画ファイル名には影響しません。');
     const titleDisplay = fieldShell(SERIES_TITLE_SETTING_LABEL, 'seriesTitleDisplay',
-      'シリーズに紐付いた番組のタイトル・話数・サブタイトルを、選択した画面に表示します。' +
-      ' 詳細はクリックやタップで開く画面と、マウスを重ねたときの表示が対象です。ONの場合は元のEPG番組情報も併記します。' +
-      ' OFFの場合やシリーズ情報を利用できない番組は、元のEPG番組情報を表示します。', { wide: true });
+      'シリーズの作品名・話数・副題を、選んだ画面に表示します。「詳細」は、番組を開いた画面と、マウスを乗せたときの表示です。' +
+      '元の番組情報も一緒に表示します。OFFのときや、シリーズの情報がない番組は、元の番組情報だけを表示します。', { wide: true });
     titleDisplay.help.id = 'settings-series-title-description';
     if (!seriesTitlesEnabled) {
       const note = document.createElement('span');
@@ -1228,12 +1245,12 @@ export function renderSettingsPage(container) {
   function createClockTab() {
     const tab = sectionFor('clock');
     tab.classList.add('settings-clock');
-    const monitor = card('放送波との時刻差を確認（オフライン向け）', '放送波の時刻とサーバー時刻の差を確認する機能です。ONにしてもOSの時刻は自動補正しません。NTPを利用できる環境では通常OFFのままで構いません。');
-    const enabled = bindBoolean('broadcastClockEnabled', '定期的に時刻差を確認', '録画や直近予約、チューナーの空き状況を確認し、安全条件を満たす場合だけ観測します。初期状態はOFFです。');
-    const interval = bindValueField('broadcastClockIntervalHours', '日本時間の02:40を基準に、この間隔で確認します。録画などで実行できない場合は見送ります。', { compact: true });
+    const monitor = card('放送波との時刻差を確認（オフライン向け）', '放送の時刻と、このサーバーの時刻の差を調べます。ONにしても、サーバーの時刻は変わりません。インターネットで時刻を合わせている環境（NTP）では、OFFのままで構いません。');
+    const enabled = bindBoolean('broadcastClockEnabled', '定期的に時刻差を確認', '録画や近い予約がなく、チューナーが空いているときだけ調べます。初期値はOFFです。');
+    const interval = bindValueField('broadcastClockIntervalHours', '日本時間の2時40分を基準に、この間隔で調べます。録画などで調べられないときは、その回を飛ばします。', { compact: true });
     if (draft.broadcastClockIntervalHours === undefined) interval.input.value = '3';
 
-    const channel = fieldShell('基準GRチャンネル', 'broadcastClockGrChannel', '自動では空きチューナーで受信可能な最初のGR局を使用します。局ごとの差を避けたい場合は、同じ物理チャンネルを固定してください。', { wide: true });
+    const channel = fieldShell('基準GRチャンネル', 'broadcastClockGrChannel', '時刻を調べるのに使う地デジのチャンネルです。自動なら、空いているチューナーで受信できる最初の局を使います。局による差を避けたいときは、1つに決めてください。', { wide: true });
     const channelSelect = document.createElement('select');
     channelSelect.className = 'settings-input';
     channelSelect.dataset.broadcastClockChannel = 'true';
@@ -1823,7 +1840,7 @@ export function renderSettingsPage(container) {
 
   function render() {
     dependentUpdates.length = 0;
-    container.innerHTML = `<div class="settings-page"><div class="settings-intro"><div><h2>Chinachu設定</h2><p>Chinachuの接続先、録画、Storage、履歴、Web画面の動作を設定します。</p></div><div class="settings-intro-actions"><span class="settings-change-count"></span><a class="button settings-help-link" href="#help" target="_blank" rel="noopener" aria-label="設定のヘルプ（別タブで開く）">設定のヘルプ ↗</a></div></div><div class="settings-page-message" role="status" hidden></div><div class="settings-tabs" role="tablist" aria-label="設定カテゴリ"></div><div class="settings-content"></div><div class="settings-actions"><span>変更内容に応じた反映条件を保存確認画面に表示します。サービスは自動では再起動しません。</span><button class="button settings-discard" type="button">変更を破棄</button><button class="button primary settings-save" type="button">変更を確認して保存</button></div></div>`;
+    container.innerHTML = `<div class="settings-page"><div class="settings-intro"><div><h2>Chinachu設定</h2><p>Chinachuの接続先、番組と予約、録画、再生、ストレージなどを設定します。</p></div><div class="settings-intro-actions"><span class="settings-change-count"></span><a class="button settings-help-link" href="#help" target="_blank" rel="noopener" aria-label="設定のヘルプ（別タブで開く）">設定のヘルプ ↗</a></div></div><div class="settings-page-message" role="status" hidden></div><div class="settings-tabs" role="tablist" aria-label="設定カテゴリ"></div><div class="settings-content"></div><div class="settings-actions"><span>再起動が必要かどうかは、保存の確認画面に表示します。自動では再起動しません。</span><button class="button settings-discard" type="button">変更を破棄</button><button class="button primary settings-save" type="button">変更を確認して保存</button></div></div>`;
     const tabs = container.querySelector('.settings-tabs');
     const content = container.querySelector('.settings-content');
     TABS.forEach(([key, label]) => {
@@ -1853,7 +1870,7 @@ export function renderSettingsPage(container) {
       getLegacyCommand: () => draft.notificationCommand || draft.storageLowSpaceCommand || null, onChange: markChanged,
       chinachuRoot: clockRuntime.chinachuRoot });
     notificationView.hidden = activeTab !== 'notification';
-    content.append(createBasicTab(), createRecordingTab(), createStorageTab(), createHistoryTab(), createServicesTab(), createSeriesTab(), createAuthTab(), createClockTab(), notificationView, createAdvancedTab());
+    content.append(createBasicTab(), createProgramsTab(), createRecordingTab(), createPlaybackTab(), createStorageTab(), createHistoryTab(), createSeriesTab(), createAuthTab(), createClockTab(), notificationView, createAdvancedTab());
     arrangeSettingRows(content);
     if (activeTab === 'series') container.querySelector('.settings-help-link').hash = 'help?section=help-topic-34';
     updateSeriesDictionaryStatus();

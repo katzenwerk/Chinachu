@@ -161,7 +161,7 @@ test('settings model preserves unknown and untouched values while validating exp
 		assert.ok(!model.unknownConfigKeys(config).includes('recordedCommandSerial'));
 		assert.deepStrictEqual(model.validateConfig(config), []);
 	}
-	assert.ok(model.validateConfig({ ...original, recordedCommandSerial: 'false' }).some(message => message.includes('直列実行')));
+	assert.ok(model.validateConfig({ ...original, recordedCommandSerial: 'false' }).some(message => message.includes('1件ずつ実行')));
 	assert.strictEqual(model.configForSave(original).recordedThumbnailAutoEnabled, true);
 	for (const enabled of [true, false]) {
 		const config = { ...original, recordedThumbnailAutoEnabled: enabled };
@@ -420,7 +420,7 @@ test('settings model preserves unknown and untouched values while validating exp
 	assert.deepStrictEqual(services.map(item => item.id), [11, 22, 33, 44, 55]);
 	const serviceContext = { services, draft: { serviceOrder: [999, 33], excludeServices: [22] },
 		sortSettingsServices: sorting.sortSettingsServices, markChanged() {} };
-	const commitSource = settingsSource.slice(settingsSource.indexOf('  function commitServices('), settingsSource.indexOf('  function createServicesTab('));
+	const commitSource = settingsSource.slice(settingsSource.indexOf('  function commitServices('), settingsSource.indexOf('  function createProgramsTab('));
 	vm.runInNewContext(commitSource, serviceContext);
 	serviceContext.commitServices('excluded');
 	assert.deepStrictEqual(serviceContext.draft.serviceOrder, [999, 33]);

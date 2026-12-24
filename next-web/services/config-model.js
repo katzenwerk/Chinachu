@@ -1,10 +1,10 @@
 import { STORAGE_THRESHOLD_LEGACY_KEYS, formatStorageGB, isStorageThresholdGB, migrateStorageThresholds, resolveStorageThresholds } from './storage-thresholds.js';
 
 export const DROP_DETECTION_MODES = [
-  { value: 'mirakurun', label: 'Mirakurun監視（標準）', description: 'MirakurunからDROP情報を取得する。' },
-  { value: 'file', label: 'TSファイル解析', description: '録画完了後に保存TSを低優先度で自動解析する。' },
-  { value: 'mirakurun-file', label: '両方', description: 'Mirakurun監視と録画後の保存TS解析を併用する。' },
-  { value: 'off', label: '無効', description: 'DROP検出を行わない。' }
+  { value: 'mirakurun', label: 'Mirakurun監視（標準）', description: 'Mirakurunが受信中に見つけた欠けを使います。' },
+  { value: 'file', label: 'TSファイル解析', description: '録画が終わった後に、保存したTSを低い優先度で自動で調べます。' },
+  { value: 'mirakurun-file', label: '両方', description: 'Mirakurunの監視と、録画後のTS解析の両方で調べます。' },
+  { value: 'off', label: '無効', description: '映像の欠けを調べません。' }
 ];
 
 const STORAGE_THRESHOLD_GB_KEYS = Object.keys(STORAGE_THRESHOLD_LEGACY_KEYS);
@@ -280,7 +280,7 @@ export function validateConfig(config) {
   }
   if (typeof config.recordedDir !== 'string' || config.recordedDir.trim() === '') errors.push('デフォルト録画先は必須です。');
   if (config.recordingBoundaryPolicy !== undefined && !['start', 'end'].includes(config.recordingBoundaryPolicy)) {
-    errors.push('録画境界の優先方針が不正です。');
+    errors.push('チューナー不足時の優先が不正です。');
   }
   if (config.dropDetectionMode !== undefined && config.dropDetectionMode !== null &&
       !DROP_DETECTION_MODES.some(option => option.value === config.dropDetectionMode) &&
@@ -291,7 +291,7 @@ export function validateConfig(config) {
     errors.push('自動TS解析の許可録画本数は0以上の整数で指定してください。');
   }
   if (config.normalizationForm !== undefined && !['NFC', 'NFD', 'NFKC', 'NFKD'].includes(config.normalizationForm)) {
-    errors.push('予約ルールの文字正規化が不正です。');
+    errors.push('ルールの文字の照合が不正です。');
   }
   if (config.epgTitleHalfWidthEnabled !== undefined && typeof config.epgTitleHalfWidthEnabled !== 'boolean') {
     errors.push('番組タイトルの英数字を半角に統一は真偽値で指定してください。');
@@ -316,7 +316,7 @@ export function validateConfig(config) {
     errors.push('Wikipediaの取得開始年は1〜9999の整数で指定してください。');
   }
   if (config.recordedCommandSerial !== undefined && typeof config.recordedCommandSerial !== 'boolean') {
-    errors.push('録画後コマンドの直列実行は真偽値で指定してください。');
+    errors.push('「録画後コマンドを1件ずつ実行」は真偽値で指定してください。');
   }
   if (config.recordedThumbnailAutoEnabled !== undefined && typeof config.recordedThumbnailAutoEnabled !== 'boolean') {
     errors.push('サムネイル自動作成は真偽値で指定してください。');
