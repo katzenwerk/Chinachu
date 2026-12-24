@@ -1,3 +1,19 @@
+# Chinachu 0.10.7-thorn.55
+
+## Recording
+
+- A recording whose file ends partway through its last packet is no longer shown as a failed TS analysis. The rest of the file is analysed, and the details note the few bytes left at the end. For recordings already shown as failed, run the TS analysis again from maintenance.
+- Why a TS analysis stopped or failed is shown in plain words.
+
+## Storage and Notifications
+
+- NVMe drives are no longer reported as not responding.
+- A recording destination that fails to mount at startup is now noticed even after the low-space settings were changed.
+
+## Miscellaneous
+
+- DLNA thumbnails: one recording whose link cannot be made no longer stops the links of the others.
+
 # Chinachu 0.10.7-thorn.54
 
 ## Recording
