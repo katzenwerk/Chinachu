@@ -222,9 +222,13 @@ export function createAppShell(root) {
   let searchHandoff = null;
   let targetIndex = 0;
   const listsTargets = () => activeRoute === 'home';
-  const openSearchTarget = target => {
+  // Typing on the guide moves to programme search a moment later; leaving the field first cancels it.
+  const cancelHeaderSearchTimer = () => {
     window.clearTimeout(headerSearchTimer);
     headerSearchTimer = null;
+  };
+  const openSearchTarget = target => {
+    cancelHeaderSearchTimer();
     const query = headerSearchInput.value.trim();
     closeSearchTargets();
     headerSearch.classList.remove('is-expanded');
@@ -268,8 +272,7 @@ export function createAppShell(root) {
   headerSearchInput.addEventListener('compositionstart', () => { headerSearchComposing = true; });
   headerSearchInput.addEventListener('compositionend', () => { headerSearchComposing = false; headerSearchInput.dispatchEvent(new Event('input')); });
   headerSearchInput.addEventListener('input', event => {
-    window.clearTimeout(headerSearchTimer);
-    headerSearchTimer = null;
+    cancelHeaderSearchTimer();
     if (listsTargets()) { targetIndex = 0; renderSearchTargets(); return; }
     if (headerSearchComposing || event.isComposing || !headerSearchInput.value.trim()) return;
     headerSearchTimer = window.setTimeout(() => openSearchTarget(SEARCH_TARGETS.at(-1)), 400);
@@ -283,12 +286,14 @@ export function createAppShell(root) {
   });
   headerSearch.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
+    cancelHeaderSearchTimer();
     if (!headerSearchTargets.hidden) { closeSearchTargets(); return; }
     headerSearch.classList.remove('is-expanded');
     headerSearchButton.focus();
   });
   document.addEventListener('pointerdown', event => {
     if (headerSearch.contains(event.target)) return;
+    cancelHeaderSearchTimer();
     headerSearch.classList.remove('is-expanded');
     closeSearchTargets();
   });
@@ -1426,7 +1431,7 @@ export function createAppShell(root) {
       closeDrawer();
       closeMobilePageToolbar();
       closeNotifications();
-      if (activeRoute !== route) headerSearchInput.value = '';
+      if (activeRoute !== route) { headerSearchInput.value = ''; cancelHeaderSearchTimer(); }
       activeRoute = route;
       if (searchHandoff !== route) searchHandoff = null;
       headerSearch.hidden = route !== 'home' && route !== 'guide';
