@@ -5,6 +5,7 @@
     ['thorn', 'Thorn Standard'], ['gamma', 'Gamma Classic'], ['garnet', 'Garnet Red'],
     ['indigo', 'Indigo'], ['teal', 'Deep Teal'], ['violet', 'Smoky Violet'],
     ['terra', 'Terracotta'], ['saffron', 'Saffron'], ['tangerine', 'Tangerine'],
+    ['dusty-rose', 'Dusty Rose'], ['dusty-blue', 'Dusty Blue'],
     ['signal-ember', 'Signal Ember', 'duo'],
     ['carbon-citron', 'Carbon Citron', 'duo'],
     ['slate-cyan', 'Slate Cyan', 'duo'],
@@ -20,7 +21,8 @@
     ['bordeaux-ice', 'Bordeaux Ice', 'duo'],
     ['forest-coral', 'Forest Coral', 'duo'],
     ['blueberry-cream', 'Blueberry Cream', 'duo'],
-    ['night-sakura', 'Night Sakura', 'duo']
+    ['night-sakura', 'Night Sakura', 'duo'],
+    ['blush-mauve', 'Blush Mauve', 'duo']
   ]);
   const initial = { palette: 'thorn', mode: 'light' };
   function valid(value) {
