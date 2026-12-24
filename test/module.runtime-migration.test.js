@@ -36,6 +36,10 @@ test('TS analysis preserves CC/TEI/sync and owned pending bytes for all packet/c
 	assert.equal(expected.ccErrorEvents,1);assert.equal(expected.duplicatePackets,1);
 	assert.equal(expected.teiPackets,1);assert.equal(expected.nullPackets,1);
 	assert.equal(expected.syncErrorEvents,1);assert.equal(expected.syncRecoveries,1);assert.equal(expected.trailingBytes,2);
+	// A cut last packet still completes; bytes that are not a packet's start do not.
+	assert.equal(expected.completed,true);assert.equal(expected.truncatedTailBytes,2);
+	const unsynced=new TsDropAnalyzer({now:()=>0,hrtime:()=>0n});unsynced.push(Buffer.concat([packet(33,0),packet(33,1),packet(33,2),Buffer.from([0,1])]));
+	assert.equal(unsynced.finish().stopReason,'trailing-or-unsynchronized-bytes');
 	for(const size of [1,2,17,187,188,189,375,564,1024]) assert.deepEqual(run(size),expected,'chunk size '+size);	const root=fs.mkdtempSync(path.join(os.tmpdir(),'chinachu-ts-cli-'));
 	try {
 		const input=path.join(root,'sample.ts');

@@ -356,6 +356,7 @@ async function inspectFile(filename, BaseAnalyzer, opts, displayMode) {
     invalidHeaderPackets: parsed.invalidHeaderPackets,
     discontinuityPackets: parsed.discontinuityPackets,
     trailingBytes: parsed.trailingBytes,
+    truncatedTailBytes: parsed.truncatedTailBytes,
     pcrPid: analyzer.clock.pcrSamples ? hexPid(analyzer.clock.pcrPid) : null,
     pcrSamples: analyzer.clock.pcrSamples,
     pcrGapThresholdMs: opts.gapThresholdMs,
@@ -407,6 +408,7 @@ function printCompact(result) {
   console.log(`その他     : TEI ${result.teiPackets} / 同期異常 ${result.syncErrorEvents} / ヘッダー不正 ${result.invalidHeaderPackets}`);
   console.log(`解析       : ${bytesMiB} MiB / ${(result.elapsedMs / 1000).toFixed(2)}秒 / ${result.readMiBPerSecond ?? '-'} MiB/s`);
   if (!result.completed) console.log(`未完了理由 : ${result.stopReason || '不明'}`);
+  if (result.truncatedTailBytes) console.log(`末尾       : 途中で切れた最後のパケット（${result.truncatedTailBytes}バイト）は解析していません`);
   if (!result.pcrSamples) console.log('PCR        : 未検出（時間飛びは評価不可）');
 
   if (result.pcrGapEvents) {

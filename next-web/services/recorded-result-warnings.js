@@ -126,11 +126,34 @@ function warning(key, label, description, kind = 'confirmed', tone = 'warning') 
   return { key, label, description: description || label, kind, tone };
 }
 
+// Why a TS analysis stopped or failed, in words the user can act on. Unknown text is shown as is.
+const TS_STOP_REASONS = {
+  'trailing-or-unsynchronized-bytes': '録画の末尾でTSパケットの区切りが合いませんでした。',
+  'no-ts-packets': 'TSのパケットが見つかりませんでした。',
+  'input-ended-before-analysis-completed': '解析の途中で録画の読み込みが終わりました。',
+  'input-stream-not-ended': '録画が最後まで届く前に解析が終わりました。',
+  'processing-load-ratio-exceeded': '処理が重くなったため、録画中の解析を止めました。',
+  'recording-ng': '録画がNGになりました。',
+  'recording-interrupted-for-resume': '録画が中断されました（再開待ち）。',
+  'recording-ended-early': '録画が予定より早く終わりました。',
+  'recording-aborted': '録画が中止されました。'
+};
+export function tsStopReasonText(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return TS_STOP_REASONS[text] || text;
+}
+
+// A file cut partway through its last packet is still analysed in full up to that packet.
+function truncatedTailNote(result) {
+  const bytes = Number(result?.truncatedTailBytes);
+  return Number.isFinite(bytes) && bytes > 0 ? `録画の末尾が途中で切れていたため、最後の${bytes}バイトは解析していません。` : '';
+}
+
 export function savedTsResultInfo(saved) {
   const result = saved?.result;
   if (!result) return { label: '未解析', findings: false, description: '' };
-  if (result.status === 'ERROR') return { label: '解析失敗', findings: false, description: result.error || '' };
-  if (result.completed !== true) return { label: '途中で停止', findings: false, description: result.stopReason || '' };
+  if (result.status === 'ERROR') return { label: '解析失敗', findings: false, description: tsStopReasonText(result.error) };
+  if (result.completed !== true) return { label: '途中で停止', findings: false, description: tsStopReasonText(result.stopReason) };
   const parts = [], notes = [];
   if (Number.isFinite(result.ccErrorEvents) && result.ccErrorEvents > 0) {
     parts.push(`CC ${result.ccErrorEvents.toLocaleString('ja-JP')}`);
@@ -142,10 +165,11 @@ export function savedTsResultInfo(saved) {
   for (const [key, name] of [['teiPackets', 'TEI'], ['syncErrorEvents', '同期'], ['invalidHeaderPackets', 'ヘッダー'], ['pcrBackwards', 'PCR逆行']]) {
     if (Number.isFinite(result[key]) && result[key] > 0) { parts.push(`${name} ${result[key].toLocaleString('ja-JP')}`); notes.push('映像や音声に異常がある可能性があります。'); }
   }
+  const tail = truncatedTailNote(result);
   if (parts.length) return { label: parts.join(' / '), findings: true,
-    description: notes.length === 1 ? notes[0] : '映像や音声に異常がある可能性があります。' };
-  if (result.status === 'SUSPECT') return { label: '異常検出', findings: true, description: '映像や音声に異常がある可能性があります。' };
-  return { label: result.status === 'NO_FINDINGS' ? '異常未検出' : '解析結果なし', findings: false, description: '' };
+    description: [notes.length === 1 ? notes[0] : '映像や音声に異常がある可能性があります。', tail].filter(Boolean).join('\n') };
+  if (result.status === 'SUSPECT') return { label: '異常検出', findings: true, description: ['映像や音声に異常がある可能性があります。', tail].filter(Boolean).join('\n') };
+  return { label: result.status === 'NO_FINDINGS' ? '異常未検出' : '解析結果なし', findings: false, description: tail };
 }
 
 export function recordedResultWarnings(item) {
@@ -262,7 +286,7 @@ export function recordedResultWarnings(item) {
     const syncEvents = Number(tsDrop.syncErrorEvents);
     if (tsDrop.completed !== true) {
       warnings.push(warning('ts-drop-incomplete', 'Operator: 監視未完了',
-        `OperatorのTS解析は完了していません${tsDrop.stopReason ? `（${tsDrop.stopReason}）` : ''}`, 'confirmed'));
+        `OperatorのTS解析は完了していません${tsDrop.stopReason ? `（${tsStopReasonText(tsDrop.stopReason)}）` : ''}`, 'confirmed'));
     }
     if (Number.isFinite(ccEvents) && ccEvents > 0) {
       warnings.push(warning('ts-cc', `Operator: CC ${ccEvents.toLocaleString('ja-JP')}`,
@@ -310,10 +334,10 @@ export function tsAnalysisState(item, auto, task) {
   }
   if (task === 'waiting') return { key: 'waiting', label: 'TS解析待ち', description: result ? '順番待ち' : reason };
   if (result?.status === 'ERROR') {
-    return { key: 'failed', label: 'TS解析失敗', description: [result.error, 'メンテナンスの「再解析」でやり直せます。'].filter(Boolean).join('\n') };
+    return { key: 'failed', label: 'TS解析失敗', description: [tsStopReasonText(result.error), 'メンテナンスの「再解析」でやり直せます。'].filter(Boolean).join('\n') };
   }
   if (result && result.completed !== true) {
-    const stopped = result.stopReason || result.error || '';
+    const stopped = tsStopReasonText(result.stopReason || result.error);
     return auto?.enabled
       ? { key: 'waiting', label: 'TS解析待ち', description: [reason, stopped && `前回は途中で停止：${stopped}`].filter(Boolean).join('\n') }
       : { key: 'stopped', label: 'TS解析が途中で停止', description: stopped };

@@ -1,7 +1,7 @@
 import { loadRecordedMaintenance, requestRecordedMaintenance } from '../services/recorded-maintenance-client.js';
 import { invalidateResources } from '../services/api-client.js';
 import { notifyRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
-import { formatRecordingSeconds, savedTsResultInfo, tsAnalysisState } from '../services/recorded-result-warnings.js';
+import { formatRecordingSeconds, savedTsResultInfo, tsAnalysisState, tsStopReasonText } from '../services/recorded-result-warnings.js';
 import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
 import { tsIssueState, reviewFingerprint, TAIL_BOUNDARY_SECONDS } from '../services/ts-analysis-review.js';
 
@@ -114,9 +114,10 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
   summaryFact('CC異常', count(result.ccErrorEvents));
   summaryFact('GAP候補', count(result.pcrGapEvents));
   summaryFact('その他の異常', `TEI ${count(result.teiPackets)} / 同期 ${count(result.syncErrorEvents)} / ヘッダー ${count(result.invalidHeaderPackets)}`, 'is-wide');
-  if (!result.completed) summaryFact('未完了・失敗理由', result.stopReason || result.error || '不明', 'is-wide');
+  if (!result.completed) summaryFact('未完了・失敗理由', tsStopReasonText(result.stopReason || result.error) || '不明', 'is-wide');
+  if (result.truncatedTailBytes > 0) summaryFact('録画の末尾', `途中で切れていたため、最後の${result.truncatedTailBytes}バイトは解析していません。`, 'is-wide');
   if (result.completed && result.pcrSamples === 0) summaryFact('PCR評価', 'PCR未検出のため時間飛びは評価できません。', 'is-wide');
-  if (value.lastAttempt) summaryFact('直近の再解析', `${value.lastAttempt.status}: ${value.lastAttempt.reason || ''}（前回の完了結果を保持）`, 'is-wide');
+  if (value.lastAttempt) summaryFact('直近の再解析', `${value.lastAttempt.status}: ${tsStopReasonText(value.lastAttempt.reason)}（前回の完了結果を保持）`, 'is-wide');
   section.append(heading, list);
   const reviewControl = review ? createTsReviewControl(review) : null;
   if (reviewControl) section.append(reviewControl);
