@@ -29,6 +29,7 @@
 - On TVs such as Fire TV, buttons at the bottom right scroll every page, and arrow keys move the guide.
 - Fix a regenerated thumbnail that kept showing the old image.
 - Tooltips now match the WUI's design and colour palette.
+- New colour themes: Dusty Rose, Dusty Blue and Blush Mauve.
 - Small display fixes: the menu dots and header icons line up, and the phone header is lower.
 
 ## Miscellaneous
