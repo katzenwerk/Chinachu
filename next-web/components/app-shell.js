@@ -213,6 +213,7 @@ export function createAppShell(root) {
     { route: 'series', place: 'シリーズ', verb: '絞り込み', href: query => `#series?search=${encodeURIComponent(query)}` },
     { route: 'recorded', place: '録画結果', verb: '絞り込み', href: query => `#recorded?search=${encodeURIComponent(query)}` },
     { route: 'reserves', place: '予約', verb: '絞り込み', href: query => `#reserves?search=${encodeURIComponent(query)}` },
+    { route: 'rules', place: 'ルール', verb: '絞り込み', href: query => `#rules?search=${encodeURIComponent(query)}` },
     { route: 'search', place: '番組表', verb: '探す', href: query => `#search?q=${encodeURIComponent(query)}` }
   ];
   const headerSearchTargets = headerSearch.querySelector('#header-search-targets');
