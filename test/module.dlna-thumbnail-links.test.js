@@ -40,12 +40,16 @@ test('DLNA thumbnail links sync with the ledger and leave other files alone', ()
 	const recorded = [
 		{ id: 'a', recorded: '/rec/a.ts' },
 		{ id: 'b', recorded: '/rec/b.ts', deleted: true },
-		{ id: 'c', recorded: '/rec/own.ts' }
+		{ id: 'c', recorded: '/rec/own.ts' },
+		// One byte too long once .ts becomes .jpg: it fails alone and the rest still sync.
+		{ id: 'd', recorded: '/rec/' + 'x'.repeat(252) + '.ts' },
+		{ id: 'e', recorded: '/rec/e.ts' }
 	];
-	assert.deepStrictEqual(links.sync(root, recorded, { dlnaThumbnailLinkEnabled: true }), { placed: 1, removed: 1 });
-	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['a.jpg', 'own.jpg']);
+	const result = links.sync(root, recorded, { dlnaThumbnailLinkEnabled: true });
+	assert.deepStrictEqual([result.placed, result.removed, result.failed.map(item => item.recorded)], [2, 1, [recorded[3].recorded]]);
+	assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['a.jpg', 'e.jpg', 'own.jpg']);
 	assert.strictEqual(fs.readFileSync(path.join(dir, 'own.jpg'), 'utf8'), 'user file');
 
-	assert.deepStrictEqual(links.sync(root, recorded, {}), { placed: 0, removed: 1 });
+	assert.deepStrictEqual(links.sync(root, recorded, {}), { placed: 0, removed: 2, failed: [] });
 	assert.deepStrictEqual(fs.readdirSync(dir), ['own.jpg']);
 });

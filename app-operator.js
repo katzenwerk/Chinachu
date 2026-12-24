@@ -111,6 +111,7 @@ function syncDlnaThumbnailLinks() {
 		// Keep the links of recordings still being written.
 		const result = dlnaThumbnailLinks.sync(__dirname, recorded.concat(recording), config);
 		if (result.removed) operatorLog('DLNA thumbnail links: removed ' + result.removed);
+		result.failed.forEach(item => operatorLog('WARNING: DLNA thumbnail link place failed: ' + item.recorded + ' (' + item.message + ')'));
 	} catch (error) {
 		operatorLog('WARNING: DLNA thumbnail link sync failed: ' + error.message);
 	}
@@ -4640,10 +4641,23 @@ startStorageRefreshServer();
 // Storage Health check runs only when the confirmed state changes, to update the storage screen.
 const STORAGE_PRESENCE_INTERVAL_MS = 60 * 1000;
 let storagePresenceTimer = null;
+// Where each destination was mounted when the last Operator saved its storage state. The mount does
+// not depend on the low-space thresholds, so it is kept even when changed thresholds make the rest of
+// that state unusable; otherwise a mount that failed at boot would be judged against its parent.
+const storageSavedMounts = (() => {
+	const saved = storageRuntimeState.readSnapshot(fs, STORAGE_STATE_FILE, getStorageSnapshotCompatibility());
+	const mounts = new Map();
+	storageHealth.getDestinations(config).forEach(destination => {
+		const storage = saved && saved.state.storages.find(item => storageRuntimeState.matchesDestination(item, destination));
+		if (storage && storage.mountPoint) mounts.set(storageRuntimeState.destinationToken(destination), storage.mountPoint);
+	});
+	return mounts;
+})();
 const storagePresenceWatch = require('./lib/storage-presence').createPresenceWatch({
 	getDestinations: () => storageHealth.getDestinations(config),
 	getObservedMount: destination => storageMonitor.getByDestination(destination)?.mountPoint ||
-		storageDisplaySnapshots.get(storageRuntimeState.destinationToken(destination))?.mountPoint || null,
+		storageDisplaySnapshots.get(storageRuntimeState.destinationToken(destination))?.mountPoint ||
+		storageSavedMounts.get(storageRuntimeState.destinationToken(destination)) || null,
 	onConfirmed: (destination, result, previous) => {
 		const now = Date.now();
 		const upcoming = reserves.filter(program => program && !program.isSkip && program.end > now &&

@@ -58,6 +58,11 @@ describe('storage presence', function() {
 		files.set('/sys/dev/block/8:17/../device/state', 'running\n');
 		watch.check(); watch.check();
 		assert.deepStrictEqual(seen.at(-1), ['ok', 'device-offline']);
+		// An NVMe controller reads "live" when working.
+		files.set('/sys/dev/block/8:17/../device/state', 'live\n');
+		const notified = seen.length;
+		watch.check(); watch.check();
+		assert.strictEqual(seen.length, notified);
 
 		// Nothing under the destination itself was read.
 		assert.ok(touched.every(file => file === '/proc/self/mountinfo' || file.startsWith('/sys/')));
