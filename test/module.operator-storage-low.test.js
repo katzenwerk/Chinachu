@@ -95,12 +95,12 @@ async function assertHandoffBehavior(source) {
 	assert.strictEqual(timers[0].delay, 500);
 	await new Promise(resolve => { settle = resolve; timers.shift().callback(); });
 	assert.deepStrictEqual(finished, ['B']); assert.strictEqual(tunerRequests, 1);
-	assert.strictEqual(timers[0].delay, 5000); // Same incoming recording cannot shorten a second recording.
+	assert.strictEqual(timers[0].delay, 500); // Same incoming recording cannot shorten a second recording.
 	timers.length = 0;
 	context.config.recordingBoundaryPolicy = 'end';
 	await new Promise(resolve => { settle = resolve; context.prepRecord({ ...next, id: 'no-candidate' }); });
 	assert.deepStrictEqual(finished, ['B']); assert.strictEqual(tunerRequests, 1);
-	assert.strictEqual(timers[0].delay, 5000);
+	assert.strictEqual(timers[0].delay, 500);
 	timers.length = 0;
 	context.mirakurun.getProgramStream = async () => { throw { statusCode: 500 }; };
 	await new Promise(resolve => { settle = resolve; context.prepRecord({ ...next, id: 'non-shortage' }); });

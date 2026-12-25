@@ -29,6 +29,7 @@ const BROADCAST_CLOCK_TOOL = __dirname + '/tools/mirakurun-broadcast-clock.js';
 const path = require('path');
 const fs = require('fs');
 const { handoffDelay } = require('./lib/handoff-delay');
+const tunerHandoff = require('./lib/tuner-handoff');
 const http = require('http');
 const https = require('https');
 const os = require('os');
@@ -260,16 +261,16 @@ function getDropDetectionMode() {
 }
 
 // 通常時の予約チェック間隔を取得する
-// 未指定時は従来互換の3秒、1秒未満は1秒に丸める。
+// 未指定時は1秒、1秒未満は1秒に丸める。
 function getReserveCheckIntervalTime() {
 	if (config.operatorReserveCheckIntervalSec === null || typeof config.operatorReserveCheckIntervalSec === 'undefined') {
-		return 1000 * 3;
+		return 1000;
 	}
 
 	const seconds = Number(config.operatorReserveCheckIntervalSec);
 
 	if (!Number.isFinite(seconds) || seconds <= 0) {
-		return 1000 * 3;
+		return 1000;
 	}
 
 	return Math.max(1, Math.floor(seconds)) * 1000;
@@ -430,6 +431,12 @@ function folderPendingId() {
 
 let recordingChecked = 0;
 const handoffEndLackUsed = new Set();
+// チューナーの引き継ぎ（arrangeHandoff）を待っている予約のID
+const handoffHeld = new Set();
+// 最後に取れたチューナーの一覧。次の切り替わりで一覧が取れないときに使う。
+let handoffSurvey = null;
+let handoffSurveyTriedAt = 0;
+let handoffSurveying = false;
 let recordedStorageWakeupHistory = {};
 let mirakurunDropChecked = 0;
 let mirakurunDropChecking = false;
@@ -682,7 +689,8 @@ epgJobReconciler.start();
 
 
 // メインループ
-// 通常時は3秒程度でざっくり確認し、録画準備期間に入っている予約がある間だけ1秒程度で確認する。
+// 1秒ごとに確認する。間隔が長いと、その分だけ録画の準備を始めるのが遅れる。
+// 設定で通常の間隔を延ばしたときも、録画準備期間に入っている予約がある間は1秒程度で確認する。
 // prepRecord() の判定は従来どおり reservesChecker() 側で行う。
 function reserveCheckLoop() {
 	if (shutdownStarted) {
@@ -693,6 +701,7 @@ function reserveCheckLoop() {
 	abortBroadcastClockObservationIfNeeded();
 
 	wakeReservedRecordedStorage();
+	checkHandoff();
 
 	for (let i = 0, l = reserves.length; i < l; i++) {
 		reservesChecker(reserves[i]);
@@ -802,7 +811,7 @@ function startPeriodicSchedulerWithPreflight() {
 function reservesChecker(program) {
 
 	// スキップする
-	if (program.isSkip || program._operatorNg || program._operatorAbort) {
+	if (program.isSkip || program._operatorNg || program._operatorAbort || handoffHeld.has(program.id)) {
 		return;
 	}
 
@@ -825,6 +834,127 @@ function reservesChecker(program) {
 
 	if (isRecording(program) === false) {
 		prepRecord(program);
+	}
+}
+
+// これから始まる番組のチューナーが足りるかを見て、足りなければ前の番組を終える。
+// 準備時間（prepTime）に入ったときに決める。決めるときにチューナーの一覧が取れなければ、
+// 録画の開始・終了のあとと、準備時間の少し前に取っておいた一覧のうち、新しいほうで判断する。
+const HANDOFF_SURVEY_MS = 5000;
+// 切り替わりでは終了と開始が続くので、落ち着いてからまとめて1回取る。取れなければ同じ間隔で取り直す。
+const HANDOFF_SETTLE_MS = 10000;
+// 空いたことや割り当てを確かめる時間の上限。過ぎたら残りの番組をそのまま要求する。
+const HANDOFF_ARRANGE_MS = 3000;
+
+function findHandoffPrograms(limitMs) {
+	return reserves.filter(program => program && !program.isSkip && !program._operatorNg && !program._operatorAbort &&
+		program.start > clock && program.start - clock < limitMs && !isRecordedForReserve(program));
+}
+
+function planTunerHandoff(tuners, limitMs, closed) {
+	return tunerHandoff.planHandoff({
+		// チューナーを取れた要求は、もう数えない。
+		programs: findHandoffPrograms(limitMs).filter(program => !tunerHandoff.findTuner(tuners, program)),
+		recording, reserves, tuners, closed, now: clock, prepTime: limitMs,
+		priorityOf: program => program.priority || (program.isConflict ? conflictedPriority : recordingPriority),
+		isProtected: boundaryOverride, mayEnd: mayHandoffEndEarly
+	});
+}
+
+async function getHandoffTuners() {
+	const result = await getMirakurunJson('/tuners', 1000);
+	clock = Date.now();
+	return result.ok && Array.isArray(result.data) ? result.data : null;
+}
+
+function checkHandoff() {
+	if (prepTime <= 0) return;
+	const programs = findHandoffPrograms(prepTime + HANDOFF_SURVEY_MS).filter(program => !isRecording(program) && !handoffHeld.has(program.id));
+	const due = programs.filter(program => program.start - clock < prepTime);
+	if (due.length) {
+		due.forEach(program => handoffHeld.add(program.id));
+		arrangeHandoff(due.map(program => program.id)).catch(error => {
+			operatorLog('WARNING: tuner handoff failed: ' + error.message);
+		}).finally(() => {
+			due.forEach(program => handoffHeld.delete(program.id));
+			if (shutdownStarted) return;
+			clock = Date.now();
+			due.forEach(program => startHandoffProgram(program.id));
+		});
+		return;
+	}
+
+	const now = Date.now();
+	const surveyedAt = handoffSurvey ? handoffSurvey.at : 0;
+	const upcoming = programs.length > 0 && now - surveyedAt >= HANDOFF_SURVEY_MS * 2;
+	const settled = lastRecordingTransitionAt > 0 && surveyedAt < lastRecordingTransitionAt + HANDOFF_SETTLE_MS &&
+		now - lastRecordingTransitionAt >= HANDOFF_SETTLE_MS && now - handoffSurveyTriedAt >= HANDOFF_SETTLE_MS;
+	if (handoffSurveying || !(upcoming || settled)) return;
+	handoffSurveying = true;
+	handoffSurveyTriedAt = now;
+	getHandoffTuners().then(tuners => {
+		if (shutdownStarted || !tuners) return;
+		handoffSurvey = { at: Date.now(), tuners };
+		if (!upcoming) return;
+		planTunerHandoff(tuners, prepTime + HANDOFF_SURVEY_MS, []).closings.forEach(closing => {
+			operatorLog('HANDOFF PLAN: tuner shortage expected: ' + closing.recordings.map(printProgram).join(', ') + ' -> ' + printProgram(closing.next));
+		});
+	}).catch(error => operatorLog('WARNING: tuner handoff survey failed: ' + error.message)).finally(() => {
+		handoffSurveying = false;
+	});
+}
+
+// 予約は待っている間に読み直されることがあるので、IDで今の予約を引き直す。
+function startHandoffProgram(id) {
+	handoffHeld.delete(id);
+	const program = reserves.find(item => item.id === id);
+	if (program) reservesChecker(program);
+}
+
+async function arrangeHandoff(ids) {
+	const deadline = Date.now() + HANDOFF_ARRANGE_MS;
+	let tuners = await getHandoffTuners();
+	if (!tuners && handoffSurvey) {
+		tuners = handoffSurvey.tuners;
+		operatorLog('HANDOFF: tuner list unavailable, use the list from ' + Math.round((Date.now() - handoffSurvey.at) / 1000) + ' seconds ago');
+	}
+	// 一覧が一度も取れなければ、Mirakurunが不足と返してから判断する（prepRecord）。
+	if (!tuners || shutdownStarted) return;
+
+	// 1件終えるごとに、まだ足りないかを確かめる。
+	const closed = [];
+	let plan = planTunerHandoff(tuners, prepTime, closed);
+	while (plan.closings.length && !shutdownStarted) {
+		const { recordings, next } = plan.closings[0];
+		recordings.forEach(program => {
+			closed.push(program);
+			finishRecordingForEndLack(program, next);
+		});
+		// Mirakurunの返事を待って判断する側で、もう1本終えないようにする。
+		handoffEndLackUsed.add(next.id);
+		if (Date.now() < deadline) tuners = await getHandoffTuners() || tuners;
+		plan = planTunerHandoff(tuners, prepTime, closed);
+	}
+	while (closed.some(program => tunerHandoff.findTuner(tuners, program)) && Date.now() < deadline && !shutdownStarted) {
+		await wait(100);
+		const latest = await getHandoffTuners();
+		// 一覧で確かめられなければ、空き待ちはMirakurunに任せて要求する。
+		if (!latest) break;
+		tuners = latest;
+	}
+
+	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
+	for (const programs of plan.order) {
+		if (shutdownStarted) return;
+		clock = Date.now();
+		programs.filter(program => ids.includes(program.id)).forEach(program => startHandoffProgram(program.id));
+		if (!plan.tight || programs === plan.order.at(-1)) continue;
+		while (Date.now() < deadline && !shutdownStarted) {
+			await wait(50);
+			const latest = await getHandoffTuners();
+			if (!latest || programs.some(program => tunerHandoff.findTuner(latest, program))) break;
+			if (plan.unassigned.includes(programs)) break;
+		}
 	}
 }
 
@@ -3686,7 +3816,7 @@ function prepRecord(program) {
 				}
 			}
 
-			// リトライ
+			// リトライ。チューナー不足はMirakurunが約12秒空きを待ってから返すので、すぐ要求し直す。
 			setTimeout(() => {
 				if (!recordingAttempt.isCurrent(program, attempt)) {
 					return;
@@ -3701,7 +3831,7 @@ function prepRecord(program) {
 					writeRecordingData();
 					scheduleMatchAfterRecordingRemoval(program);
 				}
-			}, 5000);
+			}, isTunerShortageError(err) ? 500 : 5000);
 		});
 
 	recording.push(program);
