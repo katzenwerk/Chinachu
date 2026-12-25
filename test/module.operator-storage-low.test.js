@@ -115,7 +115,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 	const timers = [], children = [], launches = [], logs = [], queued = [];
 	let now = 100000, syncFailure = false, failSave = false;
 	let written = [];
-	const context = vm.createContext({ dlnaThumbnailLink() {}, syncDlnaThumbnailLinks() {},
+	const context = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 		Promise, Date: { now: () => now },
 		config: { recordedCommand: '/fixture/hook', ...(serialSetting === undefined ? {} : { recordedCommandSerial: serialSetting }) }, shutdownStarted: false,
 		recordedCommandQueue: queued, recordedCommandRunning: false, recordedCommandsInFlight: 0, recordedCommandTimer: null,
@@ -397,7 +397,7 @@ describe('Operator low-storage handling', function() {
 		// Disabled automatic thumbnails must not even inspect the backfill candidates.
 		let candidateChecks = 0, queuedThumbnails = 0;
 		const candidate = { id: 'old-recording' };
-		const thumbnailContext = vm.createContext({ dlnaThumbnailLink() {}, syncDlnaThumbnailLinks() {},
+		const thumbnailContext = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 			config: {}, recorded: [], recording: [], activeRecordingOutputs: new Set(), folderPendingId: () => null,
 			generateThumbnailAfterClose: true, shutdownStarted: false, program: { id: 'finished' },
 			finalPath: '/fixture/finished.ts', duration: 120, requestedAt: 1,
@@ -425,7 +425,7 @@ describe('Operator low-storage handling', function() {
 		const pending = { id: 'blocked', end: 100 };
 		const stream = {};
 		const actions = [];
-		const recording = vm.createContext({ dlnaThumbnailLink() {}, syncDlnaThumbnailLinks() {},
+		const recording = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 			shutdownStarted: false, isRecording: () => true, clock: 50,
 			getRecordedPath: () => '/fixture/blocked.ts',
 			ensureRecordingDestinationHealthy(program, wakeup, options) {
@@ -499,7 +499,7 @@ describe('Operator low-storage handling', function() {
 		const ruled = { id: 'rule', ruleUid: 'rule-a', mirakurunStreamPath: streamPath };
 		const requests = [], retryDelays = [];
 		let written = [], lockCalls = 0, pipeCalls = 0;
-		const metadata = vm.createContext({ dlnaThumbnailLink() {}, syncDlnaThumbnailLinks() {},
+		const metadata = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 			URL, mirakurunDropSnapshots: {},
 			dropDetectionMode: 'file', mirakurunDropDetectionEnabled: false, recording: [manual, ruled],
 			async wait(delay) { retryDelays.push(delay); },
@@ -1240,7 +1240,7 @@ it('finalizes and recovers recording names without claiming a different file', a
 			}
 			store.writeArrayAtomic(recordingFile, [program]);
 			const csv = [];
-			const context = vm.createContext({ dlnaThumbnailLink() {}, syncDlnaThumbnailLinks() {},
+			const context = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 				fs: { ...fs }, path, clock: now, config: {}, operatorLog() {}, printProgram: row => row.id,
 				recording: [program], reservationStore: store, RESERVES_DATA_FILE: reservesFile, RECORDED_DATA_FILE: recordedFile,
 				writeRecordingData() { store.writeArrayAtomic(recordingFile, context.recording); },

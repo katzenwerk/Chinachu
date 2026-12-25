@@ -337,7 +337,7 @@ function renderMedia(model) {
     frame.classList.add('is-playing');
     frame.replaceChildren(playerHost);
     setActionsDisabled(true);
-    status.textContent = mode === 'compat' ? '互換プレーヤーを準備しています' : 'プレーヤーを準備しています';
+    status.textContent = mode === 'compat' ? 'トランスコードを準備しています' : 'プレーヤーを準備しています';
     try {
       const nextPlayer = await mountRecordedPlayback(playerHost, {
         playable: true,
@@ -353,7 +353,7 @@ function renderMedia(model) {
         return;
       }
       player = nextPlayer;
-      status.textContent = mode === 'compat' ? '互換再生中' : '';
+      status.textContent = mode === 'compat' ? 'トランスコードで再生中' : '';
     } catch (error) {
       if (!disposed && currentAttempt === attempt) restorePoster(recordedPlaybackErrorText(error));
     } finally {
@@ -388,8 +388,8 @@ function renderMedia(model) {
       const compatButton = document.createElement('button');
       compatButton.className = 'button';
       compatButton.type = 'button';
-      compatButton.textContent = '互換再生';
-      compatButton.title = 'FFmpeg互換再生（字幕・文字スーパーなし）';
+      compatButton.textContent = 'トランスコードで再生';
+      compatButton.title = 'サーバーで変換して再生します（字幕・文字スーパーなし）';
       compatButton.addEventListener('click', () => startRecordedPlayback('compat'));
       actions.append(compatButton);
       actionControls.push(compatButton);

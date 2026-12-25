@@ -50,7 +50,7 @@ export class TranscodeEngine extends VideoEngine {
 			if (!this.capabilities.live) this.emit('status', 'サーバーで録画全体を変換しています。完了後に再生を始めます…' + this.#captionNote);
 			video.src = new URL(mp4Url, document.baseURI).href;
 		} else {
-			throw new Error('このブラウザではFFmpeg互換再生を利用できません');
+			throw new Error('このブラウザではトランスコード再生を利用できません');
 		}
 		if (startSeconds > 0) {
 			video.addEventListener('loadedmetadata', () => {

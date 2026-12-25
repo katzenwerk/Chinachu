@@ -258,7 +258,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 		get engine() { return engine; },
 		/** Start with the server transcode regardless of the configured engine. */
 		async loadCompat(url) {
-			if (!transcodeAvailable) throw new Error('このブラウザではFFmpeg互換再生を利用できません');
+			if (!transcodeAvailable) throw new Error('このブラウザではトランスコード再生を利用できません');
 			await prepare(url);
 			await startEngine(ENGINE_TRANSCODE, { startSeconds: startSeconds > 0 ? startSeconds : savedPosition() });
 		},
