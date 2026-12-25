@@ -28,7 +28,7 @@ async function assertHandoffBehavior(source) {
 	const context = vm.createContext({ config: { recordingBoundaryPolicy: 'start' }, clock: now,
 		prepTime: 20000, recording: rows, reservationStore: require('../lib/reservation-store'),
 		shutdownStarted: false, handoffEndLackUsed: new Set(), reserves: [next],
-		recordingAttempt: require('../lib/recording-attempt'), recordingPriority: 2, conflictedPriority: 1,
+		recordingAttempt: require('../lib/recording-attempt'), recordingPriority: 2,
 		ensureRecordingDestinationHealthy: () => true, getResumableInterruptedRecording: () => null,
 		isRecordedForReserve: () => false, isRecording: row => context.recording.includes(row),
 		operatorLog() {}, printProgram: row => row.id, writeRecordingData() {}, stopAutoIfRecordingLimitExceeded() {},

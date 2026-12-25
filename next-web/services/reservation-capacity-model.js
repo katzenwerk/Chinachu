@@ -15,6 +15,12 @@ function broadcastType(program) {
   return type.trim();
 }
 
+// 同じ物理チャンネルの番組は1台のチューナーで録画できる。
+export function tunerChannelKey(program) {
+  const channel = String(program?.channel?.channel ?? '').trim();
+  return channel ? `channel:${channel}` : `program:${program?.id}`;
+}
+
 export function hasReservationCapacityConflict(program, reserves, tuners, now = Date.now()) {
   if (!Array.isArray(reserves) || !Array.isArray(tuners) || !Number.isFinite(now) ||
       !tuners.every(tuner => Array.isArray(tuner?.types) && tuner.types.length > 0 &&
@@ -27,8 +33,8 @@ export function hasReservationCapacityConflict(program, reserves, tuners, now = 
   const targetId = String(program?.id || '').trim();
   if (!targetId) throw new Error('番組IDを確認できません');
   const events = [
-    { at: start, type: broadcastType(program), delta: 1 },
-    { at: target.end, type: broadcastType(program), delta: -1 }
+    { at: start, type: broadcastType(program), key: tunerChannelKey(program), delta: 1 },
+    { at: target.end, type: broadcastType(program), key: tunerChannelKey(program), delta: -1 }
   ];
   const seen = new Set([targetId]);
   for (const reserve of reserves) {
@@ -41,8 +47,9 @@ export function hasReservationCapacityConflict(program, reserves, tuners, now = 
     if (!id) throw new Error('予約IDを確認できません');
     seen.add(id);
     const type = broadcastType(reserve);
-    events.push({ at: Math.max(time.start, start), type, delta: 1 });
-    events.push({ at: Math.min(time.end, target.end), type, delta: -1 });
+    const key = tunerChannelKey(reserve);
+    events.push({ at: Math.max(time.start, start), type, key, delta: 1 });
+    events.push({ at: Math.min(time.end, target.end), type, key, delta: -1 });
   }
 
   // 放送波の各組合せについて、必要本数と、そのいずれかに対応する実チューナー数を比較する。
@@ -58,13 +65,18 @@ export function hasReservationCapacityConflict(program, reserves, tuners, now = 
   }));
   events.sort((a, b) => a.at - b.at);
   const counts = new Map();
+  const users = new Map();
   let index = 0;
   while (index < events.length) {
     const at = events[index].at;
     // 同時刻の終了・開始をまとめて適用し、境界だけの重複を数えない。
     while (index < events.length && events[index].at === at) {
       const event = events[index++];
-      counts.set(event.type, (counts.get(event.type) || 0) + event.delta);
+      const channel = `${event.type}/${event.key}`;
+      const before = users.get(channel) || 0;
+      users.set(channel, before + event.delta);
+      const change = Number(before + event.delta > 0) - Number(before > 0);
+      counts.set(event.type, (counts.get(event.type) || 0) + change);
     }
     if (index < events.length && limits.some(limit =>
       limit.types.reduce((sum, type) => sum + (counts.get(type) || 0), 0) > limit.capacity)) return true;

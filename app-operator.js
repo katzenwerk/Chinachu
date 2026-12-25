@@ -144,7 +144,6 @@ const schedulerIntervalTime = 1000 * 60 * 10;// 最長10分毎
 const prepTime = getHandoffPrepMillis();// 録画開始前の準備猶予・末尾短縮の共通上限（ms）
 const recordingExpireGraceTime = 1000 * 60 * 5;// 終了後5分で録画中固着を掃除
 const recordingPriority = config.recordingPriority || 2;
-const conflictedPriority = config.conflictedPriority || 1;
 const storageThresholds = storageLow.resolveStorageThresholds(config);
 const storageLowSpaceThresholdMB = storageThresholds.cleanupThresholdMB;
 const storageLowSpaceWarningThresholdMB = storageThresholds.warningThresholdMB;
@@ -845,6 +844,8 @@ const HANDOFF_SURVEY_MS = 5000;
 const HANDOFF_SETTLE_MS = 10000;
 // 空いたことや割り当てを確かめる時間の上限。過ぎたら残りの番組をそのまま要求する。
 const HANDOFF_ARRANGE_MS = 3000;
+// 競合した番組が、優先保護の番組に先を譲って待つ時間の上限（保護側の開始から）。
+const HANDOFF_YIELD_MS = 5000;
 
 function findHandoffPrograms(limitMs) {
 	return reserves.filter(program => program && !program.isSkip && !program._operatorNg && !program._operatorAbort &&
@@ -856,7 +857,7 @@ function planTunerHandoff(tuners, limitMs, closed) {
 		// チューナーを取れた要求は、もう数えない。
 		programs: findHandoffPrograms(limitMs).filter(program => !tunerHandoff.findTuner(tuners, program)),
 		recording, reserves, tuners, closed, now: clock, prepTime: limitMs,
-		priorityOf: program => program.priority || (program.isConflict ? conflictedPriority : recordingPriority),
+		priorityOf: getRecordingPriority,
 		isProtected: boundaryOverride, mayEnd: mayHandoffEndEarly
 	});
 }
@@ -944,11 +945,19 @@ async function arrangeHandoff(ids) {
 	}
 
 	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
+	// 優先保護の番組がまだ空きを待つなら、競合した番組は後に回す。先に要求すると、
+	// 同じチャンネルの続きとして入ったり、空いたチューナーを先に取ったりするため。
+	const waiting = plan.unassigned.flat().filter(boundaryOverride);
+	const yieldsTo = program => program.isConflict && !boundaryOverride(program) ?
+		waiting.filter(item => item.channel.type === program.channel.type && item.start <= program.start) : [];
+	const yielding = findHandoffPrograms(prepTime).filter(program => ids.includes(program.id) && yieldsTo(program).length);
+
 	for (const programs of plan.order) {
 		if (shutdownStarted) return;
 		clock = Date.now();
-		programs.filter(program => ids.includes(program.id)).forEach(program => startHandoffProgram(program.id));
-		if (!plan.tight || programs === plan.order.at(-1)) continue;
+		const requested = programs.filter(program => ids.includes(program.id) && !yielding.some(item => item.id === program.id));
+		requested.forEach(program => startHandoffProgram(program.id));
+		if (!requested.length || !plan.tight || programs === plan.order.at(-1)) continue;
 		while (Date.now() < deadline && !shutdownStarted) {
 			await wait(50);
 			const latest = await getHandoffTuners();
@@ -956,6 +965,18 @@ async function arrangeHandoff(ids) {
 			if (plan.unassigned.includes(programs)) break;
 		}
 	}
+
+	await Promise.all(yielding.map(async program => {
+		const stillWaits = item => Date.now() < item.start + HANDOFF_YIELD_MS &&
+			reserves.some(reserve => reserve.id === item.id && !reserve.isSkip) && !tunerHandoff.findTuner(tuners, item);
+		while (!shutdownStarted && yieldsTo(program).some(stillWaits)) {
+			await wait(500);
+			tuners = await getHandoffTuners() || tuners;
+		}
+		if (shutdownStarted) return;
+		clock = Date.now();
+		startHandoffProgram(program.id);
+	}));
 }
 
 // 録画中か
@@ -2722,6 +2743,11 @@ function boundaryOverride(program) {
 	return reservationStore.isRecordingHandoffProtected(program);
 }
 
+// Mirakurunは優先度の差だけで、残り時間を見ずに録画を止める。競合していても差をつけない。
+function getRecordingPriority(program) {
+	return program.priority || recordingPriority;
+}
+
 function mayHandoffEndEarly(current, next) {
 	const currentProtected = boundaryOverride(current);
 	const nextProtected = boundaryOverride(next);
@@ -3720,7 +3746,7 @@ function prepRecord(program) {
 	// set priority
 	// クライアント全体の mirakurun.priority は書き換えない。起動直後はAPI情報の取得を待つ間に
 	// 別の録画が値を書き換えうるため、この録画の優先度を要求ごとに渡す。
-	program.priority = program.priority || (program.isConflict ? conflictedPriority : recordingPriority);
+	program.priority = getRecordingPriority(program);
 
 	// LACKはここでは実行しない。
 	// まず通常どおりstream取得を試し、チューナー不足等で失敗した場合だけ終了直前の録画を短縮する。

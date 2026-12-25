@@ -26,7 +26,7 @@ test('settings model preserves unknown and untouched values while validating exp
 		storageLowSpaceCriticalNotifyIntervalMinutes: 180, handoffPrepSeconds: 10,
 		matchRetentionDays: 365, reserves2RetentionDays: 365, recordedHistoryRetentionDays: 365,
 		recordedStorage: { protectRootFilesystem: false }, broadcastClockIntervalHours: 3,
-		recordingBoundaryPolicy: 'end', recordingPriority: 2, conflictedPriority: 1,
+		recordingBoundaryPolicy: 'end', recordingPriority: 2,
 		dropDetectionMode: 'mirakurun', autoTsMaxRecordings: 0, recordedStorageWakeupBeforeSec: 0
 	};
 	assert.deepStrictEqual(model.configApplicationMessages(effects({}, explicitDefaults)), []);

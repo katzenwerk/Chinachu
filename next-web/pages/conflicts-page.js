@@ -11,6 +11,7 @@ import { loadProgramActionContext, programActionTitle } from '../services/progra
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { seriesEventHref } from '../services/series-event-model.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
+import { tunerChannelKey } from '../services/reservation-capacity-model.js';
 import { operatorRecordingInfo } from '../services/recorded-result-warnings.js';
 import { subscribeRecordedNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { createProgramMenu } from './guide-page.js';
@@ -132,10 +133,14 @@ async function loadTuners() {
 function capacityIssue(programs, tuners) {
   if (tuners === null) return null;
   const counts = new Map();
+  const channels = new Set();
   for (const entry of programs) {
     const type = entry.program?.channel?.type;
     if (typeof type !== 'string' || !type.trim()) return null;
     const normalized = type.trim();
+    const channel = `${normalized}/${tunerChannelKey(entry.program)}`;
+    if (channels.has(channel)) continue;
+    channels.add(channel);
     counts.set(normalized, (counts.get(normalized) || 0) + 1);
   }
   const types = [...counts.keys()];
@@ -153,7 +158,7 @@ function capacityIssue(programs, tuners) {
   return {
     overCapacity: shortages.length > 0,
     affectedTypes: new Set(minimal.flatMap(item => item.group)),
-    detail: minimal.map(item => `${item.group.join('＋')} ${item.demand}本／対応${item.capacity}台`).join('、')
+    detail: minimal.map(item => `${item.group.join('＋')} ${item.demand}台必要／対応${item.capacity}台`).join('、')
   };
 }
 

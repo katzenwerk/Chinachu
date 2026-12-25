@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { planHandoff } = require('../lib/tuner-handoff');
+const { findTunerConflicts } = require('../lib/reservation-store');
 
 const T = 1_000_000;
 const url = id => `/api/programs/${parseInt(id, 36)}/stream?decode=1`;
@@ -14,7 +15,7 @@ const tuner = (types, ...users) => ({ types: types.split(','), users: users.map(
 function plan({ policy = 'start', current, upcoming, later = [], tuners }) {
 	const result = planHandoff({
 		programs: upcoming, recording: current, reserves: [...current, ...upcoming, ...later], tuners, prepTime: 15000, now: T - 14500,
-		priorityOf: item => item.isConflict ? 1 : 2, isProtected: item => item.safe === true,
+		priorityOf: () => 2, isProtected: item => item.safe === true,
 		mayEnd: (a, b) => Boolean(a.safe) !== Boolean(b.safe) ? b.safe === true : policy === 'start'
 	});
 	return {
@@ -54,4 +55,24 @@ test('only the recordings that must end early for the next programmes are chosen
 	}
 	// The programme with fewer tuners to choose from asks first.
 	assert.deepEqual(plan({ current: [], upcoming: [next('1', 'CS/2'), next('2', 'BS/1')], tuners: [tuner('BS,CS'), tuner('CS')] }), { cut: '', order: '2,1', missing: '' });
+});
+
+test('reservations conflict only when the tuners cannot take them from the start', () => {
+	const safe = { recordingHandoffProtected: true };
+	const cases = [
+		['one after another', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/21', 10, 20)], ''],
+		['one channel takes one tuner', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/20', 0, 10), program('3', 'GR/20', 5, 20)], ''],
+		['the tuner stays in use for the longer one', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/20', 5, 20), program('3', 'GR/21', 10, 20)], '3'],
+		['protected of those starting together', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/21', 0, 10, safe)], '1'],
+		['a recording under way is not given up', 'GR', [program('1', 'GR/20', 0, 20), program('2', 'GR/21', 10, 20, safe)], '2'],
+		['the channel that goes on', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/21', 10, 20), program('3', 'GR/20', 10, 20)], '2'],
+		['unless the other one is protected', 'GR', [program('1', 'GR/20', 0, 10), program('2', 'GR/20', 10, 20), program('3', 'GR/21', 10, 20, safe)], '2'],
+		['the shared tuner is left to BS', 'BS+CS GR CS', [program('1', 'CS/2', 0, 10), program('2', 'BS/1', 0, 10)], ''],
+		['an earlier recording cannot be moved', 'BS+CS CS', [program('1', 'CS/2', 0, 10), program('2', 'BS/1', 5, 10)], '2'],
+		['no tuner for the wave', 'GR', [program('1', 'BS/1', 0, 10)], '1']
+	];
+	for (const [name, tuners, programs, expected] of cases) {
+		const conflicts = findTunerConflicts(programs, tuners.split(' ').map(types => ({ types: types.split('+') })));
+		assert.equal([...conflicts].map(row => row.id).join(), expected, name);
+	}
 });

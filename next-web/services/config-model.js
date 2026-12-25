@@ -16,7 +16,7 @@ const KNOWN_KEYS = new Set([
   'recordedFormat', 'recordedSeriesTitleEnabled', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
   'recordedThumbnailAutoEnabled', 'dlnaThumbnailLinkEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
-  'vaapiEnabled', 'vaapiDevice', 'transcodeProfile', 'recordingBoundaryPolicy', 'recordingPriority', 'conflictedPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
+  'vaapiEnabled', 'vaapiDevice', 'transcodeProfile', 'recordingBoundaryPolicy', 'recordingPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
   'recordedStorageWakeupBeforeSec', ...STORAGE_THRESHOLD_KEYS,
   'storageLowSpaceWarningIntervalMinutes', 'storageLowSpaceAction',
   'storageLowSpaceCriticalNotifyIntervalMinutes', 'notificationCommand', 'matchRetentionDays',
@@ -109,7 +109,6 @@ const CONFIG_APPLICATION = {
   transcodeProfile: application(['transcode'], value => value || 'software'),
   recordingBoundaryPolicy: application(['operator'], value => value === 'start' ? 'start' : 'end'),
   recordingPriority: application(['operator'], value => value || 2),
-  conflictedPriority: application(['operator'], value => value || 1),
   handoffPrepSeconds: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.min(Number(value), 60) : 10),
   dropDetectionMode: application(['operator'], value => {
     const mode = typeof value === 'string' ? value.trim().toLowerCase() : '';

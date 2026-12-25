@@ -78,8 +78,7 @@ const FIELD = {
   recordingBoundaryPolicy: { label: 'チューナー不足時の優先', type: 'text', select: [
     { value: 'end', label: '終了優先（末尾を守る）' }, { value: 'start', label: '開始優先（先頭を守る）' }
   ] },
-  recordingPriority: { label: '通常録画の優先度', type: 'number', integer: true },
-  conflictedPriority: { label: '競合録画の優先度', type: 'number', integer: true },
+  recordingPriority: { label: '録画の優先度', type: 'number', integer: true },
   handoffPrepSeconds: { label: 'チューナー引継ぎ時間', type: 'number', min: 0 },
   dropDetectionMode: { label: 'DROP検出方式', type: 'text', select: DROP_DETECTION_MODES },
   autoTsMaxRecordings: { label: '解析を許可する同時録画数', type: 'number', integer: true, min: 0 },
@@ -748,8 +747,7 @@ export function renderSettingsPage(container) {
     if (draft.recordingBoundaryPolicy === undefined) boundary.input.value = 'end';
     priority.body.append(boundary.wrap,
       bindValueField('handoffPrepSeconds', '番組が始まる何秒前から録画の準備をするかです。チューナーが足りないときは、前の番組の終わりをこの秒数まで早く切り上げることがあります。空欄なら10秒、最大60秒です。', { compact: true }).wrap,
-      bindValueField('recordingPriority', 'ほかのソフトともチューナーを分け合うときの優先度です。数字が大きいほど優先されます。空欄か0なら2です。', { compact: true }).wrap,
-      bindValueField('conflictedPriority', '予約が競合している番組の優先度です。通常の録画より小さくすると、通常の録画を優先します。空欄か0なら1です。', { compact: true }).wrap
+      bindValueField('recordingPriority', 'ほかのソフトともチューナーを分け合うときの優先度です。数字が大きいほど優先されます。空欄か0なら2です。', { compact: true }).wrap
     );
 
     const commands = card('録画後の処理', '録画が終わった後に、自動で行う処理を設定します。');
