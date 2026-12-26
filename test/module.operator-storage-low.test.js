@@ -34,6 +34,7 @@ async function assertHandoffBehavior(source) {
 		operatorLog() {}, printProgram: row => row.id, writeRecordingData() {}, stopAutoIfRecordingLimitExceeded() {},
 		scheduleMatchLedgerUpdate() { assert.fail('A future handoff reservation must not request a MATCH rebuild'); },
 		safeAbortStream() { throw new Error('Expected the formal recording finalizer'); },
+		logTunerReady: async () => {}, handoffRequesting: new Set(),
 		getMirakurunJson: async () => { tunerRequests++; return { ok: true, data: tuners }; },
 		doRecord: () => { started++; settle(); },
 		setTimeout: (callback, delay) => { timers.push({ callback, delay }); settle(); },
@@ -131,7 +132,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 			children.push(child); launches.push({ command, args: Array.from(args) }); return child;
 		} },
 		recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, recordedLedgerLatest: null, recordedLedgerMissed: false,
-		RECORDED_DATA_FILE: '/fixture/recorded.json',
+		waitForHandoffRequests: async () => {}, RECORDED_DATA_FILE: '/fixture/recorded.json',
 		reservationStore: {
 			withLockAsync: async (file, callback) => { if (failSave) throw new Error('write failed'); return callback(); },
 			readArray: () => written,

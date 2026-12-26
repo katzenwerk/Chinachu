@@ -852,6 +852,10 @@ const HANDOFF_SETTLE_MS = 10000;
 const HANDOFF_ARRANGE_MS = 3000;
 // 競合した番組が、優先保護の番組に先を譲って待つ時間の上限（保護側の開始から）。
 const HANDOFF_YIELD_MS = 5000;
+// 要求してから映像が届くまでを見る時間の上限。過ぎたら「届かなかった」とログに残してやめる。
+const TUNER_READY_LIMIT_MS = 20000;
+// 録画結果の保存を、次の録画の映像が届くまで待たせる時間の上限（要求してから）。
+const HANDOFF_SAVE_HOLD_MS = 3000;
 
 function findHandoffPrograms(limitMs) {
 	return reserves.filter(program => program && !program.isSkip && !program._operatorNg && !program._operatorAbort &&
@@ -868,6 +872,50 @@ function planTunerHandoff(tuners, limitMs, closed) {
 	});
 }
 
+// 要求してから映像が届くまでの時間をログに残す。Mirakurunは番組が始まるまで映像を渡さないので、
+// RECORDの時刻では分からない。待っている間も数えているパケットを、チューナーの一覧で見る。
+const tunerWaits = new Map();
+let tunerWaitRunning = false;
+
+const hasStarted = item => item.program.operatorRecordingStart >= item.requestedAt;
+
+async function logTunerReady(program) {
+	tunerWaits.set(program.id, { program, requestedAt: Date.now() });
+	if (tunerWaitRunning) return;
+	tunerWaitRunning = true;
+	try {
+		while (tunerWaits.size && !shutdownStarted) {
+			await wait(200);
+			const result = await getMirakurunJson('/tuners', 1000);
+			const now = Date.now();
+			for (const [id, item] of tunerWaits) {
+				const seconds = ((now - item.requestedAt) / 1000).toFixed(1);
+				const tuner = result.ok && Array.isArray(result.data) ? tunerHandoff.findTuner(result.data, item.program) : null;
+				if (tuner && tunerHandoff.isReceiving(tuner, item.program)) {
+					operatorLog('TUNER READY: ' + tuner.name + ' ' + seconds + ' seconds after request' +
+						(tuner.users.length > 1 ? ' (shared)' : '') + ': ' + printProgram(item.program));
+				} else if (now - item.requestedAt < TUNER_READY_LIMIT_MS && isRecording(item.program) && !hasStarted(item)) {
+					continue;
+				} else if (!hasStarted(item)) {
+					operatorLog('TUNER READY: not seen in ' + seconds + ' seconds: ' + printProgram(item.program));
+				}
+				if (tunerWaits.get(id) === item) tunerWaits.delete(id);
+			}
+		}
+	} finally {
+		tunerWaitRunning = false;
+	}
+}
+
+// 録画結果の台帳は大きく、保存の間はOperatorのほかの処理が止まる。録画を終えて次を要求するまでの間に
+// 保存が入ると要求が遅れるので、次の録画が動き出してから保存する。復旧用の控えは先に書いてある。
+const handoffRequesting = new Set();
+
+async function waitForHandoffRequests() {
+	while (!shutdownStarted && (handoffRequesting.size ||
+		[...tunerWaits.values()].some(item => !hasStarted(item) && Date.now() - item.requestedAt < HANDOFF_SAVE_HOLD_MS))) await wait(50);
+}
+
 async function getHandoffTuners() {
 	const result = await getMirakurunJson('/tuners', 1000);
 	clock = Date.now();
@@ -880,11 +928,11 @@ function checkHandoff() {
 	// Decided before a tuner is freed, so that no recording is cut for one that will not start.
 	const due = programs.filter(program => program.start - clock < prepTime && hasStorageRoom(program));
 	if (due.length) {
-		due.forEach(program => handoffHeld.add(program.id));
+		due.forEach(program => { handoffHeld.add(program.id); handoffRequesting.add(program.id); });
 		arrangeHandoff(due.map(program => program.id)).catch(error => {
 			operatorLog('WARNING: tuner handoff failed: ' + error.message);
 		}).finally(() => {
-			due.forEach(program => handoffHeld.delete(program.id));
+			due.forEach(program => { handoffHeld.delete(program.id); handoffRequesting.delete(program.id); });
 			if (shutdownStarted) return;
 			clock = Date.now();
 			due.forEach(program => startHandoffProgram(program.id));
@@ -931,9 +979,11 @@ async function arrangeHandoff(ids) {
 
 	// 1件終えるごとに、まだ足りないかを確かめる。
 	const closed = [];
+	let endedAt = 0;
 	let plan = planTunerHandoff(tuners, prepTime, closed);
 	while (plan.closings.length && !shutdownStarted) {
 		const { recordings, next } = plan.closings[0];
+		endedAt = endedAt || Date.now();
 		recordings.forEach(program => {
 			closed.push(program);
 			finishRecordingForEndLack(program, next);
@@ -963,6 +1013,10 @@ async function arrangeHandoff(ids) {
 		if (shutdownStarted) return;
 		clock = Date.now();
 		const requested = programs.filter(program => ids.includes(program.id) && !yielding.some(item => item.id === program.id));
+		if (requested.length && endedAt) {
+			operatorLog('HANDOFF REQUEST: ' + ((Date.now() - endedAt) / 1000).toFixed(1) + ' seconds after the first of ' +
+				closed.length + ' recording(s) was ended: ' + requested.map(printProgram).join(', '));
+		}
 		requested.forEach(program => startHandoffProgram(program.id));
 		if (!requested.length || !plan.tight || programs === plan.order.at(-1)) continue;
 		while (Date.now() < deadline && !shutdownStarted) {
@@ -972,6 +1026,8 @@ async function arrangeHandoff(ids) {
 			if (plan.unassigned.includes(programs)) break;
 		}
 	}
+
+	ids.forEach(id => handoffRequesting.delete(id));
 
 	await Promise.all(yielding.map(async program => {
 		const stillWaits = item => Date.now() < item.start + HANDOFF_YIELD_MS &&
@@ -1482,6 +1538,7 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 	const transaction = recordedLedgerWrites.then(async () => {
 		// Resolve any in-flight tuner lookup before taking the ledger lock.
 		if (ready) await ready;
+		await waitForHandoffRequests();
 		// Three bounded attempts span the existing 30s incomplete-lock grace
 		// period. Only contention is retried; parse/write/I/O failures are not.
 		const retryDelays = retryLock ? [1000, 5000] : [];
@@ -3758,6 +3815,8 @@ function prepRecord(program) {
 	// LACKはここでは実行しない。
 	// まず通常どおりstream取得を試し、チューナー不足等で失敗した場合だけ終了直前の録画を短縮する。
 
+	logTunerReady(program).catch(error => operatorLog('WARNING: tuner wait was not measured: ' + error.message));
+
 	// get stream
 	mirakurun.getProgramStream(parseInt(program.id, 36), true, program.priority)
 		.then(stream => {
@@ -3815,6 +3874,7 @@ function prepRecord(program) {
 				}
 				if (handoffInfo.candidate) {
 					if (finishRecordingForEndLack(handoffInfo.candidate, program)) {
+						handoffRequesting.add(program.id);
 						handoffEndLackUsed.add(program.id);
 						const recordingIndex = recording.indexOf(program);
 						if (recordingIndex !== -1) {
@@ -3825,6 +3885,7 @@ function prepRecord(program) {
 
 						// 旧録画をLACKで閉じた直後だけ、次番組のstream取得を即再試行する。
 						setTimeout(() => {
+							handoffRequesting.delete(program.id);
 							clock = Date.now();
 							if (!recordingAttempt.isCurrent(program, attempt)) {
 								return;
