@@ -28,7 +28,7 @@ export class TranscodeEngine extends VideoEngine {
 	async load({ hlsUrl, mp4Url } = {}, { startSeconds = 0 } = {}) {
 		const video = this.video;
 		const hls = Boolean(hlsUrl) && supportsNativeHls(video) && typeof window.fetch === 'function';
-		this.emit('status', (hls ? 'FFmpeg互換HLSを準備中…' : 'FFmpeg互換映像を読み込み中…') + this.#captionNote);
+		this.emit('status', (hls ? 'トランスコードを準備中…' : 'トランスコードした映像を読み込み中…') + this.#captionNote);
 		if (hls) {
 			let session;
 			try {
@@ -36,7 +36,7 @@ export class TranscodeEngine extends VideoEngine {
 				if (transcodeHlsSegment(window.navigator) === 'ts') url.searchParams.set('segment', 'ts');
 				session = await openCompatHlsSession(url.href);
 			} catch (error) {
-				throw new Error('FFmpeg互換HLSを開始できませんでした: ' + error.message);
+				throw new Error('トランスコードを開始できませんでした: ' + error.message);
 			}
 			if (this.destroyed) {
 				closeCompatHlsSession(session.closeUrl);
@@ -44,7 +44,7 @@ export class TranscodeEngine extends VideoEngine {
 			}
 			this.#closeUrl = session.closeUrl;
 			video.src = session.playlistUrl;
-			this.emit('status', 'FFmpeg互換HLS再生中' + this.#captionNote);
+			this.emit('status', 'トランスコードで再生中' + this.#captionNote);
 		} else if (mp4Url) {
 			// Recorded MP4 is served from a cache that the server fills with the whole recording first.
 			if (!this.capabilities.live) this.emit('status', 'サーバーで録画全体を変換しています。完了後に再生を始めます…' + this.#captionNote);

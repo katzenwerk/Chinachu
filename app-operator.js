@@ -944,7 +944,6 @@ async function arrangeHandoff(ids) {
 		tuners = latest;
 	}
 
-	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
 	// 優先保護の番組がまだ空きを待つなら、競合した番組は後に回す。先に要求すると、
 	// 同じチャンネルの続きとして入ったり、空いたチューナーを先に取ったりするため。
 	const waiting = plan.unassigned.flat().filter(boundaryOverride);
@@ -959,6 +958,7 @@ async function arrangeHandoff(ids) {
 		requested.forEach(program => startHandoffProgram(program.id));
 		if (!requested.length || !plan.tight || programs === plan.order.at(-1)) continue;
 		while (Date.now() < deadline && !shutdownStarted) {
+	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
 			await wait(50);
 			const latest = await getHandoffTuners();
 			if (!latest || programs.some(program => tunerHandoff.findTuner(latest, program))) break;
