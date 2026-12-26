@@ -2,11 +2,16 @@
 
 ## Recording
 
+- Start priority and priority protection did not always work as intended, so tuner handoff between back-to-back recordings has been redesigned from the ground up, along with how conflicts are judged.
+- The separate priority setting for conflicting recordings has been removed, because using it could cause another problem: one recording could stop another midway. They now use the normal recording priority.
 - A recording whose file is cut off in its last packet is no longer shown as a failed TS analysis; the details note the few bytes left over. For recordings already shown as failed, run the TS analysis again from maintenance. When an analysis does stop or fail, the reason is now shown in plain words.
 
 ## Storage and Notifications
 
-- Low-space warnings now say when the disk is expected to run low, in the repeated notification, on Home and on the Storage page. The date comes from your reservations and each channel's bitrate; beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account.
+- Low-space warnings can now also be based on the estimated days left: you are warned when a disk is estimated to run low within a set number of days (7 by default, 0 to turn it off). This works independently of the free space warning; use either or both. The notification also names the recording destination with the most free space.
+- Low-space warnings now say when the disk is expected to run low, in the repeated notification, on Home and on the Storage page. The date comes from your reservations and each channel's bitrate; beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account. Notification commands receive the same text as `metadata.forecast`.
+- Recordings that would not fit are no longer started. If a programme could take the disk below the free space to keep (`storageLowSpaceThresholdGB`), judged by the largest recent recordings of its channel, it is skipped and you are notified. Protected programmes go first, then the others as far as they fit; a skipped programme starts if enough space is freed while it is on air. This does not apply when old recordings are deleted to make room.
+- The default free space to keep is now 10 GB instead of 3 GB, except when old recordings are deleted to make room.
 - Recording destination checks: NVMe drives are no longer reported as not responding, and a destination that fails to mount at startup is noticed even after the low-space settings were changed.
 
 ## Series
@@ -14,11 +19,12 @@
 - New tabs list series that need attention or are complete:
   - Missing: series with episodes that have no good recording. Recordings with TS findings or a cut-off head do not count as good. You can choose whether to count from episode 1, and whether recordings that are too short count as missing.
   - Duplicates: series with more recordings than needed. Each is marked as suggested to keep or as spare; nothing is deleted automatically.
-  - Complete: series with every episode recorded.
+  - Complete: series with every known episode recorded. Those whose final episode is not confirmed yet are listed separately.
 - The series search also looks in subtitles, cast, staff, channels and years.
 
 ## Web UI
 
+- Playback converted by the server is now called "transcode" (トランスコード) everywhere, instead of "FFmpeg compatible playback".
 - Fix an empty search page that could open by itself after leaving the guide's search field, and tooltip errors in older browsers.
 
 ## Miscellaneous
