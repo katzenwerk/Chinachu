@@ -1276,7 +1276,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   let headGaps = readPreference(HEAD_GAPS_KEY, ['ignore', 'include'], 'ignore');
   let shortGaps = readPreference(SHORT_GAPS_KEY, ['ok', 'ng'], 'ok');
   const shortageOn = () => ['gaps', 'complete'].includes(tab) && shortGaps === 'ng';
-  const listFilter = () => tab === 'gaps' && headGaps === 'ignore' ? 'gaps-inner' : tab;
+  let completeFilter = 'complete';
+  const listFilter = () => tab === 'gaps' && headGaps === 'ignore' ? 'gaps-inner' : tab === 'complete' ? completeFilter : tab;
   const listKey = () => JSON.stringify([listFilter(), shortageOn(), viewMode, searchValue]);
   function reloadList(delay = 0) {
     renderedQuery = null;
@@ -1686,6 +1687,11 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           gapSelect('抜けを数える範囲', [['ignore', 'EPの中間抜けのみ'], ['include', '1話からの抜けすべて']], headGaps, value => {
             headGaps = value;
             writePreference(HEAD_GAPS_KEY, value);
+          })
+        );
+        else gapOptions.append(
+          gapSelect('最終話が分かっているか', [['complete', '全話そろい'], ['complete-open', '最終話は未確認']], completeFilter, value => {
+            completeFilter = value;
           })
         );
         gapOptions.append(

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { episodeGaps, isComplete, spareRecordings } = require('../lib/series-coverage');
+const { episodeGaps, hasEnded, isComplete, spareRecordings } = require('../lib/series-coverage');
 
 const recording = (status, extra = {}) => ({ current: true, ...extra,
 	savedTsAnalysis: status ? { result: { completed: true, status, ccErrorEvents: status === 'SUSPECT' ? 3 : 0 } } : null });
@@ -52,4 +52,12 @@ test('a work is complete when every dictionary episode has a sound copy', () => 
 	assert.equal(isComplete(series(1, [episode(1, [recording('NO_FINDINGS')])])), true);
 	assert.equal(isComplete(series(2, [episode(1, [recording('NO_FINDINGS')]), episode(2)])), false);
 	assert.equal(isComplete(series(0, [episode(1, [recording('NO_FINDINGS')])])), false);
+});
+
+test('a work has ended when its last episode is marked or its end month has come', () => {
+	const now = Date.parse('2026-12-26T00:00:00+09:00');
+	const ends = (endYear, endMonth) => hasEnded({}, { endYear, endMonth }, now);
+	assert.equal(hasEnded({ episodeBoundaries: { last: 12 } }, null, now), true);
+	assert.equal(hasEnded({ episodeBoundaries: { first: 1 } }, null, now), false);
+	assert.deepEqual([ends('2026', '12'), ends('2025', '3'), ends('2027', '1'), ends('', '')], [true, true, false, false]);
 });
