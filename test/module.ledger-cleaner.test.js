@@ -112,617 +112,626 @@ function waitForJob(jobs, timeoutMs) {
 	});
 }
 
-test('dry-run indexes once and classifies normal, unique, ambiguous, missing, and active entries without writes', function () {
-	const fixture = createFixture();
-	try {
-		const before = Object.fromEntries(Object.entries(fixture.files).map(([name, file]) => [name, fs.readFileSync(file, 'utf8')]));
-		const plan = createPlan(fixture);
-		assert.strictEqual(plan.index.complete, true);
-		assert.strictEqual(plan.summary.ok, 1);
-		assert.strictEqual(plan.summary.relocated, 1);
-		assert.strictEqual(plan.summary.ambiguous, 1);
-		assert.strictEqual(plan.summary.missing, 1);
-		assert.strictEqual(plan.summary.recording, 1);
-		assert.strictEqual(plan.results.find(item => item.id === 'relocated').newPath, fixture.paths.relocatedNew);
-		assert.strictEqual(plan.results.find(item => item.id === 'ambiguous').automatic, false);
-		Object.entries(fixture.files).forEach(([name, file]) => assert.strictEqual(fs.readFileSync(file, 'utf8'), before[name]));
-	} finally {
-		fixture.close();
-	}
-});
-
-test('apply revalidates and updates only recorded, reserves2, and match while preserving files and CSV', async function () {
-	const fixture = createFixture();
-	try {
-		const found = program('recorded-missing-found', path.join(fixture.recordings, 'recorded-missing-found.m2ts'));
-		const absent = program('recorded-missing-absent', path.join(fixture.recordings, 'recorded-missing-absent.m2ts'));
-		fs.writeFileSync(found.recorded, 'fixture');
-		writeJson(fixture.files.reserves2, fixture.programs.concat([found, absent]));
-		writeJson(fixture.files.match, fixture.programs.map(match).concat([found, absent].map(value =>
-			Object.assign(match(value), { deletion: { deletedAt: null, reason: 'recorded-missing' } }))));
-		const plan = createPlan(fixture);
-		assert.strictEqual(plan.summary.recordedMissingFound, 0);
-		assert.strictEqual(plan.summary.recordedMissingHistory, 2);
-		assert.strictEqual(plan.summary.recordedMissingHistoryHeld, 0);
-		const outcome = await cleaner.applyPlan(fixture.root, plan);
-			assert.deepStrictEqual(outcome.counts, {
-				fileMissing: 0, fileRestored: 0, pathRepaired: 1, recordedRemoved: 1, matchRemoved: 3, reserves2Removed: 3,
-				programsRemoved: 3, recordedHistoryRemoved: 1, deletedMatchHistoryRemoved: 0,
-				recordedMissingHistoryRemoved: 2,
-				skippedHistoryRemoved: 0, missedHistoryRemoved: 0,
-				thumbnailDeleted: 0, thumbnailRetained: 0, thumbnailFailed: 0, held: 1
-			});
-		assert.deepStrictEqual(outcome.changedLedgers.sort(), ['match', 'recorded', 'reserves2']);
-		const recorded = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
-		const reserves2 = JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8'));
-		const matches = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
-		assert.strictEqual(recorded.find(item => item.id === 'relocated').recorded, fixture.paths.relocatedNew);
-		assert.strictEqual(recorded.find(item => item.id === 'relocated').recordedDir, fixture.recordings);
-		assert.strictEqual(recorded.some(item => item.id === 'missing'), false);
-		assert.strictEqual(reserves2.some(item => item.id === 'missing'), false);
-		assert.strictEqual(matches.some(item => item.recording.recordedId === 'missing'), false);
-		// Match-only history is removed regardless of a former path's existence.
-		assert.strictEqual(matches.some(item => item.recording.recordedId === 'recorded-missing-found'), false);
-		assert.strictEqual(matches.some(item => item.recording.recordedId === 'recorded-missing-absent'), false);
-		assert.strictEqual(fs.existsSync(found.recorded), true);
-		// A fresh missing recording is retained in both ledgers, then restored at the same path.
-		const retainedProgram = program('retained-file', path.join(fixture.recordings, 'retained-file.m2ts'));
-		const beforeRecorded = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
-		const beforeMatch = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
-		writeJson(fixture.files.recorded, beforeRecorded.concat([retainedProgram]));
-		const retainedMatch = match(retainedProgram); // Keep the recorded ID for unambiguous file-state reconciliation.
-		writeJson(fixture.files.match, beforeMatch.concat([retainedMatch]));
-		await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
-		assert.ok(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8')).some(row => row.id === 'retained-file'));
-		assert.ok(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing);
-		fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
-		await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
-		assert.equal(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing, undefined);
-
-		// Automatic source checks retain history, including when a parent directory disappeared.
-		const files = createFiles(fixture.root, { recordedDir: fixture.recordings });
-		fs.symlinkSync(path.join(__dirname, '../lib'), path.join(fixture.root, 'lib'), 'dir');
-		const outputDir = path.join(fixture.data, 'thumbnails'), logs = [];
-		let maintenance, idle, spawns = 0;
-		const thumbnail = recordedThumbnail.createGenerator({ outputDir, probe: async () => 30,
-			onStatus: (id, value) => maintenance.thumbnailStatus(id, value),
-			spawn: (_command, args) => {
-				spawns++;
-				const child = new EventEmitter();
-				fs.writeFileSync(args.at(-1), 'fixture jpeg');
-				setImmediate(() => child.emit('close', 0));
-				return child;
-			} });
-		maintenance = createMaintenance({ root: fixture.root, config: { recordedDir: fixture.recordings }, thumbnail,
-			canStart: () => true, thumbnailAllowed: () => true, wake: () => idle(), log: line => logs.push(line) });
-		const runThumbnail = id => new Promise((resolve, reject) => {
-			idle = resolve;
-			if (!maintenance.startAutoThumbnail(files.target(id).program)) reject(new Error('thumbnail not started'));
-		});
-		await runThumbnail('normal');
-		assert.equal(thumbnail.getTaskStatus('normal').status, 'complete');
-		assert.equal(fs.readFileSync(path.join(outputDir, 'normal.jpg'), 'utf8'), 'fixture jpeg');
-		assert.equal(spawns, 1);
-		const beforeHistory = ['recorded', 'reserves2'].map(name => fs.readFileSync(fixture.files[name], 'utf8'));
-		fs.unlinkSync(retainedProgram.recorded);
-		await runThumbnail('retained-file');
-		await runThumbnail('ambiguous');
-		assert.deepStrictEqual(logs, ['AUTO THUMBNAIL: source missing #retained-file', 'AUTO THUMBNAIL: source missing #ambiguous']);
-		assert.equal(spawns, 1);
-		const missingRows = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
-		assert.deepStrictEqual(missingRows.find(row => row.key === retainedMatch.key).fileMissing.recordedId, 'retained-file');
-		assert.ok(missingRows.find(row => row.key === retainedMatch.key).fileMissing.checkedAt > 0);
-		assert.equal(missingRows.find(row => row.recording.recordedId === 'ambiguous').fileMissing.recordedId, 'ambiguous');
-		['recorded', 'reserves2'].forEach((name, i) => assert.equal(fs.readFileSync(fixture.files[name], 'utf8'), beforeHistory[i]));
-		// Use Operator's actual selector with no transient failure status: exclusion must be durable.
-		const operator = fs.readFileSync(path.join(__dirname, '../app-operator.js'), 'utf8');
-		const selection = vm.createContext({ folderPendingId: () => null, config: {}, recorded: [retainedProgram], recording: [], activeRecordingOutputs: new Set(),
-			path, __dirname: fixture.root, MATCH_DATA_FILE: fixture.files.match, RECORDED_THUMBNAIL_DIR: outputDir,
-			reservationStore, recordedThumbnail, recordedThumbnailGenerator: { getTaskStatus: () => null },
-			require: () => require('../lib/match-detail-resolver') });
-		vm.runInContext(operator.slice(operator.indexOf('function getAutoThumbnailSummary('),
-			operator.indexOf('function stopAutoIfRecordingLimitExceeded()')), selection);
-		assert.equal(selection.getAutoThumbnailSummary().candidate, null);
-		maintenance.stop(); thumbnail.stop();
-		fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
-		await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
-		assert.equal(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing, undefined);
-		assert.equal(selection.getAutoThumbnailSummary().candidate.id, 'retained-file');
-
-		assert.strictEqual(matches.find(item => item.recording.recordedId === 'relocated').recording.path, undefined);
-		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves, 'utf8')).length, 0);
-		assert.strictEqual(fs.readFileSync(path.join(fixture.data, 'csv', 'recording-history_2026-10.csv'), 'utf8'), 'sentinel');
-		[fixture.paths.normal, fixture.paths.relocatedNew, fixture.paths.ambiguousA, fixture.paths.ambiguousB]
-			.forEach(file => assert.strictEqual(fs.existsSync(file), true));
-		assert.strictEqual(Object.prototype.hasOwnProperty.call(outcome, 'backupDirectory'), false);
-		assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
-
-		// Two recordings can share a canonical broadcast key but retain different recording IDs.
-		// Removing A must not remove or update B in any ledger.
-		const absentA = program('collision-a', path.join(fixture.recordings, 'collision-a.m2ts'), {
-			channel: { id: 'collision-channel' }
-		});
-		const presentB = program('collision-b', path.join(fixture.recordings, 'collision-b.m2ts'), {
-			channel: absentA.channel, start: absentA.start, end: absentA.end
-		});
-		assert.strictEqual(cleaner.canonicalKey(absentA), cleaner.canonicalKey(presentB));
-		fs.writeFileSync(presentB.recorded, 'fixture');
-		writeJson(fixture.files.recorded, [absentA, presentB]);
-		writeJson(fixture.files.recording, []);
-		writeJson(fixture.files.reserves, []);
-		writeJson(fixture.files.reserves2, [absentA, presentB]);
-		writeJson(fixture.files.match, [match(absentA), match(presentB)]);
-		const collisionPlan = createPlan(fixture);
-		assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-a').action, 'remove-history');
-		assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-b').classification, 'ok');
-		assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-a').impact.matchRemove, 1);
-		await cleaner.applyPlan(fixture.root, collisionPlan);
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8')).map(row => row.id), ['collision-b']);
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).map(row => row.id), ['collision-b']);
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(row => row.recording.recordedId), ['collision-b']);
-		assert.strictEqual(fs.existsSync(presentB.recorded), true);
-	} finally {
-		fixture.close();
-	}
-});
-
-test('deleted and recorded-missing match-only history can be removed without a file location scan', async function () {
-	const fixture = createFixture();
-	try {
-		const thumbnailDir = path.join(fixture.data, 'thumbnails');
-		fs.mkdirSync(thumbnailDir);
-		const deleted = program('deleted-only', path.join(fixture.recordings, 'deleted-only.m2ts'), {
-			channel: { id: 'deleted-channel', name: 'Deleted' }
-		});
-		const sharedDeleted = program('shared', path.join(fixture.recordings, 'shared-old.m2ts'), {
-			channel: { id: 'shared-old-channel', name: 'Shared old' }
-		});
-		const sharedValid = program('shared-valid-source', path.join(fixture.recordings, 'shared-valid.m2ts'), {
-			channel: { id: 'shared-valid-channel', name: 'Shared valid' }
-		});
-		const thumbnailFailure = program('thumbnail-failure', path.join(fixture.recordings, 'thumbnail-failure.m2ts'), {
-			channel: { id: 'thumbnail-failure-channel', name: 'Thumbnail failure' }
-		});
-		const recordedMissing = program('recorded-missing-unchecked', path.join(fixture.recordings, 'recorded-missing-unchecked.m2ts'), {
-			channel: { id: 'recorded-missing-unchecked-channel', name: 'Recorded missing unchecked' }
-		});
-		const deletedMatch = Object.assign(match(deleted), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
-		const sharedDeletedMatch = Object.assign(match(sharedDeleted), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
-		const thumbnailFailureMatch = Object.assign(match(thumbnailFailure), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
-		const recordedMissingMatch = Object.assign(match(recordedMissing), {
-			deletion: { deletedAt: null, reason: 'recorded-missing' }
-		});
-		const sharedValidMatch = match(sharedValid);
-		sharedValidMatch.recording.recordedId = 'shared';
-		writeJson(fixture.files.match, [deletedMatch, sharedDeletedMatch, thumbnailFailureMatch, recordedMissingMatch, sharedValidMatch]);
-		writeJson(fixture.files.reserves2, [deleted, sharedDeleted, thumbnailFailure, recordedMissing]);
-		fs.writeFileSync(path.join(thumbnailDir, 'deleted-only.jpg'), 'thumbnail');
-		fs.writeFileSync(path.join(thumbnailDir, 'shared.jpg'), 'thumbnail');
-		fs.mkdirSync(path.join(thumbnailDir, 'thumbnail-failure.jpg'));
-		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: path.join(fixture.root, 'offline-root') });
-
-		const beforeMatch = fs.readFileSync(fixture.files.match, 'utf8');
-		const plan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
-			checkLocations: false,
-			normalizeLocations: true,
-			missingPolicy: 'remove-history',
-			selectedIds: null
-		}));
-		assert.strictEqual(plan.index.files, 0);
-		assert.strictEqual(plan.summary.deletedMatch, 3);
-		assert.strictEqual(plan.summary.recordedMissingHistory, 1);
-		assert.strictEqual(plan.summary.recordedMissingHistoryHeld, 0);
-		assert.match(plan.results.find(item => item.id === 'recorded-missing-unchecked').reason, /no file absence or location/);
-		assert.strictEqual(fs.readFileSync(fixture.files.match, 'utf8'), beforeMatch);
-
-		const outcome = await cleaner.applyPlan(fixture.root, plan);
-		assert.strictEqual(outcome.counts.matchRemoved, 4);
-		assert.strictEqual(outcome.counts.reserves2Removed, 4);
-		assert.strictEqual(outcome.counts.recordedMissingHistoryRemoved, 1);
-		assert.strictEqual(outcome.counts.thumbnailDeleted, 1);
-		assert.strictEqual(outcome.counts.thumbnailRetained, 1);
-		assert.strictEqual(outcome.counts.thumbnailFailed, 1);
-		assert.strictEqual(outcome.errors, 1);
-		assert.strictEqual(outcome.thumbnailErrors[0].id, 'thumbnail-failure');
-		assert.strictEqual(fs.existsSync(path.join(thumbnailDir, 'deleted-only.jpg')), false);
-		assert.strictEqual(fs.existsSync(path.join(thumbnailDir, 'shared.jpg')), true);
-		assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
-
-		const matchItems = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
-		const reserves2Items = JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8'));
-		assert.deepStrictEqual(matchItems.map(row => row.key), [sharedValidMatch.key]);
-		assert.deepStrictEqual(matchItems, [sharedValidMatch]);
-		assert.deepStrictEqual(reserves2Items, []);
-		const rebuilt = matching.writeMatchLedgerLocked({
-			oldMatchPath: fixture.files.match,
-			output: fixture.files.match,
-			recordedPath: fixture.files.recorded,
-			recordedList: [deleted],
-			recordingList: [],
-			reserves2Path: fixture.files.reserves2,
-			reserves2List: [deleted, sharedDeleted, thumbnailFailure],
-			nowMs: Date.now(),
-			keepDays: 0,
-			readDays: 0,
-			schemaVersion: 2,
-			config: {}
-		});
-		assert.strictEqual(rebuilt.results.some(item => [deletedMatch.key, sharedDeletedMatch.key, thumbnailFailureMatch.key]
-			.includes(item.key)), false);
-	} finally {
-		fixture.close();
-	}
-});
-
-test('history cleanup removes ended skips by default and missed entries only when explicitly requested', async function () {
-	const fixture = createFixture();
-	try {
-		const now = Date.now();
-		const pastSkip = program('past-skip', '', { start: now - 7200000, end: now - 5400000, isSkip: true });
-		const futureSkip = program('future-skip', '', { start: now + 3600000, end: now + 5400000, isSkip: true });
-		const missed = program('missed', '', { start: now - 7200000, end: now - 5400000 });
-		const activeSkip = program('active-skip', '', { start: now - 7200000, end: now - 5400000, isSkip: true });
-		const recordedSkip = program('recorded-skip', fixture.paths.normal, {
-			start: now - 7200000, end: now - 5400000, isSkip: true
-		});
-		function history(value, status) {
-			return {
-				schemaVersion: 2,
-				key: cleaner.canonicalKey(value),
-				status,
-				start: value.start,
-				end: value.end,
-				fullTitle: value.title,
-				recording: null,
-				deletion: null
-			};
-		}
-		writeJson(fixture.files.recorded, [recordedSkip]);
-		writeJson(fixture.files.recording, [activeSkip]);
-		writeJson(fixture.files.reserves, [futureSkip]);
-		writeJson(fixture.files.reserves2, [pastSkip, futureSkip, missed, activeSkip, recordedSkip]);
-		writeJson(fixture.files.match, [
-			history(pastSkip, 'SKIPPED_ONLY'),
-			history(futureSkip, 'SKIPPED_ONLY'),
-			history(missed, 'MISSED'),
-			history(activeSkip, 'SKIPPED_ONLY'),
-			history(recordedSkip, 'SKIPPED_ONLY')
-		]);
-
-		const before = Object.fromEntries(['recorded', 'reserves2', 'match']
-			.map(name => [name, fs.readFileSync(fixture.files[name], 'utf8')]));
-		const defaultPlan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
-			checkLocations: false,
-			missingPolicy: 'remove-history'
-		}));
-		assert.strictEqual(defaultPlan.options.cleanupMissed, false);
-		assert.strictEqual(defaultPlan.summary.skippedHistory, 1);
-		assert.strictEqual(defaultPlan.summary.skippedHistoryHeld, 0);
-		assert.strictEqual(defaultPlan.summary.missedHistory, 0);
-		assert.strictEqual(defaultPlan.results.filter(item => item.automatic).length, 1);
-		assert.strictEqual(defaultPlan.results.find(item => item.key === cleaner.canonicalKey(futureSkip)).classification,
-			'skipped-history-pending');
-		assert.strictEqual(defaultPlan.results.find(item => item.key === cleaner.canonicalKey(activeSkip)).classification,
-			'skipped-history-pending');
-		assert.strictEqual(defaultPlan.results.find(item => item.ledger === 'match.json' &&
-			item.key === cleaner.canonicalKey(recordedSkip)).classification,
-			'skipped-history-retained');
-		assert.strictEqual(defaultPlan.results.filter(item => item.classification.endsWith('-held')).length, 0);
-		Object.entries(before).forEach(([name, text]) => assert.strictEqual(fs.readFileSync(fixture.files[name], 'utf8'), text));
-
-		let outcome = await cleaner.applyPlan(fixture.root, defaultPlan);
-		assert.strictEqual(outcome.counts.skippedHistoryRemoved, 1);
-		assert.strictEqual(outcome.counts.missedHistoryRemoved, 0);
-		assert.strictEqual(outcome.counts.programsRemoved, 1);
-		assert.strictEqual(outcome.counts.held, 0);
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).map(item => item.id).sort(),
-			['active-skip', 'future-skip', 'missed', 'recorded-skip']);
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(item => item.status).sort(),
-			['MISSED', 'SKIPPED_ONLY', 'SKIPPED_ONLY', 'SKIPPED_ONLY']);
-
-		const missedPlan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
-			checkLocations: false,
-			missingPolicy: 'remove-history',
-			cleanupMissed: true
-		}));
-		assert.strictEqual(missedPlan.summary.missedHistory, 1);
-		outcome = await cleaner.applyPlan(fixture.root, missedPlan);
-		assert.strictEqual(outcome.counts.missedHistoryRemoved, 1);
-		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).some(item => item.id === 'missed'), false);
-		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).some(item => item.status === 'MISSED'), false);
-
-		matching.writeMatchLedgerLocked({
-			oldMatchPath: fixture.files.match,
-			output: fixture.files.match,
-			recordedPath: fixture.files.recorded,
-			recordedList: [],
-			recordingList: [],
-			reserves2Path: fixture.files.reserves2,
-			reserves2List: [pastSkip, missed],
-			nowMs: now,
-			keepDays: 0,
-			readDays: 0,
-			schemaVersion: 2,
-			config: {}
-		});
-		const rebuiltKeys = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(item => item.key);
-		assert.strictEqual(rebuiltKeys.includes(cleaner.canonicalKey(pastSkip)), false);
-		assert.strictEqual(rebuiltKeys.includes(cleaner.canonicalKey(missed)), false);
-	} finally {
-		fixture.close();
-	}
-});
-
-test('apply retains concurrent changes, releases contended locks, and protects uninspected targets', async function (t) {
-	const fixture = createFixture();
-	try {
-		const plan = createPlan(fixture);
-		const read = name => reservationStore.readArray(fixture.files[name]);
-		// Publishing even a byte-for-byte replacement must not invalidate the preview.
-		for (const name of Object.keys(fixture.files)) reservationStore.writeArrayAtomic(fixture.files[name], read(name));
-		const resaved = await cleaner.applyPlan(fixture.root, plan);
-		assert.equal(resaved.counts.pathRepaired, 1);
-		assert.equal(resaved.counts.recordedRemoved, 1);
-		writeJson(fixture.files.recorded, fixture.programs);
-		writeJson(fixture.files.reserves2, fixture.programs);
-		writeJson(fixture.files.match, fixture.programs.map(match));
-
-		const normal = { ...fixture.programs[0], title: 'Updated after preview' };
-		const added = program('new-missing', path.join(fixture.recordings, 'new-missing.m2ts'));
-		const protectedRow = fixture.programs.find(row => row.id === 'missing');
-		const secondMissing = program('second-missing', path.join(fixture.recordings, 'second-missing.m2ts'));
-		const thirdMissing = program('third-missing', path.join(fixture.recordings, 'third-missing.m2ts'));
-		const removable = program('removable', path.join(fixture.recordings, 'removable.m2ts'));
-		for (const name of ['recorded', 'reserves2', 'match']) {
-			const newRows = [secondMissing, thirdMissing, removable].map(value => name === 'match' ? match(value) : value);
-			reservationStore.writeArrayAtomic(fixture.files[name], read(name).concat(newRows));
-		}
-		const concurrentPlan = createPlan(fixture);
-		const readdir = fs.readdirSync;
-		const scanLocks = t.mock.method(fs, 'readdirSync', (...args) => {
-			if (args[0].startsWith(fixture.recordings)) {
-				for (const name of ['recorded', 'reserves', 'reserves2', 'recording']) {
-					assert.equal(fs.existsSync(fixture.files[name] + '.lock'), false);
-				}
-				assert.equal(fs.existsSync(path.join(fixture.data, 'recorded-file-maintenance.lock')), false);
-			}
-			return readdir(...args);
-		});
-		const matchLock = reservationStore.acquire(fixture.files.match);
-		let applying;
+test('cleanup reports without writing, then updates only the recording ledgers', async () => {
+	// Dry-run indexes once and classifies normal, unique, ambiguous, missing, and active entries without writes.
+	{
+		const fixture = createFixture();
 		try {
-			applying = cleaner.applyPlan(fixture.root, concurrentPlan);
-			// All other locks are already free while Cleaner waits on match.
-			for (const name of ['recorded', 'reserves', 'reserves2', 'recording']) {
-				reservationStore.withLock(fixture.files[name], () => {}, { timeoutMs: 0 });
-			}
-			reservationStore.withLock(path.join(fixture.data, 'recorded-file-maintenance'), () => {}, { timeoutMs: 0 });
-			reservationStore.withLock(fixture.files.recorded, () => {
-				const rows = read('recorded').filter(row => row.id !== 'ambiguous' && row.id !== 'normal').reverse();
-				reservationStore.writeArrayAtomic(fixture.files.recorded, [added, normal, ...rows]);
-			}, { timeoutMs: 0 });
-			reservationStore.withLock(fixture.files.recording, () => {
-				reservationStore.writeArrayAtomic(fixture.files.recording, [fixture.programs[4], protectedRow]);
-			}, { timeoutMs: 0 });
-			reservationStore.withLock(fixture.files.reserves, () => {
-				reservationStore.writeArrayAtomic(fixture.files.reserves, [{ ...secondMissing, end: Date.now() + 60000 }]);
-			}, { timeoutMs: 0 });
-			reservationStore.withLock(fixture.files.reserves2, () => {
-				reservationStore.writeArrayAtomic(fixture.files.reserves2, [added, ...read('reserves2').filter(row => row.id !== 'ambiguous')]);
-			}, { timeoutMs: 0 });
-			reservationStore.writeArrayAtomic(fixture.files.match,
-				[match(added), ...read('match').filter(row => row.recording.recordedId !== 'ambiguous')].reverse());
-			fs.writeFileSync(path.join(fixture.recordings, 'moved', path.basename(thirdMissing.recorded)), 'discovered during lock wait');
+			const before = Object.fromEntries(Object.entries(fixture.files).map(([name, file]) => [name, fs.readFileSync(file, 'utf8')]));
+			const plan = createPlan(fixture);
+			assert.strictEqual(plan.index.complete, true);
+			assert.strictEqual(plan.summary.ok, 1);
+			assert.strictEqual(plan.summary.relocated, 1);
+			assert.strictEqual(plan.summary.ambiguous, 1);
+			assert.strictEqual(plan.summary.missing, 1);
+			assert.strictEqual(plan.summary.recording, 1);
+			assert.strictEqual(plan.results.find(item => item.id === 'relocated').newPath, fixture.paths.relocatedNew);
+			assert.strictEqual(plan.results.find(item => item.id === 'ambiguous').automatic, false);
+			Object.entries(fixture.files).forEach(([name, file]) => assert.strictEqual(fs.readFileSync(file, 'utf8'), before[name]));
 		} finally {
-			matchLock.release();
+			fixture.close();
 		}
-		const outcome = await applying;
-		scanLocks.mock.restore();
-		assert.equal(outcome.counts.pathRepaired, 1);
-		assert.equal(outcome.counts.recordedRemoved, 1);
-		assert.equal(outcome.counts.held, 4); // One preview hold, two protected rows, one rediscovered file.
-		assert.deepStrictEqual(read('recorded').slice(0, 2), [added, normal]);
-		assert.equal(read('recorded').find(row => row.id === 'relocated').recorded, fixture.paths.relocatedNew);
-		assert.ok(read('recorded').some(row => row.id === protectedRow.id));
-		assert.ok(read('recorded').some(row => row.id === secondMissing.id));
-		assert.ok(read('recorded').some(row => row.id === thirdMissing.id));
-		assert.ok(read('recorded').every(row => row.id !== removable.id));
-		assert.ok(read('reserves2').every(row => row.id !== removable.id));
-		assert.ok(read('match').every(row => row.recording.recordedId !== removable.id));
-		assert.ok(read('recorded').every(row => row.id !== 'ambiguous'));
-		assert.ok(read('reserves2').every(row => row.id !== 'ambiguous'));
-		assert.ok(read('match').every(row => row.recording.recordedId !== 'ambiguous'));
-		assert.ok(read('reserves2').some(row => row.id === added.id));
-		assert.deepStrictEqual(read('match').find(row => row.key === cleaner.canonicalKey(added)), match(added));
+	}
+	// Apply revalidates and updates only recorded, reserves2, and match while preserving files and CSV.
+	{
+		const fixture = createFixture();
+		try {
+			const found = program('recorded-missing-found', path.join(fixture.recordings, 'recorded-missing-found.m2ts'));
+			const absent = program('recorded-missing-absent', path.join(fixture.recordings, 'recorded-missing-absent.m2ts'));
+			fs.writeFileSync(found.recorded, 'fixture');
+			writeJson(fixture.files.reserves2, fixture.programs.concat([found, absent]));
+			writeJson(fixture.files.match, fixture.programs.map(match).concat([found, absent].map(value =>
+				Object.assign(match(value), { deletion: { deletedAt: null, reason: 'recorded-missing' } }))));
+			const plan = createPlan(fixture);
+			assert.strictEqual(plan.summary.recordedMissingFound, 0);
+			assert.strictEqual(plan.summary.recordedMissingHistory, 2);
+			assert.strictEqual(plan.summary.recordedMissingHistoryHeld, 0);
+			const outcome = await cleaner.applyPlan(fixture.root, plan);
+				assert.deepStrictEqual(outcome.counts, {
+					fileMissing: 0, fileRestored: 0, pathRepaired: 1, recordedRemoved: 1, matchRemoved: 3, reserves2Removed: 3,
+					programsRemoved: 3, recordedHistoryRemoved: 1, deletedMatchHistoryRemoved: 0,
+					recordedMissingHistoryRemoved: 2,
+					skippedHistoryRemoved: 0, missedHistoryRemoved: 0,
+					thumbnailDeleted: 0, thumbnailRetained: 0, thumbnailFailed: 0, held: 1
+				});
+			assert.deepStrictEqual(outcome.changedLedgers.sort(), ['match', 'recorded', 'reserves2']);
+			const recorded = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
+			const reserves2 = JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8'));
+			const matches = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
+			assert.strictEqual(recorded.find(item => item.id === 'relocated').recorded, fixture.paths.relocatedNew);
+			assert.strictEqual(recorded.find(item => item.id === 'relocated').recordedDir, fixture.recordings);
+			assert.strictEqual(recorded.some(item => item.id === 'missing'), false);
+			assert.strictEqual(reserves2.some(item => item.id === 'missing'), false);
+			assert.strictEqual(matches.some(item => item.recording.recordedId === 'missing'), false);
+			// Match-only history is removed regardless of a former path's existence.
+			assert.strictEqual(matches.some(item => item.recording.recordedId === 'recorded-missing-found'), false);
+			assert.strictEqual(matches.some(item => item.recording.recordedId === 'recorded-missing-absent'), false);
+			assert.strictEqual(fs.existsSync(found.recorded), true);
+			// A fresh missing recording is retained in both ledgers, then restored at the same path.
+			const retainedProgram = program('retained-file', path.join(fixture.recordings, 'retained-file.m2ts'));
+			const beforeRecorded = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
+			const beforeMatch = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
+			writeJson(fixture.files.recorded, beforeRecorded.concat([retainedProgram]));
+			const retainedMatch = match(retainedProgram); // Keep the recorded ID for unambiguous file-state reconciliation.
+			writeJson(fixture.files.match, beforeMatch.concat([retainedMatch]));
+			await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
+			assert.ok(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8')).some(row => row.id === 'retained-file'));
+			assert.ok(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing);
+			fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
+			await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
+			assert.equal(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing, undefined);
 
-		// The first preview's valid repair has already been completed.
-		const repeated = await cleaner.applyPlan(fixture.root, plan);
-		assert.equal(repeated.counts.pathRepaired, 0);
-		assert.equal(repeated.counts.held, 2);
+			// Automatic source checks retain history, including when a parent directory disappeared.
+			const files = createFiles(fixture.root, { recordedDir: fixture.recordings });
+			fs.symlinkSync(path.join(__dirname, '../lib'), path.join(fixture.root, 'lib'), 'dir');
+			const outputDir = path.join(fixture.data, 'thumbnails'), logs = [];
+			let maintenance, idle, spawns = 0;
+			const thumbnail = recordedThumbnail.createGenerator({ outputDir, probe: async () => 30,
+				onStatus: (id, value) => maintenance.thumbnailStatus(id, value),
+				spawn: (_command, args) => {
+					spawns++;
+					const child = new EventEmitter();
+					fs.writeFileSync(args.at(-1), 'fixture jpeg');
+					setImmediate(() => child.emit('close', 0));
+					return child;
+				} });
+			maintenance = createMaintenance({ root: fixture.root, config: { recordedDir: fixture.recordings }, thumbnail,
+				canStart: () => true, thumbnailAllowed: () => true, wake: () => idle(), log: line => logs.push(line) });
+			const runThumbnail = id => new Promise((resolve, reject) => {
+				idle = resolve;
+				if (!maintenance.startAutoThumbnail(files.target(id).program)) reject(new Error('thumbnail not started'));
+			});
+			await runThumbnail('normal');
+			assert.equal(thumbnail.getTaskStatus('normal').status, 'complete');
+			assert.equal(fs.readFileSync(path.join(outputDir, 'normal.jpg'), 'utf8'), 'fixture jpeg');
+			assert.equal(spawns, 1);
+			const beforeHistory = ['recorded', 'reserves2'].map(name => fs.readFileSync(fixture.files[name], 'utf8'));
+			fs.unlinkSync(retainedProgram.recorded);
+			await runThumbnail('retained-file');
+			await runThumbnail('ambiguous');
+			assert.deepStrictEqual(logs, ['AUTO THUMBNAIL: source missing #retained-file', 'AUTO THUMBNAIL: source missing #ambiguous']);
+			assert.equal(spawns, 1);
+			const missingRows = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
+			assert.deepStrictEqual(missingRows.find(row => row.key === retainedMatch.key).fileMissing.recordedId, 'retained-file');
+			assert.ok(missingRows.find(row => row.key === retainedMatch.key).fileMissing.checkedAt > 0);
+			assert.equal(missingRows.find(row => row.recording.recordedId === 'ambiguous').fileMissing.recordedId, 'ambiguous');
+			['recorded', 'reserves2'].forEach((name, i) => assert.equal(fs.readFileSync(fixture.files[name], 'utf8'), beforeHistory[i]));
+			// Use Operator's actual selector with no transient failure status: exclusion must be durable.
+			const operator = fs.readFileSync(path.join(__dirname, '../app-operator.js'), 'utf8');
+			const selection = vm.createContext({ folderPendingId: () => null, config: {}, recorded: [retainedProgram], recording: [], activeRecordingOutputs: new Set(),
+				path, __dirname: fixture.root, MATCH_DATA_FILE: fixture.files.match, RECORDED_THUMBNAIL_DIR: outputDir,
+				reservationStore, recordedThumbnail, recordedThumbnailGenerator: { getTaskStatus: () => null },
+				require: () => require('../lib/match-detail-resolver') });
+			vm.runInContext(operator.slice(operator.indexOf('function getAutoThumbnailSummary('),
+				operator.indexOf('function stopAutoIfRecordingLimitExceeded()')), selection);
+			assert.equal(selection.getAutoThumbnailSummary().candidate, null);
+			maintenance.stop(); thumbnail.stop();
+			fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
+			await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
+			assert.equal(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing, undefined);
+			assert.equal(selection.getAutoThumbnailSummary().candidate.id, 'retained-file');
 
-		// A new related row would expand a confirmed removal. Hold the
-		// entire action, leaving both the recording and its history intact.
-		const expanded = program('expanded', path.join(fixture.recordings, 'expanded.m2ts'));
-		writeJson(fixture.files.recorded, read('recorded').concat(expanded));
-		const narrowPlan = createPlan(fixture);
-		writeJson(fixture.files.reserves2, read('reserves2').concat(expanded));
-		const narrow = await cleaner.applyPlan(fixture.root, narrowPlan);
-		assert.ok(narrow.counts.held >= 1);
-		assert.ok(read('recorded').some(row => row.id === expanded.id));
-		assert.ok(read('reserves2').some(row => row.id === expanded.id));
+			assert.strictEqual(matches.find(item => item.recording.recordedId === 'relocated').recording.path, undefined);
+			assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves, 'utf8')).length, 0);
+			assert.strictEqual(fs.readFileSync(path.join(fixture.data, 'csv', 'recording-history_2026-10.csv'), 'utf8'), 'sentinel');
+			[fixture.paths.normal, fixture.paths.relocatedNew, fixture.paths.ambiguousA, fixture.paths.ambiguousB]
+				.forEach(file => assert.strictEqual(fs.existsSync(file), true));
+			assert.strictEqual(Object.prototype.hasOwnProperty.call(outcome, 'backupDirectory'), false);
+			assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
 
-		const reviewedBeforeMountChange = createPlan(fixture);
-		assert.ok(reviewedBeforeMountChange.results.find(row => row.id === expanded.id).automatic);
-		writeJson(path.join(fixture.root, 'config.json'), {
-			recordedDir: fixture.recordings,
-			recordedDirs: [{ id: 'missing-root', path: path.join(fixture.root, 'not-mounted') }]
-		});
-		const mountChanged = await cleaner.applyPlan(fixture.root, reviewedBeforeMountChange);
-		assert.deepStrictEqual(mountChanged.changedLedgers, []);
-		assert.ok(mountChanged.counts.held >= 1);
-		const uninspected = program('recorded-missing-uninspected', path.join(fixture.recordings, 'not-found.m2ts'));
-		writeJson(fixture.files.match, [Object.assign(match(uninspected), {
-			deletion: { deletedAt: null, reason: 'recorded-missing' }
-		})]);
-		const incomplete = createPlan(fixture);
-		assert.strictEqual(incomplete.index.complete, false);
-		// History eligibility needs no match path; incomplete scans still block apply.
-		assert.strictEqual(incomplete.summary.recordedMissingHistory, 1);
-		assert.strictEqual(incomplete.summary.recordedMissingHistoryHeld, 0);
-		assert.strictEqual(incomplete.results.find(item => item.id === 'recorded-missing-uninspected').automatic, true);
-		await assert.rejects(cleaner.applyPlan(fixture.root, incomplete), /Every registered recording root/);
-
-		const files = createFiles(fixture.root, { recordedDir: fixture.recordings });
-		const absent = fixture.programs.find(row => row.id === 'missing');
-		writeJson(fixture.files.recording, [fixture.programs[4]]);
-		writeJson(fixture.files.match, [match(absent)]);
-		const originalMatch = fs.readFileSync(fixture.files.match, 'utf8');
-		const inspect = (beforeCommit) => files.inspect(files.target(absent.id), { saveMissing: true, beforeCommit });
-		const health = storageHealth.inspectDestination;
-		const mountMock = t.mock.method(storageHealth, 'inspectDestination', (...args) => ({ ...health(...args), status: 'not-mounted' }));
-		assert.equal((await inspect()).state, 'failed');
-		mountMock.mock.restore();
-		let checks = 0;
-		const changedMount = t.mock.method(storageHealth, 'inspectDestination', (...args) => {
-			const result = health(...args);
-			return { ...result, mountFingerprint: ++checks < 3 ? 'before' : 'after' };
-		});
-		assert.equal((await inspect()).state, 'failed');
-		changedMount.mock.restore();
-		for (const code of ['EIO', 'EACCES']) {
-			const failure = t.mock.method(fs.promises, 'lstat', async () => { throw Object.assign(new Error(code), { code }); });
-			assert.equal((await inspect()).state, 'failed');
-			failure.mock.restore();
+			// Two recordings can share a canonical broadcast key but retain different recording IDs.
+			// Removing A must not remove or update B in any ledger.
+			const absentA = program('collision-a', path.join(fixture.recordings, 'collision-a.m2ts'), {
+				channel: { id: 'collision-channel' }
+			});
+			const presentB = program('collision-b', path.join(fixture.recordings, 'collision-b.m2ts'), {
+				channel: absentA.channel, start: absentA.start, end: absentA.end
+			});
+			assert.strictEqual(cleaner.canonicalKey(absentA), cleaner.canonicalKey(presentB));
+			fs.writeFileSync(presentB.recorded, 'fixture');
+			writeJson(fixture.files.recorded, [absentA, presentB]);
+			writeJson(fixture.files.recording, []);
+			writeJson(fixture.files.reserves, []);
+			writeJson(fixture.files.reserves2, [absentA, presentB]);
+			writeJson(fixture.files.match, [match(absentA), match(presentB)]);
+			const collisionPlan = createPlan(fixture);
+			assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-a').action, 'remove-history');
+			assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-b').classification, 'ok');
+			assert.strictEqual(collisionPlan.results.find(item => item.id === 'collision-a').impact.matchRemove, 1);
+			await cleaner.applyPlan(fixture.root, collisionPlan);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8')).map(row => row.id), ['collision-b']);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).map(row => row.id), ['collision-b']);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(row => row.recording.recordedId), ['collision-b']);
+			assert.strictEqual(fs.existsSync(presentB.recorded), true);
+		} finally {
+			fixture.close();
 		}
-		assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
-		assert.equal((await inspect(() => {
-			const rows = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
-			rows.find(row => row.id === absent.id).recorded += '.changed';
-			writeJson(fixture.files.recorded, rows);
-		})).state, 'failed');
-		assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
-		writeJson(fixture.files.recorded, fixture.programs);
-		assert.equal((await inspect(() => writeJson(fixture.files.recording, [absent]))).state, 'failed');
-		writeJson(fixture.files.recording, [fixture.programs[4]]);
-		assert.equal((await inspect(() => writeJson(fixture.files.match, []))).state, 'failed');
-		assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')), []);
-		writeJson(fixture.files.match, [match(absent), match(absent)]);
-		assert.equal((await inspect()).state, 'failed');
-		assert.ok(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).every(row => !row.fileMissing));
-		writeJson(fixture.files.match, [match(absent)]);
-		const writeFailure = t.mock.method(reservationStore, 'writeArrayAtomic', () => { throw new Error('write failed'); });
-		assert.equal((await inspect()).state, 'failed');
-		writeFailure.mock.restore();
-		assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
-	} finally {
-		fixture.close();
 	}
 });
 
-test('write and sync failures leave cleanup and file maintenance recoverable by the next run', async function (t) {
-	const fixture = createFixture();
-	const originalWrite = reservationStore.writeArrayAtomic;
-	try {
-		const plan = createPlan(fixture);
-		const before = Object.fromEntries(['recorded', 'reserves2', 'match']
-			.map(name => [name, fs.readFileSync(fixture.files[name], 'utf8')]));
-		let writes = 0;
-		reservationStore.writeArrayAtomic = function (file, value) {
-			writes++;
-			for (const name of ['recording', 'reserves']) {
-				assert.throws(() => reservationStore.withLock(fixture.files[name], () => {}, { timeoutMs: 0 }),
-					{ code: 'RESERVATION_LOCK_TIMEOUT' });
+test('history cleanup removes only the requested kinds', async () => {
+	// Deleted and recorded-missing match-only history can be removed without a file location scan.
+	{
+		const fixture = createFixture();
+		try {
+			const thumbnailDir = path.join(fixture.data, 'thumbnails');
+			fs.mkdirSync(thumbnailDir);
+			const deleted = program('deleted-only', path.join(fixture.recordings, 'deleted-only.m2ts'), {
+				channel: { id: 'deleted-channel', name: 'Deleted' }
+			});
+			const sharedDeleted = program('shared', path.join(fixture.recordings, 'shared-old.m2ts'), {
+				channel: { id: 'shared-old-channel', name: 'Shared old' }
+			});
+			const sharedValid = program('shared-valid-source', path.join(fixture.recordings, 'shared-valid.m2ts'), {
+				channel: { id: 'shared-valid-channel', name: 'Shared valid' }
+			});
+			const thumbnailFailure = program('thumbnail-failure', path.join(fixture.recordings, 'thumbnail-failure.m2ts'), {
+				channel: { id: 'thumbnail-failure-channel', name: 'Thumbnail failure' }
+			});
+			const recordedMissing = program('recorded-missing-unchecked', path.join(fixture.recordings, 'recorded-missing-unchecked.m2ts'), {
+				channel: { id: 'recorded-missing-unchecked-channel', name: 'Recorded missing unchecked' }
+			});
+			const deletedMatch = Object.assign(match(deleted), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
+			const sharedDeletedMatch = Object.assign(match(sharedDeleted), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
+			const thumbnailFailureMatch = Object.assign(match(thumbnailFailure), { deletion: { deletedAt: Date.now() - 1000, reason: 'manual' } });
+			const recordedMissingMatch = Object.assign(match(recordedMissing), {
+				deletion: { deletedAt: null, reason: 'recorded-missing' }
+			});
+			const sharedValidMatch = match(sharedValid);
+			sharedValidMatch.recording.recordedId = 'shared';
+			writeJson(fixture.files.match, [deletedMatch, sharedDeletedMatch, thumbnailFailureMatch, recordedMissingMatch, sharedValidMatch]);
+			writeJson(fixture.files.reserves2, [deleted, sharedDeleted, thumbnailFailure, recordedMissing]);
+			fs.writeFileSync(path.join(thumbnailDir, 'deleted-only.jpg'), 'thumbnail');
+			fs.writeFileSync(path.join(thumbnailDir, 'shared.jpg'), 'thumbnail');
+			fs.mkdirSync(path.join(thumbnailDir, 'thumbnail-failure.jpg'));
+			writeJson(path.join(fixture.root, 'config.json'), { recordedDir: path.join(fixture.root, 'offline-root') });
+
+			const beforeMatch = fs.readFileSync(fixture.files.match, 'utf8');
+			const plan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
+				checkLocations: false,
+				normalizeLocations: true,
+				missingPolicy: 'remove-history',
+				selectedIds: null
+			}));
+			assert.strictEqual(plan.index.files, 0);
+			assert.strictEqual(plan.summary.deletedMatch, 3);
+			assert.strictEqual(plan.summary.recordedMissingHistory, 1);
+			assert.strictEqual(plan.summary.recordedMissingHistoryHeld, 0);
+			assert.match(plan.results.find(item => item.id === 'recorded-missing-unchecked').reason, /no file absence or location/);
+			assert.strictEqual(fs.readFileSync(fixture.files.match, 'utf8'), beforeMatch);
+
+			const outcome = await cleaner.applyPlan(fixture.root, plan);
+			assert.strictEqual(outcome.counts.matchRemoved, 4);
+			assert.strictEqual(outcome.counts.reserves2Removed, 4);
+			assert.strictEqual(outcome.counts.recordedMissingHistoryRemoved, 1);
+			assert.strictEqual(outcome.counts.thumbnailDeleted, 1);
+			assert.strictEqual(outcome.counts.thumbnailRetained, 1);
+			assert.strictEqual(outcome.counts.thumbnailFailed, 1);
+			assert.strictEqual(outcome.errors, 1);
+			assert.strictEqual(outcome.thumbnailErrors[0].id, 'thumbnail-failure');
+			assert.strictEqual(fs.existsSync(path.join(thumbnailDir, 'deleted-only.jpg')), false);
+			assert.strictEqual(fs.existsSync(path.join(thumbnailDir, 'shared.jpg')), true);
+			assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
+
+			const matchItems = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8'));
+			const reserves2Items = JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8'));
+			assert.deepStrictEqual(matchItems.map(row => row.key), [sharedValidMatch.key]);
+			assert.deepStrictEqual(matchItems, [sharedValidMatch]);
+			assert.deepStrictEqual(reserves2Items, []);
+			const rebuilt = matching.writeMatchLedgerLocked({
+				oldMatchPath: fixture.files.match,
+				output: fixture.files.match,
+				recordedPath: fixture.files.recorded,
+				recordedList: [deleted],
+				recordingList: [],
+				reserves2Path: fixture.files.reserves2,
+				reserves2List: [deleted, sharedDeleted, thumbnailFailure],
+				nowMs: Date.now(),
+				keepDays: 0,
+				readDays: 0,
+				schemaVersion: 2,
+				config: {}
+			});
+			assert.strictEqual(rebuilt.results.some(item => [deletedMatch.key, sharedDeletedMatch.key, thumbnailFailureMatch.key]
+				.includes(item.key)), false);
+		} finally {
+			fixture.close();
+		}
+	}
+	// History cleanup removes ended skips by default and missed entries only when explicitly requested.
+	{
+		const fixture = createFixture();
+		try {
+			const now = Date.now();
+			const pastSkip = program('past-skip', '', { start: now - 7200000, end: now - 5400000, isSkip: true });
+			const futureSkip = program('future-skip', '', { start: now + 3600000, end: now + 5400000, isSkip: true });
+			const missed = program('missed', '', { start: now - 7200000, end: now - 5400000 });
+			const activeSkip = program('active-skip', '', { start: now - 7200000, end: now - 5400000, isSkip: true });
+			const recordedSkip = program('recorded-skip', fixture.paths.normal, {
+				start: now - 7200000, end: now - 5400000, isSkip: true
+			});
+			function history(value, status) {
+				return {
+					schemaVersion: 2,
+					key: cleaner.canonicalKey(value),
+					status,
+					start: value.start,
+					end: value.end,
+					fullTitle: value.title,
+					recording: null,
+					deletion: null
+				};
 			}
-			if (writes === 2) throw new Error('fixture write failure');
-			return originalWrite(file, value);
-		};
-		await assert.rejects(cleaner.applyPlan(fixture.root, plan), /fixture write failure/);
-		Object.entries(before).forEach(([name, value]) => {
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files[name], 'utf8')), JSON.parse(value));
-		});
-		assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
-		const folders = require('../lib/recorded-folder-maintenance');
-		fs.mkdirSync(path.join(fixture.recordings, 'normal'));
-		reservationStore.writeArrayAtomic = function (file, value) {
-			if (file === fixture.files.recorded) throw new Error('fixture folder write failure');
-			return originalWrite(file, value);
-		};
-		const interrupted = await folders.run(fixture.root, { entries: [] });
-		assert.strictEqual(interrupted.results.find(row => row.id === 'normal').status, 'recovery');
-		assert.strictEqual(folders.pendingId(fixture.root), 'normal');
-		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'))[0].recorded, fixture.paths.normal);
-		assert.strictEqual(fs.existsSync(fixture.paths.normal), true);
-		reservationStore.writeArrayAtomic = originalWrite;
-		const resumed = await folders.run(fixture.root, { entries: [] });
-		assert.strictEqual(resumed.results.find(row => row.id === 'normal').status, 'complete');
-		assert.strictEqual(resumed.results.find(row => row.id === 'normal').action, 'move');
-		assert.strictEqual(folders.pendingId(fixture.root), null);
-		assert.strictEqual(fs.existsSync(fixture.paths.normal), false);
-		assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'))[0].recorded, path.join(fixture.recordings, 'normal', 'normal.m2ts'));
+			writeJson(fixture.files.recorded, [recordedSkip]);
+			writeJson(fixture.files.recording, [activeSkip]);
+			writeJson(fixture.files.reserves, [futureSkip]);
+			writeJson(fixture.files.reserves2, [pastSkip, futureSkip, missed, activeSkip, recordedSkip]);
+			writeJson(fixture.files.match, [
+				history(pastSkip, 'SKIPPED_ONLY'),
+				history(futureSkip, 'SKIPPED_ONLY'),
+				history(missed, 'MISSED'),
+				history(activeSkip, 'SKIPPED_ONLY'),
+				history(recordedSkip, 'SKIPPED_ONLY')
+			]);
 
-		const moved = reservationStore.readArray(fixture.files.recorded)[0];
-		const source = moved.recorded, directory = path.dirname(source);
-		const destination = path.join(directory, 'renamed.m2ts');
-		const legacy = { recordingResult: { id: moved.id }, reserve: { channel: moved.channel, start: moved.start, seconds: moved.seconds } };
-		writeJson(fixture.files.match, [legacy]);
-		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: 'renamed' });
-		const entries = [{ id: moved.id, key: cleaner.canonicalKey(moved), episodes: [{ number: 1 }] }];
-		const preview = await folders.evaluateRename(fixture.root, entries);
-		assert.strictEqual(preview.results[0].status, 'ready');
-		const matchWrites = t.mock.method(reservationStore, 'writeArrayAtomic');
-		const { dev, ino } = fs.statSync(directory);
-		const sync = fs.fsyncSync;
-		let failAfterLink = true;
-		const failSync = t.mock.method(fs, 'fsyncSync', fd => {
-			const stat = fs.fstatSync(fd);
-			if (stat.dev === dev && stat.ino === ino && fs.existsSync(destination) &&
-			    (failAfterLink || !fs.existsSync(source))) throw new Error('fixture directory sync failure');
-			return sync(fd);
-		});
-		try {
-			assert.strictEqual((await folders.applyRename(fixture.root, preview)).results[0].status, 'recovery');
-			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
-			assert.strictEqual(fs.existsSync(source), true);
-			failAfterLink = false;
-			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
-			assert.strictEqual(fs.existsSync(source), false);
-			await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
-			assert.strictEqual(folders.pendingId(fixture.root), moved.id);
-		} finally { failSync.mock.restore(); }
-		assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
-		assert.strictEqual(folders.pendingId(fixture.root), null);
-		assert.strictEqual(reservationStore.readArray(fixture.files.recorded)[0].recorded, destination);
-		assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'fixture');
-		assert.deepStrictEqual(reservationStore.readArray(fixture.files.match), [legacy]);
-		assert.ok(matchWrites.mock.calls.every(call => call.arguments[0] !== fixture.files.match));
-		matchWrites.mock.restore();
+			const before = Object.fromEntries(['recorded', 'reserves2', 'match']
+				.map(name => [name, fs.readFileSync(fixture.files[name], 'utf8')]));
+			const defaultPlan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
+				checkLocations: false,
+				missingPolicy: 'remove-history'
+			}));
+			assert.strictEqual(defaultPlan.options.cleanupMissed, false);
+			assert.strictEqual(defaultPlan.summary.skippedHistory, 1);
+			assert.strictEqual(defaultPlan.summary.skippedHistoryHeld, 0);
+			assert.strictEqual(defaultPlan.summary.missedHistory, 0);
+			assert.strictEqual(defaultPlan.results.filter(item => item.automatic).length, 1);
+			assert.strictEqual(defaultPlan.results.find(item => item.key === cleaner.canonicalKey(futureSkip)).classification,
+				'skipped-history-pending');
+			assert.strictEqual(defaultPlan.results.find(item => item.key === cleaner.canonicalKey(activeSkip)).classification,
+				'skipped-history-pending');
+			assert.strictEqual(defaultPlan.results.find(item => item.ledger === 'match.json' &&
+				item.key === cleaner.canonicalKey(recordedSkip)).classification,
+				'skipped-history-retained');
+			assert.strictEqual(defaultPlan.results.filter(item => item.classification.endsWith('-held')).length, 0);
+			Object.entries(before).forEach(([name, text]) => assert.strictEqual(fs.readFileSync(fixture.files[name], 'utf8'), text));
 
-		const oldMatch = { recorded: destination, recording: { recordedId: moved.id },
-			reserve: { ...legacy.reserve, channel: { id: 'other-channel' } } };
-		writeJson(fixture.files.match, [oldMatch]);
-		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: '<id>' });
-		const legacyPreview = await folders.evaluateRename(fixture.root, entries);
-		assert.strictEqual(legacyPreview.results[0].status, 'ready');
-		const unlink = fs.unlinkSync;
-		const failUnlink = t.mock.method(fs, 'unlinkSync', filename => {
-			if (filename === destination) throw new Error('fixture unlink failure');
-			return unlink(filename);
-		});
+			let outcome = await cleaner.applyPlan(fixture.root, defaultPlan);
+			assert.strictEqual(outcome.counts.skippedHistoryRemoved, 1);
+			assert.strictEqual(outcome.counts.missedHistoryRemoved, 0);
+			assert.strictEqual(outcome.counts.programsRemoved, 1);
+			assert.strictEqual(outcome.counts.held, 0);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).map(item => item.id).sort(),
+				['active-skip', 'future-skip', 'missed', 'recorded-skip']);
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(item => item.status).sort(),
+				['MISSED', 'SKIPPED_ONLY', 'SKIPPED_ONLY', 'SKIPPED_ONLY']);
+
+			const missedPlan = cleaner.buildPlan(Object.assign({}, cleaner.loadLedgers(fixture.root), {
+				checkLocations: false,
+				missingPolicy: 'remove-history',
+				cleanupMissed: true
+			}));
+			assert.strictEqual(missedPlan.summary.missedHistory, 1);
+			outcome = await cleaner.applyPlan(fixture.root, missedPlan);
+			assert.strictEqual(outcome.counts.missedHistoryRemoved, 1);
+			assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.reserves2, 'utf8')).some(item => item.id === 'missed'), false);
+			assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).some(item => item.status === 'MISSED'), false);
+
+			matching.writeMatchLedgerLocked({
+				oldMatchPath: fixture.files.match,
+				output: fixture.files.match,
+				recordedPath: fixture.files.recorded,
+				recordedList: [],
+				recordingList: [],
+				reserves2Path: fixture.files.reserves2,
+				reserves2List: [pastSkip, missed],
+				nowMs: now,
+				keepDays: 0,
+				readDays: 0,
+				schemaVersion: 2,
+				config: {}
+			});
+			const rebuiltKeys = JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).map(item => item.key);
+			assert.strictEqual(rebuiltKeys.includes(cleaner.canonicalKey(pastSkip)), false);
+			assert.strictEqual(rebuiltKeys.includes(cleaner.canonicalKey(missed)), false);
+		} finally {
+			fixture.close();
+		}
+	}
+});
+
+test('cleanup survives concurrent changes, locks and write failures', async t => {
+	// Apply retains concurrent changes, releases contended locks, and protects uninspected targets.
+	{
+		const fixture = createFixture();
 		try {
-			assert.strictEqual((await folders.applyRename(fixture.root, legacyPreview)).results[0].status, 'recovery');
-		} finally { failUnlink.mock.restore(); }
-		const [saved] = reservationStore.readArray(fixture.files.match);
-		assert.strictEqual(saved.recorded, undefined);
-		writeJson(fixture.files.match, [saved, saved]);
-		await assert.rejects(folders.run(fixture.root, null), /一意/);
-		assert.strictEqual(fs.existsSync(destination), true);
-		writeJson(fixture.files.match, [saved]);
-		assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
-		assert.strictEqual(folders.pendingId(fixture.root), null);
-		assert.strictEqual(fs.readFileSync(source, 'utf8'), 'fixture');
-	} finally {
-		reservationStore.writeArrayAtomic = originalWrite;
-		fixture.close();
+			const plan = createPlan(fixture);
+			const read = name => reservationStore.readArray(fixture.files[name]);
+			// Publishing even a byte-for-byte replacement must not invalidate the preview.
+			for (const name of Object.keys(fixture.files)) reservationStore.writeArrayAtomic(fixture.files[name], read(name));
+			const resaved = await cleaner.applyPlan(fixture.root, plan);
+			assert.equal(resaved.counts.pathRepaired, 1);
+			assert.equal(resaved.counts.recordedRemoved, 1);
+			writeJson(fixture.files.recorded, fixture.programs);
+			writeJson(fixture.files.reserves2, fixture.programs);
+			writeJson(fixture.files.match, fixture.programs.map(match));
+
+			const normal = { ...fixture.programs[0], title: 'Updated after preview' };
+			const added = program('new-missing', path.join(fixture.recordings, 'new-missing.m2ts'));
+			const protectedRow = fixture.programs.find(row => row.id === 'missing');
+			const secondMissing = program('second-missing', path.join(fixture.recordings, 'second-missing.m2ts'));
+			const thirdMissing = program('third-missing', path.join(fixture.recordings, 'third-missing.m2ts'));
+			const removable = program('removable', path.join(fixture.recordings, 'removable.m2ts'));
+			for (const name of ['recorded', 'reserves2', 'match']) {
+				const newRows = [secondMissing, thirdMissing, removable].map(value => name === 'match' ? match(value) : value);
+				reservationStore.writeArrayAtomic(fixture.files[name], read(name).concat(newRows));
+			}
+			const concurrentPlan = createPlan(fixture);
+			const readdir = fs.readdirSync;
+			const scanLocks = t.mock.method(fs, 'readdirSync', (...args) => {
+				if (args[0].startsWith(fixture.recordings)) {
+					for (const name of ['recorded', 'reserves', 'reserves2', 'recording']) {
+						assert.equal(fs.existsSync(fixture.files[name] + '.lock'), false);
+					}
+					assert.equal(fs.existsSync(path.join(fixture.data, 'recorded-file-maintenance.lock')), false);
+				}
+				return readdir(...args);
+			});
+			const matchLock = reservationStore.acquire(fixture.files.match);
+			let applying;
+			try {
+				applying = cleaner.applyPlan(fixture.root, concurrentPlan);
+				// All other locks are already free while Cleaner waits on match.
+				for (const name of ['recorded', 'reserves', 'reserves2', 'recording']) {
+					reservationStore.withLock(fixture.files[name], () => {}, { timeoutMs: 0 });
+				}
+				reservationStore.withLock(path.join(fixture.data, 'recorded-file-maintenance'), () => {}, { timeoutMs: 0 });
+				reservationStore.withLock(fixture.files.recorded, () => {
+					const rows = read('recorded').filter(row => row.id !== 'ambiguous' && row.id !== 'normal').reverse();
+					reservationStore.writeArrayAtomic(fixture.files.recorded, [added, normal, ...rows]);
+				}, { timeoutMs: 0 });
+				reservationStore.withLock(fixture.files.recording, () => {
+					reservationStore.writeArrayAtomic(fixture.files.recording, [fixture.programs[4], protectedRow]);
+				}, { timeoutMs: 0 });
+				reservationStore.withLock(fixture.files.reserves, () => {
+					reservationStore.writeArrayAtomic(fixture.files.reserves, [{ ...secondMissing, end: Date.now() + 60000 }]);
+				}, { timeoutMs: 0 });
+				reservationStore.withLock(fixture.files.reserves2, () => {
+					reservationStore.writeArrayAtomic(fixture.files.reserves2, [added, ...read('reserves2').filter(row => row.id !== 'ambiguous')]);
+				}, { timeoutMs: 0 });
+				reservationStore.writeArrayAtomic(fixture.files.match,
+					[match(added), ...read('match').filter(row => row.recording.recordedId !== 'ambiguous')].reverse());
+				fs.writeFileSync(path.join(fixture.recordings, 'moved', path.basename(thirdMissing.recorded)), 'discovered during lock wait');
+			} finally {
+				matchLock.release();
+			}
+			const outcome = await applying;
+			scanLocks.mock.restore();
+			assert.equal(outcome.counts.pathRepaired, 1);
+			assert.equal(outcome.counts.recordedRemoved, 1);
+			assert.equal(outcome.counts.held, 4); // One preview hold, two protected rows, one rediscovered file.
+			assert.deepStrictEqual(read('recorded').slice(0, 2), [added, normal]);
+			assert.equal(read('recorded').find(row => row.id === 'relocated').recorded, fixture.paths.relocatedNew);
+			assert.ok(read('recorded').some(row => row.id === protectedRow.id));
+			assert.ok(read('recorded').some(row => row.id === secondMissing.id));
+			assert.ok(read('recorded').some(row => row.id === thirdMissing.id));
+			assert.ok(read('recorded').every(row => row.id !== removable.id));
+			assert.ok(read('reserves2').every(row => row.id !== removable.id));
+			assert.ok(read('match').every(row => row.recording.recordedId !== removable.id));
+			assert.ok(read('recorded').every(row => row.id !== 'ambiguous'));
+			assert.ok(read('reserves2').every(row => row.id !== 'ambiguous'));
+			assert.ok(read('match').every(row => row.recording.recordedId !== 'ambiguous'));
+			assert.ok(read('reserves2').some(row => row.id === added.id));
+			assert.deepStrictEqual(read('match').find(row => row.key === cleaner.canonicalKey(added)), match(added));
+
+			// The first preview's valid repair has already been completed.
+			const repeated = await cleaner.applyPlan(fixture.root, plan);
+			assert.equal(repeated.counts.pathRepaired, 0);
+			assert.equal(repeated.counts.held, 2);
+
+			// A new related row would expand a confirmed removal. Hold the
+			// entire action, leaving both the recording and its history intact.
+			const expanded = program('expanded', path.join(fixture.recordings, 'expanded.m2ts'));
+			writeJson(fixture.files.recorded, read('recorded').concat(expanded));
+			const narrowPlan = createPlan(fixture);
+			writeJson(fixture.files.reserves2, read('reserves2').concat(expanded));
+			const narrow = await cleaner.applyPlan(fixture.root, narrowPlan);
+			assert.ok(narrow.counts.held >= 1);
+			assert.ok(read('recorded').some(row => row.id === expanded.id));
+			assert.ok(read('reserves2').some(row => row.id === expanded.id));
+
+			const reviewedBeforeMountChange = createPlan(fixture);
+			assert.ok(reviewedBeforeMountChange.results.find(row => row.id === expanded.id).automatic);
+			writeJson(path.join(fixture.root, 'config.json'), {
+				recordedDir: fixture.recordings,
+				recordedDirs: [{ id: 'missing-root', path: path.join(fixture.root, 'not-mounted') }]
+			});
+			const mountChanged = await cleaner.applyPlan(fixture.root, reviewedBeforeMountChange);
+			assert.deepStrictEqual(mountChanged.changedLedgers, []);
+			assert.ok(mountChanged.counts.held >= 1);
+			const uninspected = program('recorded-missing-uninspected', path.join(fixture.recordings, 'not-found.m2ts'));
+			writeJson(fixture.files.match, [Object.assign(match(uninspected), {
+				deletion: { deletedAt: null, reason: 'recorded-missing' }
+			})]);
+			const incomplete = createPlan(fixture);
+			assert.strictEqual(incomplete.index.complete, false);
+			// History eligibility needs no match path; incomplete scans still block apply.
+			assert.strictEqual(incomplete.summary.recordedMissingHistory, 1);
+			assert.strictEqual(incomplete.summary.recordedMissingHistoryHeld, 0);
+			assert.strictEqual(incomplete.results.find(item => item.id === 'recorded-missing-uninspected').automatic, true);
+			await assert.rejects(cleaner.applyPlan(fixture.root, incomplete), /Every registered recording root/);
+
+			const files = createFiles(fixture.root, { recordedDir: fixture.recordings });
+			const absent = fixture.programs.find(row => row.id === 'missing');
+			writeJson(fixture.files.recording, [fixture.programs[4]]);
+			writeJson(fixture.files.match, [match(absent)]);
+			const originalMatch = fs.readFileSync(fixture.files.match, 'utf8');
+			const inspect = (beforeCommit) => files.inspect(files.target(absent.id), { saveMissing: true, beforeCommit });
+			const health = storageHealth.inspectDestination;
+			const mountMock = t.mock.method(storageHealth, 'inspectDestination', (...args) => ({ ...health(...args), status: 'not-mounted' }));
+			assert.equal((await inspect()).state, 'failed');
+			mountMock.mock.restore();
+			let checks = 0;
+			const changedMount = t.mock.method(storageHealth, 'inspectDestination', (...args) => {
+				const result = health(...args);
+				return { ...result, mountFingerprint: ++checks < 3 ? 'before' : 'after' };
+			});
+			assert.equal((await inspect()).state, 'failed');
+			changedMount.mock.restore();
+			for (const code of ['EIO', 'EACCES']) {
+				const failure = t.mock.method(fs.promises, 'lstat', async () => { throw Object.assign(new Error(code), { code }); });
+				assert.equal((await inspect()).state, 'failed');
+				failure.mock.restore();
+			}
+			assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
+			assert.equal((await inspect(() => {
+				const rows = JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
+				rows.find(row => row.id === absent.id).recorded += '.changed';
+				writeJson(fixture.files.recorded, rows);
+			})).state, 'failed');
+			assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
+			writeJson(fixture.files.recorded, fixture.programs);
+			assert.equal((await inspect(() => writeJson(fixture.files.recording, [absent]))).state, 'failed');
+			writeJson(fixture.files.recording, [fixture.programs[4]]);
+			assert.equal((await inspect(() => writeJson(fixture.files.match, []))).state, 'failed');
+			assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')), []);
+			writeJson(fixture.files.match, [match(absent), match(absent)]);
+			assert.equal((await inspect()).state, 'failed');
+			assert.ok(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).every(row => !row.fileMissing));
+			writeJson(fixture.files.match, [match(absent)]);
+			const writeFailure = t.mock.method(reservationStore, 'writeArrayAtomic', () => { throw new Error('write failed'); });
+			assert.equal((await inspect()).state, 'failed');
+			writeFailure.mock.restore();
+			assert.equal(fs.readFileSync(fixture.files.match, 'utf8'), originalMatch);
+		} finally {
+			fixture.close();
+		}
+	}
+	// Write and sync failures leave cleanup and file maintenance recoverable by the next run.
+	{
+		const fixture = createFixture();
+		const originalWrite = reservationStore.writeArrayAtomic;
+		try {
+			const plan = createPlan(fixture);
+			const before = Object.fromEntries(['recorded', 'reserves2', 'match']
+				.map(name => [name, fs.readFileSync(fixture.files[name], 'utf8')]));
+			let writes = 0;
+			reservationStore.writeArrayAtomic = function (file, value) {
+				writes++;
+				for (const name of ['recording', 'reserves']) {
+					assert.throws(() => reservationStore.withLock(fixture.files[name], () => {}, { timeoutMs: 0 }),
+						{ code: 'RESERVATION_LOCK_TIMEOUT' });
+				}
+				if (writes === 2) throw new Error('fixture write failure');
+				return originalWrite(file, value);
+			};
+			await assert.rejects(cleaner.applyPlan(fixture.root, plan), /fixture write failure/);
+			Object.entries(before).forEach(([name, value]) => {
+				assert.deepStrictEqual(JSON.parse(fs.readFileSync(fixture.files[name], 'utf8')), JSON.parse(value));
+			});
+			assert.strictEqual(fs.existsSync(path.join(fixture.data, 'ledger-cleaner-backups')), false);
+			const folders = require('../lib/recorded-folder-maintenance');
+			fs.mkdirSync(path.join(fixture.recordings, 'normal'));
+			reservationStore.writeArrayAtomic = function (file, value) {
+				if (file === fixture.files.recorded) throw new Error('fixture folder write failure');
+				return originalWrite(file, value);
+			};
+			const interrupted = await folders.run(fixture.root, { entries: [] });
+			assert.strictEqual(interrupted.results.find(row => row.id === 'normal').status, 'recovery');
+			assert.strictEqual(folders.pendingId(fixture.root), 'normal');
+			assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'))[0].recorded, fixture.paths.normal);
+			assert.strictEqual(fs.existsSync(fixture.paths.normal), true);
+			reservationStore.writeArrayAtomic = originalWrite;
+			const resumed = await folders.run(fixture.root, { entries: [] });
+			assert.strictEqual(resumed.results.find(row => row.id === 'normal').status, 'complete');
+			assert.strictEqual(resumed.results.find(row => row.id === 'normal').action, 'move');
+			assert.strictEqual(folders.pendingId(fixture.root), null);
+			assert.strictEqual(fs.existsSync(fixture.paths.normal), false);
+			assert.strictEqual(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'))[0].recorded, path.join(fixture.recordings, 'normal', 'normal.m2ts'));
+
+			const moved = reservationStore.readArray(fixture.files.recorded)[0];
+			const source = moved.recorded, directory = path.dirname(source);
+			const destination = path.join(directory, 'renamed.m2ts');
+			const legacy = { recordingResult: { id: moved.id }, reserve: { channel: moved.channel, start: moved.start, seconds: moved.seconds } };
+			writeJson(fixture.files.match, [legacy]);
+			writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: 'renamed' });
+			const entries = [{ id: moved.id, key: cleaner.canonicalKey(moved), episodes: [{ number: 1 }] }];
+			const preview = await folders.evaluateRename(fixture.root, entries);
+			assert.strictEqual(preview.results[0].status, 'ready');
+			const matchWrites = t.mock.method(reservationStore, 'writeArrayAtomic');
+			const { dev, ino } = fs.statSync(directory);
+			const sync = fs.fsyncSync;
+			let failAfterLink = true;
+			const failSync = t.mock.method(fs, 'fsyncSync', fd => {
+				const stat = fs.fstatSync(fd);
+				if (stat.dev === dev && stat.ino === ino && fs.existsSync(destination) &&
+				    (failAfterLink || !fs.existsSync(source))) throw new Error('fixture directory sync failure');
+				return sync(fd);
+			});
+			try {
+				assert.strictEqual((await folders.applyRename(fixture.root, preview)).results[0].status, 'recovery');
+				await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+				assert.strictEqual(fs.existsSync(source), true);
+				failAfterLink = false;
+				await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+				assert.strictEqual(fs.existsSync(source), false);
+				await assert.rejects(folders.run(fixture.root, null), /directory sync failure/);
+				assert.strictEqual(folders.pendingId(fixture.root), moved.id);
+			} finally { failSync.mock.restore(); }
+			assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
+			assert.strictEqual(folders.pendingId(fixture.root), null);
+			assert.strictEqual(reservationStore.readArray(fixture.files.recorded)[0].recorded, destination);
+			assert.strictEqual(fs.readFileSync(destination, 'utf8'), 'fixture');
+			assert.deepStrictEqual(reservationStore.readArray(fixture.files.match), [legacy]);
+			assert.ok(matchWrites.mock.calls.every(call => call.arguments[0] !== fixture.files.match));
+			matchWrites.mock.restore();
+
+			const oldMatch = { recorded: destination, recording: { recordedId: moved.id },
+				reserve: { ...legacy.reserve, channel: { id: 'other-channel' } } };
+			writeJson(fixture.files.match, [oldMatch]);
+			writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, seriesRenameFormat: '<id>' });
+			const legacyPreview = await folders.evaluateRename(fixture.root, entries);
+			assert.strictEqual(legacyPreview.results[0].status, 'ready');
+			const unlink = fs.unlinkSync;
+			const failUnlink = t.mock.method(fs, 'unlinkSync', filename => {
+				if (filename === destination) throw new Error('fixture unlink failure');
+				return unlink(filename);
+			});
+			try {
+				assert.strictEqual((await folders.applyRename(fixture.root, legacyPreview)).results[0].status, 'recovery');
+			} finally { failUnlink.mock.restore(); }
+			const [saved] = reservationStore.readArray(fixture.files.match);
+			assert.strictEqual(saved.recorded, undefined);
+			writeJson(fixture.files.match, [saved, saved]);
+			await assert.rejects(folders.run(fixture.root, null), /一意/);
+			assert.strictEqual(fs.existsSync(destination), true);
+			writeJson(fixture.files.match, [saved]);
+			assert.strictEqual((await folders.run(fixture.root, null)).results[0].status, 'complete');
+			assert.strictEqual(folders.pendingId(fixture.root), null);
+			assert.strictEqual(fs.readFileSync(source, 'utf8'), 'fixture');
+		} finally {
+			reservationStore.writeArrayAtomic = originalWrite;
+			fixture.close();
+		}
 	}
 });
 

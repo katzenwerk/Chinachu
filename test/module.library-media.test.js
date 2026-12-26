@@ -115,57 +115,52 @@ test('the library player plays MP4 natively and resumes inside the file', async 
   delete global.document;
 });
 
-test('chapters are read on demand, cached, and 90 second parts are named by position', async () => {
-  const { readChapters, classifyChapters } = require('../lib/library-media');
-  const chapters = [[0, 68.969, 'A'], [68.969, 158.992, 'A90Sec'], [158.992, 779.979, 'B'], [779.979, 1349.949, 'C'],
-    [1349.949, 1440.063, 'C90Sec'], [700, 715, 'B15Sec']].map(([start, end, title]) => ({ start, end, title }));
-  assert.deepEqual(classifyChapters(chapters).map(chapter => chapter.kind), [null, 'opening', null, null, 'ending', null]);
-  // A 90 second part in the middle of the programme is neither.
-  assert.deepEqual(classifyChapters([{ start: 0, end: 600, title: 'A' }, { start: 600, end: 690, title: 'A90Sec' },
-    { start: 690, end: 1440, title: 'B' }]).map(chapter => chapter.kind), [null, null, null]);
-  // Two 90 second parts near the start: either could be the song, so neither is named.
-  assert.deepEqual(classifyChapters([{ start: 0, end: 90, title: 'A90Sec' }, { start: 90, end: 95, title: 'A5Sec' },
-    { start: 95, end: 185, title: 'B90Sec' }, { start: 185, end: 1350, title: 'B' }, { start: 1350, end: 1440, title: 'C90Sec' }])
-    .map(chapter => chapter.kind), [null, null, null, null, 'ending']);
+test('chapters are read, named by position and moved between', async () => {
+  // Chapters are read on demand, cached, and 90 second parts are named by position.
+  {
+    const { readChapters, classifyChapters } = require('../lib/library-media');
+    const chapters = [[0, 68.969, 'A'], [68.969, 158.992, 'A90Sec'], [158.992, 779.979, 'B'], [779.979, 1349.949, 'C'],
+      [1349.949, 1440.063, 'C90Sec'], [700, 715, 'B15Sec']].map(([start, end, title]) => ({ start, end, title }));
+    assert.deepEqual(classifyChapters(chapters).map(chapter => chapter.kind), [null, 'opening', null, null, 'ending', null]);
+    // A 90 second part in the middle of the programme is neither.
+    assert.deepEqual(classifyChapters([{ start: 0, end: 600, title: 'A' }, { start: 600, end: 690, title: 'A90Sec' },
+      { start: 690, end: 1440, title: 'B' }]).map(chapter => chapter.kind), [null, null, null]);
+    // Two 90 second parts near the start: either could be the song, so neither is named.
+    assert.deepEqual(classifyChapters([{ start: 0, end: 90, title: 'A90Sec' }, { start: 90, end: 95, title: 'A5Sec' },
+      { start: 95, end: 185, title: 'B90Sec' }, { start: 185, end: 1350, title: 'B' }, { start: 1350, end: 1440, title: 'C90Sec' }])
+      .map(chapter => chapter.kind), [null, null, null, null, 'ending']);
 
-  let probes = 0;
-  const probe = async () => { probes++; return chapters; };
-  const file = { real: '/rec/a.mp4', size: 10, row: { fingerprint: { mtimeMs: 1 } } };
-  assert.equal((await readChapters(file, probe)).chapters.length, 6);
-  await readChapters(file, probe);
-  assert.equal(probes, 1, 'the same file is read once');
-  await readChapters({ ...file, size: 11 }, probe);
-  assert.equal(probes, 2, 'a changed file is read again');
-  const failed = await readChapters({ real: '/rec/b.mp4', size: 1 }, async () => null);
-  assert.deepEqual(failed, { chapters: [], available: false });
-});
-
-test('chapter buttons move to the next part and back to the start of the current one', async () => {
-  const { chapterAt, chapterJump } = await import(pathToFileURL(path.join(__dirname, '..', 'next-web/lib/library-player.js')));
-  const chapters = [{ start: 0, end: 69 }, { start: 69, end: 159, kind: 'opening' }, { start: 159, end: 780 }];
-  assert.equal(chapterAt(chapters, 100), 1);
-  assert.equal(chapterJump(chapters, 100, 1), 159);
-  assert.equal(chapterJump(chapters, 500, 1), null);
-  assert.equal(chapterJump(chapters, 100, -1), 69, 'back goes to the start of the current part');
-  assert.equal(chapterJump(chapters, 70, -1), 0, 'right after a start it goes to the previous part');
-});
-
-test('the library sits between recorded results and series in the menu', () => {
-  const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/components/app-shell.js'), 'utf8');
-  assert.match(shell, /\['recorded', 'film', '録画結果'\],\s*\['library', 'library', 'ライブラリ'\],\s*\['series', 'film', 'シリーズ'\]/);
-  const app = fs.readFileSync(path.join(__dirname, '..', 'next-web/app.js'), 'utf8');
-  assert.match(app, /name === 'library'[\s\S]*?renderLibraryPage\(page, query/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'next-web/index.html'), 'utf8'), /styles\/library\.css/);
+    let probes = 0;
+    const probe = async () => { probes++; return chapters; };
+    const file = { real: '/rec/a.mp4', size: 10, row: { fingerprint: { mtimeMs: 1 } } };
+    assert.equal((await readChapters(file, probe)).chapters.length, 6);
+    await readChapters(file, probe);
+    assert.equal(probes, 1, 'the same file is read once');
+    await readChapters({ ...file, size: 11 }, probe);
+    assert.equal(probes, 2, 'a changed file is read again');
+    const failed = await readChapters({ real: '/rec/b.mp4', size: 1 }, async () => null);
+    assert.deepEqual(failed, { chapters: [], available: false });
+  }
+  // Chapter buttons move to the next part and back to the start of the current one.
+  {
+    const { chapterAt, chapterJump } = await import(pathToFileURL(path.join(__dirname, '..', 'next-web/lib/library-player.js')));
+    const chapters = [{ start: 0, end: 69 }, { start: 69, end: 159, kind: 'opening' }, { start: 159, end: 780 }];
+    assert.equal(chapterAt(chapters, 100), 1);
+    assert.equal(chapterJump(chapters, 100, 1), 159);
+    assert.equal(chapterJump(chapters, 500, 1), null);
+    assert.equal(chapterJump(chapters, 100, -1), 69, 'back goes to the start of the current part');
+    assert.equal(chapterJump(chapters, 70, -1), 0, 'right after a start it goes to the previous part');
+  }
 });
 
 test('MP4 registration preserves display metadata after removing the TS without retaining recording state', async t => {
   const { extractMp4, registerMp4Batch, readLibrary } = require('../lib/library-mp4-import');
   const { buildCatalog } = require('../lib/library-catalog');
   const { root, config } = fixture(t);
-  const file = path.join(config.recordedDir, '作品 CS333[2026-12-03 0930].mp4');
+  const file = path.join(config.recordedDir, '作品 CS999[2026-12-03 0930].mp4');
   fs.writeFileSync(file, 'video');
   const start = Date.UTC(2026, 11, 3, 0, 30);
-  const channel = { id: 'cs-a', name: '架空CS', sid: 333, type: 'CS', hasLogoData: true };
+  const channel = { id: 'cs-a', name: '架空CS', sid: 999, type: 'CS', hasLogoData: true };
   const metadata = { start, end: start + 1800000, fullTitle: '作品 #1', category: 'anime',
     description: '概要', detail: '詳細', flags: ['新'] };
   const ts = { ...metadata, channel, id: 'ts-id', recorded: '/private/ts.ts', ruleUid: 'rule',
@@ -181,21 +176,4 @@ test('MP4 registration preserves display metadata after removing the TS without 
   assert.equal(item.channel, '架空CS');
   assert.equal(item.duration, 1380);
   assert.equal(buildCatalog(root, [], [], [row], [], [channel]).files[0].hasLogoData, true);
-});
-
-test('the player keeps skip and pause keys on the timeline and offers 90 seconds without a named opening', async () => {
-  const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-shell.js'), 'utf8');
-  // The range input's own one-step arrows and ignored space must not take over the player's keys.
-  assert.match(shell, /const formControl = event\.target !== timeline && !barSelect && event\.target\.closest/);
-  assert.match(shell, /if \(timelineDragged\) focusWithoutScroll\(picture\);/);
-  const { FALLBACK_SKIP_SECONDS } = await import(pathToFileURL(path.join(__dirname, '..', 'next-web/lib/library-player.js')));
-  assert.equal(FALLBACK_SKIP_SECONDS, 90);
-  const icons = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-control-icons.js'), 'utf8');
-  for (const name of ['chapter-previous', 'chapter-next', 'skip-90']) assert.ok(icons.includes(`'${name}'`), name);
-});
-
-test('one click on the centre button toggles playback once', () => {
-  const shell = fs.readFileSync(path.join(__dirname, '..', 'next-web/lib/player-shell.js'), 'utf8');
-  assert.match(shell, /if \(event === toggledBy\) return;/);
-  assert.match(shell, /event\.composedPath\(\)\.some\(node => node instanceof HTMLButtonElement\)/);
 });

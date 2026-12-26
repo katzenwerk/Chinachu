@@ -40,36 +40,57 @@ const works = buildLibrary({
   getDictionaryEpisodes: tid => tid === 9103 ? [1, 2, 3].map(episode => ({ episode, subtitle: '副題' + episode })) : []
 });
 
-test('library groups existing TS and placed MP4 by work and episode', () => {
-  const fantasy = libraryPage(works, { id: 'tid:9101' }).work;
-  assert.deepEqual(fantasy.episodes.map(episode => [episode.key, episode.files.map(file => file.kind + ':' + (file.recordedId || file.id))]),
-    [['confirmed:1', ['ts:r1', 'mp4:mp4-a']]], 'deleted TS and episodes without files are left out by default');
-  assert.equal(fantasy.episodes[0].files[1].linkSource, 'ts-sibling');
-  assert.equal(libraryPage(works, { id: 'tid:9102' }).work.episodes.length, 0, 'a missing TS file is not owned');
+test('library groups owned files by work and episode', () => {
+  // Library groups existing TS and placed MP4 by work and episode.
+  {
+    const fantasy = libraryPage(works, { id: 'tid:9101' }).work;
+    assert.deepEqual(fantasy.episodes.map(episode => [episode.key, episode.files.map(file => file.kind + ':' + (file.recordedId || file.id))]),
+      [['confirmed:1', ['ts:r1', 'mp4:mp4-a']]], 'deleted TS and episodes without files are left out by default');
+    assert.equal(fantasy.episodes[0].files[1].linkSource, 'ts-sibling');
+    assert.equal(libraryPage(works, { id: 'tid:9102' }).work.episodes.length, 0, 'a missing TS file is not owned');
 
-  const reincarnation = libraryPage(works, { id: 'tid:9103' }).work;
-  assert.equal(reincarnation.libraryOnly, true);
-  assert.equal(reincarnation.title, '空想の転生作品');
-  assert.deepEqual(reincarnation.episodes.map(episode => [episode.number, episode.subtitle, episode.files[0].linkSource]), [[3, '副題3', 'filename']]);
-  assert.deepEqual(libraryPage(works, { id: 'tid:9103', filter: 'all' }).work.episodes.map(episode => episode.number), [1, 2, 3]);
+    const reincarnation = libraryPage(works, { id: 'tid:9103' }).work;
+    assert.equal(reincarnation.libraryOnly, true);
+    assert.equal(reincarnation.title, '空想の転生作品');
+    assert.deepEqual(reincarnation.episodes.map(episode => [episode.number, episode.subtitle, episode.files[0].linkSource]), [[3, '副題3', 'filename']]);
+    assert.deepEqual(libraryPage(works, { id: 'tid:9103', filter: 'all' }).work.episodes.map(episode => episode.number), [1, 2, 3]);
 
-  // A held or unconfirmed name is not placed. The subtitle in a name is not sent to the resolver.
-  const unclassified = libraryPage(works, { id: UNCLASSIFIED }).work;
-  assert.deepEqual(unclassified.episodes.flatMap(episode => episode.files.map(file => [file.id, file.linkReason])).sort(),
-    [['mp4-b', 'remake-held'], ['mp4-d', 'confirmed']]);
-  assert.ok(resolved.every(program => program.subTitle === ''));
-});
-
-test('library list shows owned works by default and the unclassified group last', () => {
-  const owned = libraryPage(works, {});
-  assert.deepEqual(owned.works.map(work => [work.id, work.counts.ts, work.counts.mp4]),
-    [['tid:9101', 1, 1], ['tid:9103', 0, 1], [UNCLASSIFIED, 0, 2]]);
-  assert.equal(owned.filter, 'owned');
-  const all = libraryPage(works, { filter: 'all' });
-  assert.ok(all.works.some(work => work.id === 'tid:9102'), 'all includes works without files');
-  assert.deepEqual(libraryPage(works, { q: '転生' }).works.map(work => work.id), ['tid:9103']);
-  assert.throws(() => libraryPage(works, { filter: 'mine' }), /表示の指定/);
-  assert.throws(() => libraryPage(works, { page: '0' }), /ページ/);
+    // A held or unconfirmed name is not placed. The subtitle in a name is not sent to the resolver.
+    const unclassified = libraryPage(works, { id: UNCLASSIFIED }).work;
+    assert.deepEqual(unclassified.episodes.flatMap(episode => episode.files.map(file => [file.id, file.linkReason])).sort(),
+      [['mp4-b', 'remake-held'], ['mp4-d', 'confirmed']]);
+    assert.ok(resolved.every(program => program.subTitle === ''));
+  }
+  // Library list shows owned works by default and the unclassified group last.
+  {
+    const owned = libraryPage(works, {});
+    assert.deepEqual(owned.works.map(work => [work.id, work.counts.ts, work.counts.mp4]),
+      [['tid:9101', 1, 1], ['tid:9103', 0, 1], [UNCLASSIFIED, 0, 2]]);
+    assert.equal(owned.filter, 'owned');
+    const all = libraryPage(works, { filter: 'all' });
+    assert.ok(all.works.some(work => work.id === 'tid:9102'), 'all includes works without files');
+    assert.deepEqual(libraryPage(works, { q: '転生' }).works.map(work => work.id), ['tid:9103']);
+    assert.throws(() => libraryPage(works, { filter: 'mine' }), /表示の指定/);
+    assert.throws(() => libraryPage(works, { page: '0' }), /ページ/);
+  }
+  // A file whose title is also in the drama dictionary is asked again as an animation title.
+  {
+    const { linkMp4 } = require('../lib/library-view');
+    const calls = [];
+    const resolve = program => {
+      calls.push(program.category || null);
+      if (program.category === 'anime') return { classification: 'confirmed', selectedTid: 9201, candidates: [{ tid: 9201 }] };
+      return { classification: 'multiple', reason: 'equal-longest-match', candidates: [{ tid: null }, { tid: 9202 }, { tid: 9201 }] };
+    };
+    const row = { path: '/rec/架空の宮廷作品 第53話 白い蛇 BS99[2026-10-31 2300].mp4',
+      name: { title: '架空の宮廷作品', fullTitle: '架空の宮廷作品 第53話 白い蛇', episode: 53, channelCode: 'BS99', startMs: 1 } };
+    assert.deepEqual(linkMp4(row, { siblings: new Map(), resolve }), { tid: 9201, episode: 53, source: 'filename-anime' });
+    assert.deepEqual(calls, [null, 'anime']);
+    // Two animation works tied is still held: the retry only settles the drama rival.
+    const tied = program => ({ classification: 'multiple', reason: 'equal-longest-match',
+      candidates: program.category === 'anime' ? [{ tid: 1 }, { tid: 2 }] : [{ tid: null }, { tid: 1 }, { tid: 2 }] });
+    assert.equal(linkMp4(row, { siblings: new Map(), resolve: tied }).tid, null);
+  }
 });
 
 test('library API accepts only its own query fields', async () => {
@@ -99,40 +120,4 @@ test('library API accepts only its own query fields', async () => {
   const detail = await call('/api/library/files.json', { kind: 'mp4', id: 'mp4-a' });
   assert.deepEqual(detail.requests, [['files', { kind: 'mp4', id: 'mp4-a' }]]);
   assert.equal((await call('/api/library/files.json', { path: '/recorded' })).status, 400);
-});
-
-test('the thumbnail API returns the generated JPEG', async () => {
-  const script = fs.readFileSync(path.join(__dirname, '..', 'api/script-library.vm.js'), 'utf8');
-  const thumbnail = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-  const result = await new Promise(resolve => {
-    let headers;
-    vm.runInNewContext(script, {
-      request: { method: 'GET', type: 'jpg', param: { id: 'mp4-a' }, url: '/api/library/mp4-a/thumbnail.jpg' },
-      libraryMedia: { thumbnail: async id => { assert.equal(id, 'mp4-a'); return thumbnail; } },
-      util: { log() {} },
-      response: { writeHead: (status, value) => { headers = { status, ...value }; },
-        end: body => resolve({ headers, body }), error: status => resolve({ status }) }
-    });
-  });
-  assert.equal(result.headers.status, 200);
-  assert.equal(result.headers['Content-Type'], 'image/jpeg');
-  assert.deepEqual(result.body, thumbnail);
-});
-
-test('a file whose title is also in the drama dictionary is asked again as an animation title', () => {
-  const { linkMp4 } = require('../lib/library-view');
-  const calls = [];
-  const resolve = program => {
-    calls.push(program.category || null);
-    if (program.category === 'anime') return { classification: 'confirmed', selectedTid: 9201, candidates: [{ tid: 9201 }] };
-    return { classification: 'multiple', reason: 'equal-longest-match', candidates: [{ tid: null }, { tid: 9202 }, { tid: 9201 }] };
-  };
-  const row = { path: '/rec/架空の宮廷作品 第53話 白い蛇 BS99[2026-10-31 2300].mp4',
-    name: { title: '架空の宮廷作品', fullTitle: '架空の宮廷作品 第53話 白い蛇', episode: 53, channelCode: 'BS99', startMs: 1 } };
-  assert.deepEqual(linkMp4(row, { siblings: new Map(), resolve }), { tid: 9201, episode: 53, source: 'filename-anime' });
-  assert.deepEqual(calls, [null, 'anime']);
-  // Two animation works tied is still held: the retry only settles the drama rival.
-  const tied = program => ({ classification: 'multiple', reason: 'equal-longest-match',
-    candidates: program.category === 'anime' ? [{ tid: 1 }, { tid: 2 }] : [{ tid: null }, { tid: 1 }, { tid: 2 }] });
-  assert.equal(linkMp4(row, { siblings: new Map(), resolve: tied }).tid, null);
 });

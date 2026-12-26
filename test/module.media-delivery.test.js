@@ -75,39 +75,63 @@ async function send(manager, filename, range, method = 'GET') {
 	return { status, headers, body: Buffer.concat(chunks) };
 }
 
-it('creates isolated fMP4 HLS sessions, restricts assets, and cleans up explicitly or after failure', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-live-'));
-	const { manager, calls, children } = fakeEnvironment(root);
-	try {
-		const first = await manager.createLiveSession('gr011');
-		const second = await manager.createLiveSession('gr011');
-		assert.match(first.id, /^[a-f0-9]{48}$/);
-		assert.notEqual(first.id, second.id);
-		const args = calls.spawns[0];
-		assert.deepEqual(args.slice(args.indexOf('-hls_time'), args.indexOf('-hls_time') + 2), ['-hls_time', '2']);
-		assert.equal(args[args.indexOf('-hls_list_size') + 1], '6');
-		assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
-		assert.match(args[args.indexOf('-hls_flags') + 1], /delete_segments/);
-		assert.match(args[args.indexOf('-hls_flags') + 1], /independent_segments/);
-		assert.equal(manager.getLiveAsset('gr011', first.id, 'index.m3u8').size > 0, true);
-		assert.equal(manager.getLiveAsset('gr011', first.id, 'init.mp4').size, 4);
-		assert.equal(manager.getLiveAsset('other', first.id, 'index.m3u8'), null);
-		assert.equal(manager.getLiveAsset('gr011', first.id, '../index.m3u8'), null);
-		assert.equal(manager.getLiveAsset('gr011', first.id, 'secret.txt'), null);
-		const firstDirectory = path.join(root, 'live', first.id);
-		assert.equal(manager.stopLiveSession(first.id, 'test close'), true);
-		assert.equal(fs.existsSync(firstDirectory), false);
-		assert.equal(calls.kills.includes('SIGTERM'), true);
+it('creates isolated live HLS sessions of either segment type and cleans up', async () => {
+	// Creates isolated fMP4 HLS sessions, restricts assets, and cleans up explicitly or after failure.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-live-'));
+		const { manager, calls, children } = fakeEnvironment(root);
+		try {
+			const first = await manager.createLiveSession('gr011');
+			const second = await manager.createLiveSession('gr011');
+			assert.match(first.id, /^[a-f0-9]{48}$/);
+			assert.notEqual(first.id, second.id);
+			const args = calls.spawns[0];
+			assert.deepEqual(args.slice(args.indexOf('-hls_time'), args.indexOf('-hls_time') + 2), ['-hls_time', '2']);
+			assert.equal(args[args.indexOf('-hls_list_size') + 1], '6');
+			assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
+			assert.match(args[args.indexOf('-hls_flags') + 1], /delete_segments/);
+			assert.match(args[args.indexOf('-hls_flags') + 1], /independent_segments/);
+			assert.equal(manager.getLiveAsset('gr011', first.id, 'index.m3u8').size > 0, true);
+			assert.equal(manager.getLiveAsset('gr011', first.id, 'init.mp4').size, 4);
+			assert.equal(manager.getLiveAsset('other', first.id, 'index.m3u8'), null);
+			assert.equal(manager.getLiveAsset('gr011', first.id, '../index.m3u8'), null);
+			assert.equal(manager.getLiveAsset('gr011', first.id, 'secret.txt'), null);
+			const firstDirectory = path.join(root, 'live', first.id);
+			assert.equal(manager.stopLiveSession(first.id, 'test close'), true);
+			assert.equal(fs.existsSync(firstDirectory), false);
+			assert.equal(calls.kills.includes('SIGTERM'), true);
 
-		const secondDirectory = path.join(root, 'live', second.id);
-		children[1].exitCode = 1;
-		children[1].emit('exit', 1, null);
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(fs.existsSync(secondDirectory), false, 'abnormal FFmpeg exit removes the session directory');
-		await assert.rejects(manager.createLiveSession('../bad'));
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+			const secondDirectory = path.join(root, 'live', second.id);
+			children[1].exitCode = 1;
+			children[1].emit('exit', 1, null);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.equal(fs.existsSync(secondDirectory), false, 'abnormal FFmpeg exit removes the session directory');
+			await assert.rejects(manager.createLiveSession('../bad'));
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	}
+	// Creates MPEG-TS HLS sessions on request and rejects unknown segment types.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-ts-hls-'));
+		const source = path.join(root, 'source.m2ts');
+		fs.writeFileSync(source, Buffer.from('source-ts'));
+		const { manager, calls } = fakeEnvironment(path.join(root, 'cache'));
+		try {
+			const session = await manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'mpegts' });
+			const args = calls.spawns[0];
+			assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'mpegts');
+			assert.equal(args.includes('-hls_fmp4_init_filename'), false);
+			assert.match(args[args.indexOf('-hls_segment_filename') + 1], /segment%06d\.ts$/);
+			assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'segment000002.ts').size, 7);
+			assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
+			await assert.rejects(manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'webm' }), /segment type/);
+			await assert.rejects(manager.createLiveSession('gr011', { segmentType: 'webm' }), /segment type/);
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
 });
 
@@ -159,89 +183,71 @@ it('builds a reusable faststart recording and serves exact HEAD and single byte 
 	}
 });
 
-it('creates MPEG-TS HLS sessions on request and rejects unknown segment types', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-ts-hls-'));
-	const source = path.join(root, 'source.m2ts');
-	fs.writeFileSync(source, Buffer.from('source-ts'));
-	const { manager, calls } = fakeEnvironment(path.join(root, 'cache'));
-	try {
-		const session = await manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'mpegts' });
-		const args = calls.spawns[0];
-		assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'mpegts');
-		assert.equal(args.includes('-hls_fmp4_init_filename'), false);
-		assert.match(args[args.indexOf('-hls_segment_filename') + 1], /segment%06d\.ts$/);
-		assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'segment000002.ts').size, 7);
-		assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
-		await assert.rejects(manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'webm' }), /segment type/);
-		await assert.rejects(manager.createLiveSession('gr011', { segmentType: 'webm' }), /segment type/);
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+it('creates recorded HLS sessions and ends the conversion with its last client', async () => {
+	// Creates progressive recorded fMP4 HLS sessions and cleans them up without changing live HLS.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-recorded-hls-'));
+		const source = path.join(root, 'source.m2ts');
+		fs.writeFileSync(source, Buffer.from('source-ts'));
+		const { manager, calls, children } = fakeEnvironment(path.join(root, 'cache'));
+		try {
+			const session = await manager.createRecordedHlsSession('recorded-id', source);
+			assert.match(session.id, /^[a-f0-9]{48}$/);
+			const args = calls.spawns[0];
+			assert.equal(args.includes('-re'), false, 'recorded HLS converts without realtime input throttling');
+			assert.equal(args[args.indexOf('-hls_time') + 1], '2');
+			assert.equal(args[args.indexOf('-hls_list_size') + 1], '0');
+			assert.equal(args[args.indexOf('-hls_playlist_type') + 1], 'event');
+			assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
+			assert.match(args[args.indexOf('-hls_flags') + 1], /independent_segments/);
+			assert.doesNotMatch(args[args.indexOf('-hls_flags') + 1], /delete_segments/);
+			assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'index.m3u8').size > 0, true);
+			assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'init.mp4').size, 4);
+			assert.equal(manager.getRecordedHlsAsset('other', session.id, 'index.m3u8'), null);
+			assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, '../index.m3u8'), null);
+			const directory = path.join(root, 'cache', 'recorded-hls', session.id);
+			assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
+			assert.equal(fs.existsSync(directory), false);
+			assert.equal(calls.kills.includes('SIGTERM'), true);
+
+			const failed = await manager.createRecordedHlsSession('recorded-id', source);
+			const failedDirectory = path.join(root, 'cache', 'recorded-hls', failed.id);
+			children[1].exitCode = 1;
+			children[1].emit('exit', 1, null);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.equal(fs.existsSync(failedDirectory), false, 'abnormal FFmpeg exit removes recorded HLS assets');
+
+			const completed = await manager.createRecordedHlsSession('recorded-id', source);
+			const completedDirectory = path.join(root, 'cache', 'recorded-hls', completed.id);
+			children[2].exitCode = 0;
+			children[2].emit('exit', 0, null);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.equal(fs.existsSync(completedDirectory), true, 'normal FFmpeg completion keeps HLS assets available');
+			assert.equal(manager.getRecordedHlsAsset('recorded-id', completed.id, 'segment000000.m4s').size, 7);
+			assert.equal(manager.stopRecordedHlsSession('recorded-id', completed.id, 'playback ended'), true);
+			assert.equal(fs.existsSync(completedDirectory), false);
+			await assert.rejects(manager.createRecordedHlsSession('../bad', source));
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
-});
-
-it('creates progressive recorded fMP4 HLS sessions and cleans them up without changing live HLS', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-recorded-hls-'));
-	const source = path.join(root, 'source.m2ts');
-	fs.writeFileSync(source, Buffer.from('source-ts'));
-	const { manager, calls, children } = fakeEnvironment(path.join(root, 'cache'));
-	try {
-		const session = await manager.createRecordedHlsSession('recorded-id', source);
-		assert.match(session.id, /^[a-f0-9]{48}$/);
-		const args = calls.spawns[0];
-		assert.equal(args.includes('-re'), false, 'recorded HLS converts without realtime input throttling');
-		assert.equal(args[args.indexOf('-hls_time') + 1], '2');
-		assert.equal(args[args.indexOf('-hls_list_size') + 1], '0');
-		assert.equal(args[args.indexOf('-hls_playlist_type') + 1], 'event');
-		assert.equal(args[args.indexOf('-hls_segment_type') + 1], 'fmp4');
-		assert.match(args[args.indexOf('-hls_flags') + 1], /independent_segments/);
-		assert.doesNotMatch(args[args.indexOf('-hls_flags') + 1], /delete_segments/);
-		assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'index.m3u8').size > 0, true);
-		assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, 'init.mp4').size, 4);
-		assert.equal(manager.getRecordedHlsAsset('other', session.id, 'index.m3u8'), null);
-		assert.equal(manager.getRecordedHlsAsset('recorded-id', session.id, '../index.m3u8'), null);
-		const directory = path.join(root, 'cache', 'recorded-hls', session.id);
-		assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
-		assert.equal(fs.existsSync(directory), false);
-		assert.equal(calls.kills.includes('SIGTERM'), true);
-
-		const failed = await manager.createRecordedHlsSession('recorded-id', source);
-		const failedDirectory = path.join(root, 'cache', 'recorded-hls', failed.id);
-		children[1].exitCode = 1;
-		children[1].emit('exit', 1, null);
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(fs.existsSync(failedDirectory), false, 'abnormal FFmpeg exit removes recorded HLS assets');
-
-		const completed = await manager.createRecordedHlsSession('recorded-id', source);
-		const completedDirectory = path.join(root, 'cache', 'recorded-hls', completed.id);
-		children[2].exitCode = 0;
-		children[2].emit('exit', 0, null);
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(fs.existsSync(completedDirectory), true, 'normal FFmpeg completion keeps HLS assets available');
-		assert.equal(manager.getRecordedHlsAsset('recorded-id', completed.id, 'segment000000.m4s').size, 7);
-		assert.equal(manager.stopRecordedHlsSession('recorded-id', completed.id, 'playback ended'), true);
-		assert.equal(fs.existsSync(completedDirectory), false);
-		await assert.rejects(manager.createRecordedHlsSession('../bad', source));
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
-	}
-});
-
-it('terminates an unfinished recorded conversion when its last client disconnects', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-disconnect-'));
-	const source = path.join(root, 'source.m2ts');
-	fs.writeFileSync(source, Buffer.from('source-ts'));
-	const { manager, calls } = fakeEnvironment(path.join(root, 'cache'), { recordedCompletes: false });
-	try {
-		const handle = manager.acquireRecorded(source);
-		handle.promise.catch(() => {});
-		handle.release();
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(calls.kills[0], 'SIGTERM');
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+	// Terminates an unfinished recorded conversion when its last client disconnects.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-disconnect-'));
+		const source = path.join(root, 'source.m2ts');
+		fs.writeFileSync(source, Buffer.from('source-ts'));
+		const { manager, calls } = fakeEnvironment(path.join(root, 'cache'), { recordedCompletes: false });
+		try {
+			const handle = manager.acquireRecorded(source);
+			handle.promise.catch(() => {});
+			handle.release();
+			await new Promise(resolve => setImmediate(resolve));
+			assert.equal(calls.kills[0], 'SIGTERM');
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
 });
 
@@ -258,92 +264,95 @@ it('rejects a symlink as the temporary media root', () => {
 	}
 });
 
-it('serves finished recordings as a VOD playlist and converts a far segment on request', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-vod-'));
-	const source = path.join(root, 'source.m2ts');
-	fs.writeFileSync(source, Buffer.from('source-ts'));
-	const old = new Date(Date.now() - 120000);
-	fs.utimesSync(source, old, old);
-	const { manager, calls } = fakeEnvironment(path.join(root, 'cache'), { probeDuration: async () => 61.5 });
-	try {
-		const session = await manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'mpegts' });
-		const playlist = fs.readFileSync(manager.getRecordedHlsAsset('recorded-id', session.id, 'index.m3u8').path, 'utf8');
-		assert.match(playlist, /#EXT-X-PLAYLIST-TYPE:VOD/);
-		assert.match(playlist, /#EXT-X-ENDLIST\n$/);
-		assert.equal((playlist.match(/^segment\d{6}\.ts$/gm) || []).length, 31);
-		assert.match(playlist, /#EXTINF:1\.500000,\nsegment000030\.ts/);
-		const first = calls.spawns[0];
-		assert.equal(first[first.indexOf('-ss') + 1], '0');
-		assert.equal(first.at(-1).endsWith('ffmpeg.m3u8'), true);
+it('plays finished and growing recordings as a seekable playlist', async () => {
+	// Serves finished recordings as a VOD playlist and converts a far segment on request.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-vod-'));
+		const source = path.join(root, 'source.m2ts');
+		fs.writeFileSync(source, Buffer.from('source-ts'));
+		const old = new Date(Date.now() - 120000);
+		fs.utimesSync(source, old, old);
+		const { manager, calls } = fakeEnvironment(path.join(root, 'cache'), { probeDuration: async () => 61.5 });
+		try {
+			const session = await manager.createRecordedHlsSession('recorded-id', source, { segmentType: 'mpegts' });
+			const playlist = fs.readFileSync(manager.getRecordedHlsAsset('recorded-id', session.id, 'index.m3u8').path, 'utf8');
+			assert.match(playlist, /#EXT-X-PLAYLIST-TYPE:VOD/);
+			assert.match(playlist, /#EXT-X-ENDLIST\n$/);
+			assert.equal((playlist.match(/^segment\d{6}\.ts$/gm) || []).length, 31);
+			assert.match(playlist, /#EXTINF:1\.500000,\nsegment000030\.ts/);
+			const first = calls.spawns[0];
+			assert.equal(first[first.indexOf('-ss') + 1], '0');
+			assert.equal(first.at(-1).endsWith('ffmpeg.m3u8'), true);
 
-		assert.equal((await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000002.ts')).size, 7);
-		assert.equal(calls.spawns.length, 1, 'a converted segment needs no new run');
-		assert.equal((await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000020.ts')).size, 7);
-		assert.equal(calls.spawns.length, 2, 'a far segment restarts the conversion there');
-		const second = calls.spawns[1];
-		assert.equal(second[second.indexOf('-ss') + 1], '40');
-		assert.equal(second[second.indexOf('-output_ts_offset') + 1], '40');
-		assert.equal(second[second.indexOf('-start_number') + 1], '20');
-		assert.equal(calls.kills.includes('SIGKILL'), true, 'the previous run is killed outright');
-		assert.equal(await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000031.ts'), null);
-		assert.equal(await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000001.m4s'), null);
-		assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+			assert.equal((await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000002.ts')).size, 7);
+			assert.equal(calls.spawns.length, 1, 'a converted segment needs no new run');
+			assert.equal((await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000020.ts')).size, 7);
+			assert.equal(calls.spawns.length, 2, 'a far segment restarts the conversion there');
+			const second = calls.spawns[1];
+			assert.equal(second[second.indexOf('-ss') + 1], '40');
+			assert.equal(second[second.indexOf('-output_ts_offset') + 1], '40');
+			assert.equal(second[second.indexOf('-start_number') + 1], '20');
+			assert.equal(calls.kills.includes('SIGKILL'), true, 'the previous run is killed outright');
+			assert.equal(await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000031.ts'), null);
+			assert.equal(await manager.resolveRecordedHlsAsset('recorded-id', session.id, 'segment000001.m4s'), null);
+			assert.equal(manager.stopRecordedHlsSession('recorded-id', session.id, 'test close'), true);
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
-});
-
-it('follows a growing recording through FFmpeg stdin until it is complete', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-follow-'));
-	const source = path.join(root, 'recording.m2ts');
-	fs.writeFileSync(source, Buffer.from('first-'));
-	let complete = false;
-	const { manager, calls, children } = fakeEnvironment(path.join(root, 'cache'));
-	try {
-		const session = await manager.createRecordedHlsSession('recording-id', source, {
-			segmentType: 'mpegts', follow: { isComplete: async () => complete }
-		});
-		const args = calls.spawns[0];
-		assert.equal(args[args.indexOf('-i') + 1], 'pipe:0');
-		assert.equal(args[args.indexOf('-hls_playlist_type') + 1], 'event');
-		const received = [];
-		children[0].stdin.on('data', chunk => received.push(chunk));
-		const ended = new Promise(resolve => children[0].stdin.once('finish', resolve));
-		await new Promise(resolve => setTimeout(resolve, 300));
-		fs.appendFileSync(source, 'second');
-		complete = true;
-		await ended;
-		assert.equal(Buffer.concat(received).toString(), 'first-second', 'bytes written after the start are followed');
-		assert.equal(manager.stopRecordedHlsSession('recording-id', session.id, 'test close'), true);
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+	// Follows a growing recording through FFmpeg stdin until it is complete.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-follow-'));
+		const source = path.join(root, 'recording.m2ts');
+		fs.writeFileSync(source, Buffer.from('first-'));
+		let complete = false;
+		const { manager, calls, children } = fakeEnvironment(path.join(root, 'cache'));
+		try {
+			const session = await manager.createRecordedHlsSession('recording-id', source, {
+				segmentType: 'mpegts', follow: { isComplete: async () => complete }
+			});
+			const args = calls.spawns[0];
+			assert.equal(args[args.indexOf('-i') + 1], 'pipe:0');
+			assert.equal(args[args.indexOf('-hls_playlist_type') + 1], 'event');
+			const received = [];
+			children[0].stdin.on('data', chunk => received.push(chunk));
+			const ended = new Promise(resolve => children[0].stdin.once('finish', resolve));
+			await new Promise(resolve => setTimeout(resolve, 300));
+			fs.appendFileSync(source, 'second');
+			complete = true;
+			await ended;
+			assert.equal(Buffer.concat(received).toString(), 'first-second', 'bytes written after the start are followed');
+			assert.equal(manager.stopRecordedHlsSession('recording-id', session.id, 'test close'), true);
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
-});
-
-it('gives a recording in progress a seekable VOD playlist of its planned length', async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-follow-vod-'));
-	const source = path.join(root, 'recording.m2ts');
-	fs.writeFileSync(source, Buffer.from('recording'));
-	const { manager, calls } = fakeEnvironment(path.join(root, 'cache'));
-	try {
-		const session = await manager.createRecordedHlsSession('recording-id', source, {
-			segmentType: 'mpegts', follow: { startedAt: Date.now() - 60000, plannedDuration: 120 }
-		});
-		const playlist = fs.readFileSync(manager.getRecordedHlsAsset('recording-id', session.id, 'index.m3u8').path, 'utf8');
-		assert.match(playlist, /#EXT-X-PLAYLIST-TYPE:VOD/);
-		assert.equal((playlist.match(/^segment\d{6}\.ts$/gm) || []).length, 60);
-		const args = calls.spawns[0];
-		assert.equal(args[args.indexOf('-follow') + 1], '1', 'FFmpeg keeps reading the growing file');
-		assert.equal(args[args.indexOf('-i') + 1], 'file:' + source);
-		assert.equal((await manager.resolveRecordedHlsAsset('recording-id', session.id, 'segment000010.ts')).size, 7);
-		const second = calls.spawns[1];
-		assert.equal(second[second.indexOf('-ss') + 1], '20', 'a recorded part is converted from where it was sought');
-		assert.equal(manager.stopRecordedHlsSession('recording-id', session.id, 'test close'), true);
-	} finally {
-		manager.close();
-		fs.rmSync(root, { recursive: true, force: true });
+	// Gives a recording in progress a seekable VOD playlist of its planned length.
+	{
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-media-follow-vod-'));
+		const source = path.join(root, 'recording.m2ts');
+		fs.writeFileSync(source, Buffer.from('recording'));
+		const { manager, calls } = fakeEnvironment(path.join(root, 'cache'));
+		try {
+			const session = await manager.createRecordedHlsSession('recording-id', source, {
+				segmentType: 'mpegts', follow: { startedAt: Date.now() - 60000, plannedDuration: 120 }
+			});
+			const playlist = fs.readFileSync(manager.getRecordedHlsAsset('recording-id', session.id, 'index.m3u8').path, 'utf8');
+			assert.match(playlist, /#EXT-X-PLAYLIST-TYPE:VOD/);
+			assert.equal((playlist.match(/^segment\d{6}\.ts$/gm) || []).length, 60);
+			const args = calls.spawns[0];
+			assert.equal(args[args.indexOf('-follow') + 1], '1', 'FFmpeg keeps reading the growing file');
+			assert.equal(args[args.indexOf('-i') + 1], 'file:' + source);
+			assert.equal((await manager.resolveRecordedHlsAsset('recording-id', session.id, 'segment000010.ts')).size, 7);
+			const second = calls.spawns[1];
+			assert.equal(second[second.indexOf('-ss') + 1], '20', 'a recorded part is converted from where it was sought');
+			assert.equal(manager.stopRecordedHlsSession('recording-id', session.id, 'test close'), true);
+		} finally {
+			manager.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	}
 });
 

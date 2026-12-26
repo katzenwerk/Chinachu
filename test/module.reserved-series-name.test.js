@@ -50,7 +50,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	const options = { recordedSeriesTitleEnabled: true, ledgerPaths, manualPath: file('manual.json'), progLookupPath: file('prog.json'),
 		schedulePath: file('schedule.json'), libraryPath: file('library-mp4.json'),
 		dictionaryPath: file('dictionary.sqlite'), channelMapPath: file('channel-map.json'), thumbnailDir: file('thumbnails') };
-	const channels = [{ type: 'CS', sid: 333, name: '架空CS', id: 'cs-a', hasLogoData: true, programs: [] }];
+	const channels = [{ type: 'CS', sid: 999, name: '架空CS', id: 'cs-a', hasLogoData: true, programs: [] }];
 	writeAtomic(options.schedulePath, channels);
 	const worker = new Worker(path.resolve(__dirname, '../lib/series-worker.js'), { workerData: {
 		options, progLookupPath: options.progLookupPath
@@ -180,7 +180,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	writeAtomic(options.libraryPath, [
 		{ id: 'mp4-paired', path: file('recorded.mp4') },
 		{ id: 'mp4-unknown-title', path: file('unclassified.mp4'), name: { title: 'no dictionary match' } },
-		{ id: 'mp4-only', path: file('Library title #1.mp4'), name: { title: 'Library title', episode: 1, channelCode: 'CS333' } }
+		{ id: 'mp4-only', path: file('Library title #1.mp4'), name: { title: 'Library title', episode: 1, channelCode: 'CS999' } }
 	]);
 	const libraryUpdate = await update(810);
 	assert.equal(libraryUpdate.changed, true);

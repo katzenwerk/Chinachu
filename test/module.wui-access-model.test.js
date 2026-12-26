@@ -191,155 +191,158 @@ function waitForCondition(predicate, message, timeoutMs) {
 }
 
 describe('WUI access model', function() {
-	it('waits for network availability before starting an auto-detected Open Server', { timeout: 10000 }, async function() {
-		const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-network-wait-'));
-		const dataDir = path.join(temporaryDir, 'data');
-		const logDir = path.join(temporaryDir, 'log');
-		const libDir = path.join(temporaryDir, 'lib');
-		const openPort = await reservePort('127.0.0.1');
-		const output = { value: '' };
-		let child = null;
+	it('the Open Server waits for the network and fails on a used port', { timeout: 20000 }, async () => {
+		// Waits for network availability before starting an auto-detected Open Server.
+		{
+			const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-network-wait-'));
+			const dataDir = path.join(temporaryDir, 'data');
+			const logDir = path.join(temporaryDir, 'log');
+			const libDir = path.join(temporaryDir, 'lib');
+			const openPort = await reservePort('127.0.0.1');
+			const output = { value: '' };
+			let child = null;
 
-		try {
-			fs.mkdirSync(dataDir);
-			fs.mkdirSync(logDir);
-			fs.mkdirSync(libDir);
+			try {
+				fs.mkdirSync(dataDir);
+				fs.mkdirSync(logDir);
+				fs.mkdirSync(libDir);
 
-			fs.symlinkSync(path.join(repositoryRoot, 'api'), path.join(temporaryDir, 'api'), 'dir');
-			fs.symlinkSync(path.join(repositoryRoot, 'node_modules'), path.join(temporaryDir, 'node_modules'), 'dir');
-			fs.symlinkSync(path.join(repositoryRoot, 'next-web'), path.join(temporaryDir, 'next-web'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'api'), path.join(temporaryDir, 'api'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'node_modules'), path.join(temporaryDir, 'node_modules'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'next-web'), path.join(temporaryDir, 'next-web'), 'dir');
 
-			// Use the real lib modules; override only host detection for this fixture.
-			fs.readdirSync(path.join(repositoryRoot, 'lib'))
-				.filter(name => name.endsWith('.js') && name !== 'wui-open-host.js')
-				.forEach(name => fs.symlinkSync(path.join(repositoryRoot, 'lib', name), path.join(libDir, name)));
+				// Use the real lib modules; override only host detection for this fixture.
+				fs.readdirSync(path.join(repositoryRoot, 'lib'))
+					.filter(name => name.endsWith('.js') && name !== 'wui-open-host.js')
+					.forEach(name => fs.symlinkSync(path.join(repositoryRoot, 'lib', name), path.join(libDir, name)));
 
-			fs.writeFileSync(
-				path.join(libDir, 'wui-open-host.js'),
-				[
-					"'use strict';",
-					'let attempts = 0;',
-					'module.exports.resolveOpenServerHost = function() {',
-					'\tattempts += 1;',
-					'\tif (attempts === 1) {',
-					'\t\tthrow new Error("No private IPv4 address was detected. Configure `wuiOpenHost` explicitly; the WUI Open Server was not started.");',
-					'\t}',
-					"\treturn { host: '127.0.0.1', autoDetected: false, addresses: [] };",
-					'};',
-					'module.exports.isGlobalAccessBlockEnabled = function(value) { return value !== false; };',
-					'module.exports.isRemoteAddressAllowed = function() { return true; };'
-				].join('\n') + '\n'
-			);
+				fs.writeFileSync(
+					path.join(libDir, 'wui-open-host.js'),
+					[
+						"'use strict';",
+						'let attempts = 0;',
+						'module.exports.resolveOpenServerHost = function() {',
+						'\tattempts += 1;',
+						'\tif (attempts === 1) {',
+						'\t\tthrow new Error("No private IPv4 address was detected. Configure `wuiOpenHost` explicitly; the WUI Open Server was not started.");',
+						'\t}',
+						"\treturn { host: '127.0.0.1', autoDetected: false, addresses: [] };",
+						'};',
+						'module.exports.isGlobalAccessBlockEnabled = function(value) { return value !== false; };',
+						'module.exports.isRemoteAddressAllowed = function() { return true; };'
+					].join('\n') + '\n'
+				);
 
-			fs.copyFileSync(path.join(repositoryRoot, 'app-wui.js'), path.join(temporaryDir, 'app-wui.js'));
-			fs.copyFileSync(path.join(repositoryRoot, 'package.json'), path.join(temporaryDir, 'package.json'));
-			fs.copyFileSync(path.join(repositoryRoot, 'processes.json'), path.join(temporaryDir, 'processes.json'));
+				fs.copyFileSync(path.join(repositoryRoot, 'app-wui.js'), path.join(temporaryDir, 'app-wui.js'));
+				fs.copyFileSync(path.join(repositoryRoot, 'package.json'), path.join(temporaryDir, 'package.json'));
+				fs.copyFileSync(path.join(repositoryRoot, 'processes.json'), path.join(temporaryDir, 'processes.json'));
 
-			fs.writeFileSync(path.join(temporaryDir, 'rules.json'), '[]');
-			[ 'rules', 'reserves', 'schedule', 'recording', 'recorded', 'match' ].forEach(name => {
-				fs.writeFileSync(path.join(dataDir, name + '.json'), '[]');
-			});
+				fs.writeFileSync(path.join(temporaryDir, 'rules.json'), '[]');
+				[ 'rules', 'reserves', 'schedule', 'recording', 'recorded', 'match' ].forEach(name => {
+					fs.writeFileSync(path.join(dataDir, name + '.json'), '[]');
+				});
 
-			fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify({
-				mirakurunPath: 'http://127.0.0.1:9/',
-				seriesUseSyobocal: false,
-				wuiOpenServer: true,
-				wuiOpenHost: null,
-				wuiOpenPort: openPort
-			}));
+				fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify({
+					mirakurunPath: 'http://127.0.0.1:9/',
+					seriesUseSyobocal: false,
+					wuiOpenServer: true,
+					wuiOpenHost: null,
+					wuiOpenPort: openPort
+				}));
 
-			child = childProcess.spawn(process.execPath, [ 'app-wui.js' ], {
-				cwd: temporaryDir,
-				stdio: [ 'ignore', 'pipe', 'pipe' ],
-				env: Object.assign({}, process.env, { CHINACHU_RUNTIME_DIR: path.join(temporaryDir, 'runtime') })
-			});
+				child = childProcess.spawn(process.execPath, [ 'app-wui.js' ], {
+					cwd: temporaryDir,
+					stdio: [ 'ignore', 'pipe', 'pipe' ],
+					env: Object.assign({}, process.env, { CHINACHU_RUNTIME_DIR: path.join(temporaryDir, 'runtime') })
+				});
 
-			child.stdout.on('data', chunk => { output.value += chunk.toString(); });
-			child.stderr.on('data', chunk => { output.value += chunk.toString(); });
+				child.stdout.on('data', chunk => { output.value += chunk.toString(); });
+				child.stderr.on('data', chunk => { output.value += chunk.toString(); });
 
-			await waitForOutput(child, output, /HTTP Open Server Listening/);
+				await waitForOutput(child, output, /HTTP Open Server Listening/);
 
-			assert.match(
-				output.value,
-				/WARNING: No private IPv4 address was detected/
-			);
-			assert.match(
-				output.value,
-				/Private IPv4 address became available\. Starting the WUI Open Server\./
-			);
-			assert.match(
-				output.value,
-				/HTTP Open Server Listening/
-			);
-		} finally {
-			if (child && child.exitCode === null && child.signalCode === null) {
-				await waitForExit(child);
+				assert.match(
+					output.value,
+					/WARNING: No private IPv4 address was detected/
+				);
+				assert.match(
+					output.value,
+					/Private IPv4 address became available\. Starting the WUI Open Server\./
+				);
+				assert.match(
+					output.value,
+					/HTTP Open Server Listening/
+				);
+			} finally {
+				if (child && child.exitCode === null && child.signalCode === null) {
+					await waitForExit(child);
+				}
+				fs.rmSync(temporaryDir, { recursive: true, force: true });
 			}
-			fs.rmSync(temporaryDir, { recursive: true, force: true });
 		}
-	});
+		// Exits non-zero when the Open Server port is already in use.
+		{
+			const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-eaddrinuse-'));
+			const dataDir = path.join(temporaryDir, 'data');
+			const logDir = path.join(temporaryDir, 'log');
+			const occupiedServer = net.createServer();
+			let child = null;
+			let output = '';
 
-	it('exits non-zero when the Open Server port is already in use', { timeout: 10000 }, async function() {
-		const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-eaddrinuse-'));
-		const dataDir = path.join(temporaryDir, 'data');
-		const logDir = path.join(temporaryDir, 'log');
-		const occupiedServer = net.createServer();
-		let child = null;
-		let output = '';
+			try {
+				await new Promise((resolve, reject) => {
+					occupiedServer.once('error', reject);
+					occupiedServer.listen(0, '127.0.0.1', resolve);
+				});
+				const occupiedPort = occupiedServer.address().port;
 
-		try {
-			await new Promise((resolve, reject) => {
-				occupiedServer.once('error', reject);
-				occupiedServer.listen(0, '127.0.0.1', resolve);
-			});
-			const occupiedPort = occupiedServer.address().port;
+				fs.mkdirSync(dataDir);
+				fs.mkdirSync(logDir);
+				fs.symlinkSync(path.join(repositoryRoot, 'api'), path.join(temporaryDir, 'api'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'lib'), path.join(temporaryDir, 'lib'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'node_modules'), path.join(temporaryDir, 'node_modules'), 'dir');
+				fs.symlinkSync(path.join(repositoryRoot, 'next-web'), path.join(temporaryDir, 'next-web'), 'dir');
+				fs.copyFileSync(path.join(repositoryRoot, 'app-wui.js'), path.join(temporaryDir, 'app-wui.js'));
+				fs.copyFileSync(path.join(repositoryRoot, 'package.json'), path.join(temporaryDir, 'package.json'));
+				fs.copyFileSync(path.join(repositoryRoot, 'processes.json'), path.join(temporaryDir, 'processes.json'));
+				fs.writeFileSync(path.join(temporaryDir, 'rules.json'), '[]');
+				[ 'rules', 'reserves', 'schedule', 'recording', 'recorded', 'match' ].forEach(name => {
+					fs.writeFileSync(path.join(dataDir, name + '.json'), '[]');
+				});
+				fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify({
+					mirakurunPath: 'http://127.0.0.1:9/',
+					seriesUseSyobocal: false,
+					wuiOpenServer: true,
+					wuiOpenHost: '127.0.0.1',
+					wuiOpenPort: occupiedPort
+				}));
 
-			fs.mkdirSync(dataDir);
-			fs.mkdirSync(logDir);
-			fs.symlinkSync(path.join(repositoryRoot, 'api'), path.join(temporaryDir, 'api'), 'dir');
-			fs.symlinkSync(path.join(repositoryRoot, 'lib'), path.join(temporaryDir, 'lib'), 'dir');
-			fs.symlinkSync(path.join(repositoryRoot, 'node_modules'), path.join(temporaryDir, 'node_modules'), 'dir');
-			fs.symlinkSync(path.join(repositoryRoot, 'next-web'), path.join(temporaryDir, 'next-web'), 'dir');
-			fs.copyFileSync(path.join(repositoryRoot, 'app-wui.js'), path.join(temporaryDir, 'app-wui.js'));
-			fs.copyFileSync(path.join(repositoryRoot, 'package.json'), path.join(temporaryDir, 'package.json'));
-			fs.copyFileSync(path.join(repositoryRoot, 'processes.json'), path.join(temporaryDir, 'processes.json'));
-			fs.writeFileSync(path.join(temporaryDir, 'rules.json'), '[]');
-			[ 'rules', 'reserves', 'schedule', 'recording', 'recorded', 'match' ].forEach(name => {
-				fs.writeFileSync(path.join(dataDir, name + '.json'), '[]');
-			});
-			fs.writeFileSync(path.join(temporaryDir, 'config.json'), JSON.stringify({
-				mirakurunPath: 'http://127.0.0.1:9/',
-				seriesUseSyobocal: false,
-				wuiOpenServer: true,
-				wuiOpenHost: '127.0.0.1',
-				wuiOpenPort: occupiedPort
-			}));
+				child = childProcess.spawn(process.execPath, [ 'app-wui.js' ], {
+					cwd: temporaryDir,
+					stdio: [ 'ignore', 'pipe', 'pipe' ],
+					env: Object.assign({}, process.env, { CHINACHU_RUNTIME_DIR: path.join(temporaryDir, 'runtime') })
+				});
+				child.stdout.on('data', chunk => { output += chunk.toString(); });
+				child.stderr.on('data', chunk => { output += chunk.toString(); });
 
-			child = childProcess.spawn(process.execPath, [ 'app-wui.js' ], {
-				cwd: temporaryDir,
-				stdio: [ 'ignore', 'pipe', 'pipe' ],
-				env: Object.assign({}, process.env, { CHINACHU_RUNTIME_DIR: path.join(temporaryDir, 'runtime') })
-			});
-			child.stdout.on('data', chunk => { output += chunk.toString(); });
-			child.stderr.on('data', chunk => { output += chunk.toString(); });
-
-			const exit = await waitForNaturalExit(child, 5000);
-			assert.notStrictEqual(exit.code, null);
-			assert.notStrictEqual(exit.code, 0);
-			assert.strictEqual(exit.signal, null);
-			assert.ok(exit.elapsedMs < 5000);
-			assert.match(output, /EADDRINUSE/);
-			assert.match(output, /FATAL: HTTP Open Server failed to listen/);
-			assert.doesNotMatch(output, /uncaughtException/);
-			assert.doesNotMatch(output, /HTTP Open Server Listening/);
-		} finally {
-			if (child && child.exitCode === null && child.signalCode === null) {
-				await waitForExit(child);
+				const exit = await waitForNaturalExit(child, 5000);
+				assert.notStrictEqual(exit.code, null);
+				assert.notStrictEqual(exit.code, 0);
+				assert.strictEqual(exit.signal, null);
+				assert.ok(exit.elapsedMs < 5000);
+				assert.match(output, /EADDRINUSE/);
+				assert.match(output, /FATAL: HTTP Open Server failed to listen/);
+				assert.doesNotMatch(output, /uncaughtException/);
+				assert.doesNotMatch(output, /HTTP Open Server Listening/);
+			} finally {
+				if (child && child.exitCode === null && child.signalCode === null) {
+					await waitForExit(child);
+				}
+				if (occupiedServer.listening) {
+					await new Promise(resolve => occupiedServer.close(resolve));
+				}
+				fs.rmSync(temporaryDir, { recursive: true, force: true });
 			}
-			if (occupiedServer.listening) {
-				await new Promise(resolve => occupiedServer.close(resolve));
-			}
-			fs.rmSync(temporaryDir, { recursive: true, force: true });
 		}
 	});
 

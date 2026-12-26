@@ -42,236 +42,245 @@ function v2(overrides = {}) {
 }
 
 describe('Match detail resolver', function() {
-	it('selects one detail source in priority order and falls back to minimal history', function() {
-		const recorded = program({ id: 'recorded-a', fullTitle: 'Recorded title', detail: 'Recorded detail' });
-		const reserve = program({ fullTitle: 'Reserve title', detail: 'Reserve detail' });
-		const result = resolver.resolveMatchDetail(v2(), { recorded: [recorded], reserves2: [reserve] });
+	it('takes details from one source, never from another programme', () => {
+		// Selects one detail source in priority order and falls back to minimal history.
+		{
+			const recorded = program({ id: 'recorded-a', fullTitle: 'Recorded title', detail: 'Recorded detail' });
+			const reserve = program({ fullTitle: 'Reserve title', detail: 'Reserve detail' });
+			const result = resolver.resolveMatchDetail(v2(), { recorded: [recorded], reserves2: [reserve] });
 
-		assert.strictEqual(result.resolution.source, 'recorded');
-		assert.strictEqual(result.resolution.matchedBy, 'recordedId');
-		assert.strictEqual(result.program.fullTitle, 'Recorded title');
-		assert.strictEqual(result.program.detail, 'Recorded detail');
-		assert.strictEqual(result.match.status, 'RECORDED');
+			assert.strictEqual(result.resolution.source, 'recorded');
+			assert.strictEqual(result.resolution.matchedBy, 'recordedId');
+			assert.strictEqual(result.program.fullTitle, 'Recorded title');
+			assert.strictEqual(result.program.detail, 'Recorded detail');
+			assert.strictEqual(result.match.status, 'RECORDED');
 
-		const missed = v2({ status: 'MISSED', recording: null });
-		for (const [inputs, source, title] of [
-			[{ reserves2: [program({ fullTitle: 'Reserve history' })] }, 'reserves2', 'Reserve history'],
-			[{ schedule: [{ id: 'channel-a', name: 'Channel A', type: 'GR', programs: [
-				program({ channel: undefined, fullTitle: 'Schedule title' })
-			] }] }, 'schedule', 'Schedule title']
-		]) {
-			const detail = resolver.resolveMatchDetail(missed, inputs);
-			assert.strictEqual(detail.resolution.source, source);
-			assert.strictEqual(detail.program.fullTitle, title);
-			assert.strictEqual(detail.match.status, 'MISSED');
-		}
-
-		const minimal = resolver.resolveMatchDetail(v2({ status: 'RECORDED_UNTRACKED' }), {});
-
-		assert.strictEqual(minimal.resolution.source, 'match');
-		assert.strictEqual(minimal.resolution.matchedBy, 'minimal-match');
-		assert.deepStrictEqual(minimal.program.channel, { id: 'channel-a' });
-		assert.strictEqual(minimal.program.fullTitle, 'Match title');
-		assert.strictEqual(minimal.program.recorded, undefined);
-	});
-
-	it('rejects a conflicting recorded ID even when another recording has the same canonical key', function() {
-		const wrongById = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
-		const correctByKey = program({ id: 'recorded-b', fullTitle: 'Correct key' });
-		const result = resolver.resolveMatchDetail(v2(), { recorded: [wrongById, correctByKey] });
-
-		assert.strictEqual(result.resolution.source, 'match');
-		assert.strictEqual(result.resolution.matchedBy, 'minimal-match');
-		assert.strictEqual(result.resolution.idConflict, true);
-		assert.strictEqual(result.program.recorded, undefined);
-
-		const missing = v2({
-			recording: null,
-			fileMissing: { recordedId: 'recorded-a', checkedAt: start + 1 }
-		});
-		const differentRecorded = program({
-			id: 'recorded-b', recorded: '/fixture/recorded-b.ts',
-			ruleUid: 'other-rule', savedTsAnalysis: { result: { status: 'OK' } }
-		});
-		const detailResolver = resolver.createDetailResolver({ recorded: [differentRecorded] });
-		const missingDetail = detailResolver.resolve(missing);
-		assert.strictEqual(missingDetail.resolution.source, 'match');
-		assert.strictEqual(missingDetail.resolution.idConflict, true);
-		assert.strictEqual(detailResolver.resolveRuleUid(missing), '');
-		const page = resolver.buildPage([missing], detailResolver, { now: start + 36000000, results: 'missing' });
-		assert.strictEqual(page.items[0].recordedId, 'recorded-a');
-		assert.strictEqual(page.items[0].recordingPath, null);
-		assert.strictEqual(page.items[0].savedTsAnalysis, null);
-	});
-
-	it('normalizes legacy and v2 entries and preserves explicit deletion separately from status', function() {
-		const legacy = {
-			key,
-			status: 'RECORDED',
-			program: program({ fullTitle: 'Legacy title' }),
-			recordingResult: {
-				id: 'legacy-recorded',
-				path: '/fixture/legacy.ts',
-				cleanupState: 'deleted',
-				deletedAt: start + 86400000,
-				cleanupReason: 'manual',
-				snapshot: program({ id: 'legacy-recorded', recorded: '/fixture/legacy.ts' })
+			const missed = v2({ status: 'MISSED', recording: null });
+			for (const [inputs, source, title] of [
+				[{ reserves2: [program({ fullTitle: 'Reserve history' })] }, 'reserves2', 'Reserve history'],
+				[{ schedule: [{ id: 'channel-a', name: 'Channel A', type: 'GR', programs: [
+					program({ channel: undefined, fullTitle: 'Schedule title' })
+				] }] }, 'schedule', 'Schedule title']
+			]) {
+				const detail = resolver.resolveMatchDetail(missed, inputs);
+				assert.strictEqual(detail.resolution.source, source);
+				assert.strictEqual(detail.program.fullTitle, title);
+				assert.strictEqual(detail.match.status, 'MISSED');
 			}
-		};
-		const normalizedLegacy = resolver.normalizeMatchEntry(legacy);
-		const normalizedV2 = resolver.normalizeMatchEntry(v2());
 
-		assert.strictEqual(normalizedLegacy.schemaVersion, 2);
-		assert.strictEqual(normalizedLegacy.status, 'RECORDED');
-		assert.deepStrictEqual(normalizedLegacy.recording, { recordedId: 'legacy-recorded' });
-		assert.deepStrictEqual(normalizedLegacy.deletion, {
-			deletedAt: start + 86400000, reason: 'manual'
-		});
-		assert.deepStrictEqual(normalizedV2, v2({ recording: { recordedId: 'recorded-a' } }));
-		assert.strictEqual(resolver.normalizeMatchEntry({
-			key,
-			status: 'MISSED',
-			program: program()
-		}).recording, null);
+			const minimal = resolver.resolveMatchDetail(v2({ status: 'RECORDED_UNTRACKED' }), {});
 
-		const deleted = resolver.resolveMatchDetail(legacy, {
-			recorded: [program({ id: 'legacy-recorded', fullTitle: 'Must not be selected' })],
-			reserves2: [program({ fullTitle: 'Deleted reserve title' })]
-		});
-		assert.strictEqual(deleted.match.status, 'RECORDED');
-		assert.strictEqual(deleted.resolution.source, 'reserves2');
-		assert.strictEqual(deleted.program.fullTitle, 'Deleted reserve title');
-		const legacyOnly = resolver.resolveMatchDetail(legacy, {});
-		assert.strictEqual(legacyOnly.resolution.source, 'match');
-		assert.strictEqual(legacyOnly.program.recorded, undefined);
-		legacyOnly.program.channel.name = 'Edited channel';
-		assert.strictEqual(legacy.recordingResult.snapshot.channel.name, 'Channel A');
+			assert.strictEqual(minimal.resolution.source, 'match');
+			assert.strictEqual(minimal.resolution.matchedBy, 'minimal-match');
+			assert.deepStrictEqual(minimal.program.channel, { id: 'channel-a' });
+			assert.strictEqual(minimal.program.fullTitle, 'Match title');
+			assert.strictEqual(minimal.program.recorded, undefined);
+		}
+		// Rejects a conflicting recorded ID even when another recording has the same canonical key.
+		{
+			const wrongById = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
+			const correctByKey = program({ id: 'recorded-b', fullTitle: 'Correct key' });
+			const result = resolver.resolveMatchDetail(v2(), { recorded: [wrongById, correctByKey] });
 
-		const entryWithAnalysis = {
-			key,
-			status: 'RECORDED',
-			recordingResult: {
-				id: 'legacy-recorded', detail: 'Result detail',
-				snapshot: {
-					id: 'legacy-recorded', recorded: '/fixture/snapshot.ts',
-					savedTsAnalysis: { registeredPath: '/fixture/snapshot.ts', file: { path: '/fixture/fingerprint.ts' } }
+			assert.strictEqual(result.resolution.source, 'match');
+			assert.strictEqual(result.resolution.matchedBy, 'minimal-match');
+			assert.strictEqual(result.resolution.idConflict, true);
+			assert.strictEqual(result.program.recorded, undefined);
+
+			const missing = v2({
+				recording: null,
+				fileMissing: { recordedId: 'recorded-a', checkedAt: start + 1 }
+			});
+			const differentRecorded = program({
+				id: 'recorded-b', recorded: '/fixture/recorded-b.ts',
+				ruleUid: 'other-rule', savedTsAnalysis: { result: { status: 'OK' } }
+			});
+			const detailResolver = resolver.createDetailResolver({ recorded: [differentRecorded] });
+			const missingDetail = detailResolver.resolve(missing);
+			assert.strictEqual(missingDetail.resolution.source, 'match');
+			assert.strictEqual(missingDetail.resolution.idConflict, true);
+			assert.strictEqual(detailResolver.resolveRuleUid(missing), '');
+			const page = resolver.buildPage([missing], detailResolver, { now: start + 36000000, results: 'missing' });
+			assert.strictEqual(page.items[0].recordedId, 'recorded-a');
+			assert.strictEqual(page.items[0].recordingPath, null);
+			assert.strictEqual(page.items[0].savedTsAnalysis, null);
+		}
+		// Does not join another programme when neither canonical key nor a unique safe ID matches.
+		{
+			const other = program({
+				id: 'other', programId: 'other', channel: { id: 'channel-b', name: 'Channel B' }
+			});
+			const result = resolver.resolveMatchDetail(v2({
+				status: 'MISSED', recording: null
+			}), { reserves2: [other], reserves: [other], schedule: [other] });
+
+			assert.strictEqual(result.resolution.source, 'match');
+			assert.strictEqual(result.resolution.matchedBy, 'minimal-match');
+			assert.strictEqual(result.program.fullTitle, 'Match title');
+
+			const ambiguous = resolver.resolveMatchDetail({
+				schemaVersion: 2,
+				key: 'invalid-key',
+				status: 'RECORDED',
+				start,
+				end: start + seconds * 1000,
+				fullTitle: 'Ambiguous match',
+				recording: { recordedId: 'shared-id', path: '/fixture/shared.ts' },
+				deletion: null
+			}, { recorded: [
+				program({ id: 'shared-id', updatedAt: start + 1 }),
+				program({ id: 'shared-id', updatedAt: start + 2 })
+			] });
+			assert.strictEqual(ambiguous.resolution.matchedBy, 'minimal-match');
+		}
+	});
+
+	it('normalizes legacy and v2 entries and their keys', () => {
+		// Normalizes legacy and v2 entries and preserves explicit deletion separately from status.
+		{
+			const legacy = {
+				key,
+				status: 'RECORDED',
+				program: program({ fullTitle: 'Legacy title' }),
+				recordingResult: {
+					id: 'legacy-recorded',
+					path: '/fixture/legacy.ts',
+					cleanupState: 'deleted',
+					deletedAt: start + 86400000,
+					cleanupReason: 'manual',
+					snapshot: program({ id: 'legacy-recorded', recorded: '/fixture/legacy.ts' })
 				}
-			},
-			savedTsAnalysis: { registeredPath: '/fixture/result.ts', file: { path: '/fixture/fingerprint.ts' } }
-		};
-		const resultDetail = resolver.resolveMatchDetail(entryWithAnalysis, {});
-		assert.strictEqual(resultDetail.resolution.source, 'match');
-		assert.strictEqual(resultDetail.program.snapshot.recorded, undefined);
-		assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.registeredPath, undefined);
-		assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
-		assert.strictEqual(resultDetail.program.savedTsAnalysis.registeredPath, undefined);
-		assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
-		assert.strictEqual(resultDetail.match.savedTsAnalysis.registeredPath, undefined);
+			};
+			const normalizedLegacy = resolver.normalizeMatchEntry(legacy);
+			const normalizedV2 = resolver.normalizeMatchEntry(v2());
 
-		resultDetail.program.snapshot.savedTsAnalysis.file.path = '/fixture/edited-snapshot.ts';
-		resultDetail.program.savedTsAnalysis.file.path = '/fixture/edited-program.ts';
-		assert.strictEqual(resultDetail.match.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
-		resultDetail.match.savedTsAnalysis.file.path = '/fixture/edited-match.ts';
-		assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/edited-program.ts');
-		assert.strictEqual(entryWithAnalysis.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
-		assert.strictEqual(entryWithAnalysis.recordingResult.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+			assert.strictEqual(normalizedLegacy.schemaVersion, 2);
+			assert.strictEqual(normalizedLegacy.status, 'RECORDED');
+			assert.deepStrictEqual(normalizedLegacy.recording, { recordedId: 'legacy-recorded' });
+			assert.deepStrictEqual(normalizedLegacy.deletion, {
+				deletedAt: start + 86400000, reason: 'manual'
+			});
+			assert.deepStrictEqual(normalizedV2, v2({ recording: { recordedId: 'recorded-a' } }));
+			assert.strictEqual(resolver.normalizeMatchEntry({
+				key,
+				status: 'MISSED',
+				program: program()
+			}).recording, null);
+
+			const deleted = resolver.resolveMatchDetail(legacy, {
+				recorded: [program({ id: 'legacy-recorded', fullTitle: 'Must not be selected' })],
+				reserves2: [program({ fullTitle: 'Deleted reserve title' })]
+			});
+			assert.strictEqual(deleted.match.status, 'RECORDED');
+			assert.strictEqual(deleted.resolution.source, 'reserves2');
+			assert.strictEqual(deleted.program.fullTitle, 'Deleted reserve title');
+			const legacyOnly = resolver.resolveMatchDetail(legacy, {});
+			assert.strictEqual(legacyOnly.resolution.source, 'match');
+			assert.strictEqual(legacyOnly.program.recorded, undefined);
+			legacyOnly.program.channel.name = 'Edited channel';
+			assert.strictEqual(legacy.recordingResult.snapshot.channel.name, 'Channel A');
+
+			const entryWithAnalysis = {
+				key,
+				status: 'RECORDED',
+				recordingResult: {
+					id: 'legacy-recorded', detail: 'Result detail',
+					snapshot: {
+						id: 'legacy-recorded', recorded: '/fixture/snapshot.ts',
+						savedTsAnalysis: { registeredPath: '/fixture/snapshot.ts', file: { path: '/fixture/fingerprint.ts' } }
+					}
+				},
+				savedTsAnalysis: { registeredPath: '/fixture/result.ts', file: { path: '/fixture/fingerprint.ts' } }
+			};
+			const resultDetail = resolver.resolveMatchDetail(entryWithAnalysis, {});
+			assert.strictEqual(resultDetail.resolution.source, 'match');
+			assert.strictEqual(resultDetail.program.snapshot.recorded, undefined);
+			assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.registeredPath, undefined);
+			assert.strictEqual(resultDetail.program.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+			assert.strictEqual(resultDetail.program.savedTsAnalysis.registeredPath, undefined);
+			assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+			assert.strictEqual(resultDetail.match.savedTsAnalysis.registeredPath, undefined);
+
+			resultDetail.program.snapshot.savedTsAnalysis.file.path = '/fixture/edited-snapshot.ts';
+			resultDetail.program.savedTsAnalysis.file.path = '/fixture/edited-program.ts';
+			assert.strictEqual(resultDetail.match.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+			resultDetail.match.savedTsAnalysis.file.path = '/fixture/edited-match.ts';
+			assert.strictEqual(resultDetail.program.savedTsAnalysis.file.path, '/fixture/edited-program.ts');
+			assert.strictEqual(entryWithAnalysis.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+			assert.strictEqual(entryWithAnalysis.recordingResult.snapshot.savedTsAnalysis.file.path, '/fixture/fingerprint.ts');
+		}
+		// Parses canonical keys from the right and rejects malformed keys.
+		{
+			assert.deepStrictEqual(resolver.parseCanonicalKey(`channel|with|pipe|${start}|${seconds}`), {
+				key: `channel|with|pipe|${start}|${seconds}`,
+				channelId: 'channel|with|pipe', start, seconds, end: start + seconds * 1000
+			});
+			assert.strictEqual(resolver.parseCanonicalKey('channel-a|bad|1800'), null);
+		}
 	});
 
-	it('does not join another programme when neither canonical key nor a unique safe ID matches', function() {
-		const other = program({
-			id: 'other', programId: 'other', channel: { id: 'channel-b', name: 'Channel B' }
-		});
-		const result = resolver.resolveMatchDetail(v2({
-			status: 'MISSED', recording: null
-		}), { reserves2: [other], reserves: [other], schedule: [other] });
-
-		assert.strictEqual(result.resolution.source, 'match');
-		assert.strictEqual(result.resolution.matchedBy, 'minimal-match');
-		assert.strictEqual(result.program.fullTitle, 'Match title');
-
-		const ambiguous = resolver.resolveMatchDetail({
-			schemaVersion: 2,
-			key: 'invalid-key',
-			status: 'RECORDED',
-			start,
-			end: start + seconds * 1000,
-			fullTitle: 'Ambiguous match',
-			recording: { recordedId: 'shared-id', path: '/fixture/shared.ts' },
-			deletion: null
-		}, { recorded: [
-			program({ id: 'shared-id', updatedAt: start + 1 }),
-			program({ id: 'shared-id', updatedAt: start + 2 })
-		] });
-		assert.strictEqual(ambiguous.resolution.matchedBy, 'minimal-match');
-	});
-
-	it('parses canonical keys from the right and rejects malformed keys', function() {
-		assert.deepStrictEqual(resolver.parseCanonicalKey(`channel|with|pipe|${start}|${seconds}`), {
-			key: `channel|with|pipe|${start}|${seconds}`,
-			channelId: 'channel|with|pipe', start, seconds, end: start + seconds * 1000
-		});
-		assert.strictEqual(resolver.parseCanonicalKey('channel-a|bad|1800'), null);
-	});
-
-	it('builds compatible list DTOs from legacy and v2 entries without dropping minimal history', function() {
-		const now = start + 10 * 60 * 60 * 1000;
-		const legacy = {
-			key,
-			status: 'RECORDED',
-			program: program({ id: 'legacy-program', title: 'Legacy title' }),
-			recordingResult: { id: 'legacy-recorded', recorded: '/fixture/legacy.ts' }
-		};
-		const missedKey = `channel-b|${start + 3600000}|${seconds}`;
-		const missed = v2({
-			key: missedKey,
-			status: 'MISSED',
-			start: start + 3600000,
-			end: start + 5400000,
-			fullTitle: 'Minimal missed',
-			recording: null
-		});
-		const deleted = v2({ deletion: { deletedAt: now - 1000, reason: 'manual' } });
-		const detailResolver = resolver.createDetailResolver({
-			recorded: [program({ id: 'legacy-recorded', operatorActualSeconds: 1790 })],
-			schedule: [program({
-				id: 'schedule-missed',
+	it('keeps the list and summary of the legacy API', () => {
+		// Builds compatible list DTOs from legacy and v2 entries without dropping minimal history.
+		{
+			const now = start + 10 * 60 * 60 * 1000;
+			const legacy = {
+				key,
+				status: 'RECORDED',
+				program: program({ id: 'legacy-program', title: 'Legacy title' }),
+				recordingResult: { id: 'legacy-recorded', recorded: '/fixture/legacy.ts' }
+			};
+			const missedKey = `channel-b|${start + 3600000}|${seconds}`;
+			const missed = v2({
+				key: missedKey,
+				status: 'MISSED',
 				start: start + 3600000,
 				end: start + 5400000,
-				channel: { id: 'channel-b', name: 'Channel B', type: 'GR' },
-				fullTitle: 'Schedule missed'
-			})]
-		});
-		const list = resolver.buildList([legacy, missed, deleted], detailResolver, { now });
+				fullTitle: 'Minimal missed',
+				recording: null
+			});
+			const deleted = v2({ deletion: { deletedAt: now - 1000, reason: 'manual' } });
+			const detailResolver = resolver.createDetailResolver({
+				recorded: [program({ id: 'legacy-recorded', operatorActualSeconds: 1790 })],
+				schedule: [program({
+					id: 'schedule-missed',
+					start: start + 3600000,
+					end: start + 5400000,
+					channel: { id: 'channel-b', name: 'Channel B', type: 'GR' },
+					fullTitle: 'Schedule missed'
+				})]
+			});
+			const list = resolver.buildList([legacy, missed, deleted], detailResolver, { now });
 
-		assert.strictEqual(list.length, 3);
-		assert.deepStrictEqual(list.map(item => item._matchKind), ['RECORDED', 'NG', 'DELETED']);
-		assert.strictEqual(list[0].title, 'Legacy title');
-		assert.strictEqual(list[0].operatorActualSeconds, 1790);
-		assert.strictEqual(list[1].fullTitle, 'Schedule missed');
-		assert.strictEqual(list[2]._recordedId, 'recorded-a');
-		for (const item of list) {
-			assert.strictEqual(item._listSlim, true);
-			assert.ok(item._matchItem && typeof item._matchItem.key === 'string');
-			assert.ok(item.channel && typeof item.channel.id === 'string');
-			assert.ok(Object.hasOwn(item, 'flags'));
+			assert.strictEqual(list.length, 3);
+			assert.deepStrictEqual(list.map(item => item._matchKind), ['RECORDED', 'NG', 'DELETED']);
+			assert.strictEqual(list[0].title, 'Legacy title');
+			assert.strictEqual(list[0].operatorActualSeconds, 1790);
+			assert.strictEqual(list[1].fullTitle, 'Schedule missed');
+			assert.strictEqual(list[2]._recordedId, 'recorded-a');
+			for (const item of list) {
+				assert.strictEqual(item._listSlim, true);
+				assert.ok(item._matchItem && typeof item._matchItem.key === 'string');
+				assert.ok(item.channel && typeof item.channel.id === 'string');
+				assert.ok(Object.hasOwn(item, 'flags'));
+			}
 		}
-	});
+		// Counts summary status from match while resolving only recent display details.
+		{
+			const now = start + 10 * 60 * 60 * 1000;
+			const entries = [
+				v2(),
+				v2({ status: 'RECORDED', deletion: { deletedAt: now, reason: 'manual' } }),
+				v2({ status: 'MISSED', recording: null }),
+				v2({ status: 'SKIPPED_ONLY', recording: null }),
+				v2({ status: 'RECORDED_UNTRACKED' })
+			];
+			const summary = resolver.buildSummary(entries, resolver.createDetailResolver({}), { now, limit: 2 });
 
-	it('counts summary status from match while resolving only recent display details', function() {
-		const now = start + 10 * 60 * 60 * 1000;
-		const entries = [
-			v2(),
-			v2({ status: 'RECORDED', deletion: { deletedAt: now, reason: 'manual' } }),
-			v2({ status: 'MISSED', recording: null }),
-			v2({ status: 'SKIPPED_ONLY', recording: null }),
-			v2({ status: 'RECORDED_UNTRACKED' })
-		];
-		const summary = resolver.buildSummary(entries, resolver.createDetailResolver({}), { now, limit: 2 });
-
-		assert.deepStrictEqual(summary.counts, { recorded: 2, ng: 1 });
-		assert.strictEqual(summary.items.length, 2);
-		assert.strictEqual(summary.hasMore, true);
-		assert.ok(summary.items.every(item => item.program.fullTitle === 'Match title'));
+			assert.deepStrictEqual(summary.counts, { recorded: 2, ng: 1 });
+			assert.strictEqual(summary.items.length, 2);
+			assert.strictEqual(summary.hasMore, true);
+			assert.ok(summary.items.every(item => item.program.fullTitle === 'Match title'));
+		}
 	});
 
 	it('builds the new WUI page DTO without conflating status, abort, or deletion states', function() {
@@ -380,126 +389,86 @@ describe('Match detail resolver', function() {
 		assert.strictEqual(byRuleUid.items[0].ruleUid, 'rule-recorded');
 	});
 
-	it('filters by ledger ruleUid before resolving details and resolves only the requested page', function() {
-		const now = start + 10 * 60 * 60 * 1000;
-		const entries = [
-			v2({ ruleUid: 'rule-a' }),
-			v2({ key: `channel-b|${start + 3600000}|${seconds}`, start: start + 3600000,
-				end: start + 5400000, ruleUid: 'rule-a' }),
-			v2({ key: `channel-c|${start + 7200000}|${seconds}`, start: start + 7200000,
-				end: start + 9000000, ruleUid: 'rule-b' })
-		];
-		let resolved = 0;
-		let ruleResolved = 0;
-		const detailResolver = {
-			resolve(entry) { resolved++; return resolver.resolveMatchDetail(entry, {}); },
-			resolveRuleUid() { ruleResolved++; return null; }
-		};
-		const result = resolver.buildPage(entries, detailResolver, {
-			now, page: 1, limit: 1, ruleUid: 'rule-a'
-		});
+	it('filters, sorts and pages results, resolving only the requested page', async () => {
+		// Filters by ledger ruleUid before resolving details and resolves only the requested page.
+		{
+			const now = start + 10 * 60 * 60 * 1000;
+			const entries = [
+				v2({ ruleUid: 'rule-a' }),
+				v2({ key: `channel-b|${start + 3600000}|${seconds}`, start: start + 3600000,
+					end: start + 5400000, ruleUid: 'rule-a' }),
+				v2({ key: `channel-c|${start + 7200000}|${seconds}`, start: start + 7200000,
+					end: start + 9000000, ruleUid: 'rule-b' })
+			];
+			let resolved = 0;
+			let ruleResolved = 0;
+			const detailResolver = {
+				resolve(entry) { resolved++; return resolver.resolveMatchDetail(entry, {}); },
+				resolveRuleUid() { ruleResolved++; return null; }
+			};
+			const result = resolver.buildPage(entries, detailResolver, {
+				now, page: 1, limit: 1, ruleUid: 'rule-a'
+			});
 
-		assert.strictEqual(result.total, 2);
-		assert.strictEqual(result.items.length, 1);
-		assert.strictEqual(result.appliedRuleUid, 'rule-a');
-		assert.strictEqual(resolved, 1);
-		assert.strictEqual(ruleResolved, 0);
-	});
-
-	it('filters, normalizes, sorts, and pages match results deterministically', async function() {
-		const now = start + 10 * 60 * 60 * 1000;
-		const entries = [
-			v2({ key: `channel-z|${start + 3600000}|${seconds}`, start: start + 3600000, end: start + 5400000, fullTitle: 'Other', recording: null }),
-			v2({ key: `channel-b|${start}|${seconds}`, status: 'MISSED', fullTitle: 'Ｆｏｏ　番組', recording: null }),
-			v2({ key: `channel-a|${start}|${seconds}`, status: 'MISSED', fullTitle: 'foo 番組', recording: null })
-		];
-		const detailResolver = resolver.createDetailResolver({});
-		const filtered = resolver.buildPage(entries, detailResolver, {
-			now, page: '1', limit: '1', search: 'foo 番組', status: 'missed'
-		});
-
-		assert.strictEqual(filtered.total, 2);
-		assert.strictEqual(filtered.pageSize, 1);
-		assert.strictEqual(filtered.totalPages, 2);
-		assert.strictEqual(filtered.items[0].key, `channel-a|${start}|${seconds}`);
-		const second = resolver.buildPage(entries, detailResolver, {
-			now, page: 2, limit: 1, search: 'ＦＯＯ　番組', status: 'MISSED'
-		});
-		assert.strictEqual(second.items[0].key, `channel-b|${start}|${seconds}`);
-		const sanitized = resolver.buildPage(entries, detailResolver, { now, page: 'bad', limit: 1000 });
-		assert.strictEqual(sanitized.page, 1);
-		assert.strictEqual(sanitized.pageSize, 200);
-		const classified = resolver.buildPage([
-			v2(),
-			v2({ key: `channel-d|${start + 7200000}|${seconds}`, start: start + 7200000, end: start + 9000000,
-				deletion: { deletedAt: now - 1000, reason: 'manual' } }),
-			v2({ key: `channel-m|${start + 10800000}|${seconds}`, start: start + 10800000, end: start + 12600000,
-				deletion: { deletedAt: null, reason: 'recorded-missing' } }),
-			v2({ status: 'MISSED', recording: null }),
-			v2({ status: 'SKIPPED_ONLY', recording: null })
-		], detailResolver, { now, results: 'recorded,deleted' });
-		assert.strictEqual(classified.total, 3);
-		assert.deepStrictEqual(classified.counts, { recorded: 2, deleted: 1, missing: 0, missed: 0, skipped: 0 });
-		assert.strictEqual(classified.items.filter(item => item.deletionKind === 'explicit').length, 1);
-		assert.strictEqual(classified.items.filter(item => item.deletionKind === 'missing').length, 1);
-		assert.strictEqual(resolver.buildPage(entries, detailResolver, { now, results: '' }).total, 0);
-		assert.throws(() => resolver.buildPage(entries, detailResolver, { now, status: 'not-a-status' }), RangeError);
-		assert.throws(() => resolver.buildPage(entries, detailResolver, { now, results: 'recorded,invalid' }), RangeError);
-
-		// The WUI combines recording warnings with the existing API's TS predicate;
-		// deleted history must never enter through the recording-warning branch.
-		const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8')
-		.replace("from './ts-analysis-review.js'", `from '${require('url').pathToFileURL(path.join(__dirname, '../next-web/services/ts-analysis-review.js')).href}'`);
-		const { hasRecordedResultWarnings } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
-		const cases = [
-			['normal', false, false, false], ['attention', true, false, false],
-			['ts', false, true, false], ['both', true, true, false],
-			['deleted-normal', false, false, true], ['deleted-attention', true, false, true],
-			['deleted-ts', false, true, true], ['deleted-both', true, true, true]
-		];
-		const recordings = cases.map(([id, attention, ts], index) => program({ id, title: id, fullTitle: id,
-			start: start + index * 1000, end: start + index * 1000 + seconds * 1000,
-			recorded: `/fixture/${id}.ts`, operatorActualSeconds: attention ? 100 : seconds,
-			ruleUid: index < 4 ? 'rule-current' : 'rule-deleted',
-			savedTsAnalysis: { result: { completed: true, status: ts ? 'SUSPECT' : 'NO_FINDINGS', ccErrorEvents: ts ? 4 : 0 } }
-		}));
-		const ledger = cases.map(([id, , , deleted], index) => v2({
-			key: `channel-a|${recordings[index].start}|${seconds}`, start: recordings[index].start, end: recordings[index].end,
-			recording: { recordedId: id }, fullTitle: id, ruleUid: recordings[index].ruleUid,
-			deletion: deleted ? { reason: 'manual', deletedAt: now - 1 } : null,
-			savedTsAnalysis: recordings[index].savedTsAnalysis
-		}));
-		const apiResolver = resolver.createDetailResolver({ recorded: recordings });
-		const loadAll = async options => resolver.buildPage(ledger, apiResolver, { ...options, now, limit: 200 }).items;
-		const pageSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/recorded-page.js'), 'utf8');
-		const context = vm.createContext({ warningsOnly: true, tsIssuesOnly: false, channelId: null, storageToken: null,
-			storageData: {}, hasRecordedResultWarnings, loadAllRecordedResults: loadAll, loadRecordedResultsWithStoragePaths: loadAll,
-			resolveStorageFilter: () => 'fixture-storage', resolveRecordedStorage: () => 'fixture-storage' });
-		vm.runInContext(pageSource.slice(pageSource.indexOf('  function matchesScopedResult('),
-			pageSource.indexOf('  async function loadResults(')), context);
-		const titles = async options => Array.from(await context.loadScopedResults(options), item => item.fullTitle).sort();
-		const options = { results: ['recorded', 'deleted', 'missing', 'missed'] };
-		assert.deepStrictEqual(await titles(options), ['attention', 'both']);
-		// Missed recordings are a result kind, not an attention state.
-		assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED' }), false);
-		assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED', deletionKind: 'explicit' }), false);
-		for (const tsDrop of [{ ccErrorEvents: 1 }, { teiPackets: 1 }, { scrambledPackets: 1 }, { syncErrorEvents: 1 }]) {
-			assert.strictEqual(hasRecordedResultWarnings({ status: 'RECORDED', tsDrop: { completed: true, ...tsDrop } }), false);
+			assert.strictEqual(result.total, 2);
+			assert.strictEqual(result.items.length, 1);
+			assert.strictEqual(result.appliedRuleUid, 'rule-a');
+			assert.strictEqual(resolved, 1);
+			assert.strictEqual(ruleResolved, 0);
 		}
-		assert.strictEqual(hasRecordedResultWarnings({ status: 'RECORDED', mirakurunDrop: { dropTotal: 1 } }), false);
-		context.warningsOnly = false; context.tsIssuesOnly = true;
-		const tsExpected = ['both', 'deleted-both', 'deleted-ts', 'ts'];
-		assert.deepStrictEqual(await titles(options), tsExpected);
-		context.warningsOnly = true;
-		assert.deepStrictEqual(await titles(options), ['attention', ...tsExpected].sort());
-		assert.deepStrictEqual(await titles({ results: ['deleted'] }), ['deleted-both', 'deleted-ts']);
-		assert.deepStrictEqual(await titles({ ...options, ruleUid: 'rule-current', search: 'attention' }), ['attention']);
-		context.channelId = 'other-channel';
-		assert.deepStrictEqual(await titles(options), []);
-		context.channelId = 'channel-a'; context.storageToken = 'fixture-storage';
-		assert.deepStrictEqual(await titles(options), ['attention', ...tsExpected].sort());
-		context.warningsOnly = false;
-		assert.deepStrictEqual(await titles(options), tsExpected);
+		// Filters, normalizes, sorts, and pages match results deterministically.
+		{
+			const now = start + 10 * 60 * 60 * 1000;
+			const entries = [
+				v2({ key: `channel-z|${start + 3600000}|${seconds}`, start: start + 3600000, end: start + 5400000, fullTitle: 'Other', recording: null }),
+				v2({ key: `channel-b|${start}|${seconds}`, status: 'MISSED', fullTitle: 'Ｆｏｏ　番組', recording: null }),
+				v2({ key: `channel-a|${start}|${seconds}`, status: 'MISSED', fullTitle: 'foo 番組', recording: null })
+			];
+			const detailResolver = resolver.createDetailResolver({});
+			const filtered = resolver.buildPage(entries, detailResolver, {
+				now, page: '1', limit: '1', search: 'foo 番組', status: 'missed'
+			});
+
+			assert.strictEqual(filtered.total, 2);
+			assert.strictEqual(filtered.pageSize, 1);
+			assert.strictEqual(filtered.totalPages, 2);
+			assert.strictEqual(filtered.items[0].key, `channel-a|${start}|${seconds}`);
+			const second = resolver.buildPage(entries, detailResolver, {
+				now, page: 2, limit: 1, search: 'ＦＯＯ　番組', status: 'MISSED'
+			});
+			assert.strictEqual(second.items[0].key, `channel-b|${start}|${seconds}`);
+			const sanitized = resolver.buildPage(entries, detailResolver, { now, page: 'bad', limit: 1000 });
+			assert.strictEqual(sanitized.page, 1);
+			assert.strictEqual(sanitized.pageSize, 200);
+			const classified = resolver.buildPage([
+				v2(),
+				v2({ key: `channel-d|${start + 7200000}|${seconds}`, start: start + 7200000, end: start + 9000000,
+					deletion: { deletedAt: now - 1000, reason: 'manual' } }),
+				v2({ key: `channel-m|${start + 10800000}|${seconds}`, start: start + 10800000, end: start + 12600000,
+					deletion: { deletedAt: null, reason: 'recorded-missing' } }),
+				v2({ status: 'MISSED', recording: null }),
+				v2({ status: 'SKIPPED_ONLY', recording: null })
+			], detailResolver, { now, results: 'recorded,deleted' });
+			assert.strictEqual(classified.total, 3);
+			assert.deepStrictEqual(classified.counts, { recorded: 2, deleted: 1, missing: 0, missed: 0, skipped: 0 });
+			assert.strictEqual(classified.items.filter(item => item.deletionKind === 'explicit').length, 1);
+			assert.strictEqual(classified.items.filter(item => item.deletionKind === 'missing').length, 1);
+			assert.strictEqual(resolver.buildPage(entries, detailResolver, { now, results: '' }).total, 0);
+			assert.throws(() => resolver.buildPage(entries, detailResolver, { now, status: 'not-a-status' }), RangeError);
+			assert.throws(() => resolver.buildPage(entries, detailResolver, { now, results: 'recorded,invalid' }), RangeError);
+
+			// Which results the WUI marks for attention.
+			const warningSource = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-result-warnings.js'), 'utf8')
+			.replace("from './ts-analysis-review.js'", `from '${require('url').pathToFileURL(path.join(__dirname, '../next-web/services/ts-analysis-review.js')).href}'`);
+			const { hasRecordedResultWarnings } = await import('data:text/javascript;base64,' + Buffer.from(warningSource).toString('base64'));
+			// Missed recordings are a result kind, not an attention state.
+			assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED' }), false);
+			assert.strictEqual(hasRecordedResultWarnings({ status: 'MISSED', deletionKind: 'explicit' }), false);
+			for (const tsDrop of [{ ccErrorEvents: 1 }, { teiPackets: 1 }, { scrambledPackets: 1 }, { syncErrorEvents: 1 }]) {
+				assert.strictEqual(hasRecordedResultWarnings({ status: 'RECORDED', tsDrop: { completed: true, ...tsDrop } }), false);
+			}
+			assert.strictEqual(hasRecordedResultWarnings({ status: 'RECORDED', mirakurunDrop: { dropTotal: 1 } }), false);
+		}
 	});
 
 	it('aggregates rule recording counts once without counting failures or duplicate history', function() {
@@ -626,66 +595,69 @@ describe('Match detail resolver', function() {
 		assert.ok(Object.hasOwn(invoke({ mode: 'summary' }).body, 'counts'));
 	});
 
-	it('resolves recordings by current ID and rejects ambiguous or history-only file targets', function() {
-		const exact = program({ id: 'recorded-exact', origId: 'shared-id', fullTitle: 'Exact' });
-		const other = program({ id: 'recorded-other', origId: 'shared-id' });
-		const wrongByHistory = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
-		const duplicateMatch = v2({ key: `channel-b|${start + 60000}|${seconds}` });
-		const match = v2();
+	it('finds files only through current recordings', () => {
+		// Resolves recordings by current ID and rejects ambiguous or history-only file targets.
+		{
+			const exact = program({ id: 'recorded-exact', origId: 'shared-id', fullTitle: 'Exact' });
+			const other = program({ id: 'recorded-other', origId: 'shared-id' });
+			const wrongByHistory = program({ id: 'recorded-a', start: start + 60000, end: start + 1860000 });
+			const duplicateMatch = v2({ key: `channel-b|${start + 60000}|${seconds}` });
+			const match = v2();
 
-		const sources = { recorded: [other, exact] };
-		assert.strictEqual(resolver.resolveRecordedProgram(exact.id, [], sources).program.fullTitle, 'Exact');
-		const direct = resolver.resolveRecordedProgram('recorded-a', [match], { recorded: [wrongByHistory] });
-		assert.strictEqual(direct.source, 'recorded');
-		assert.strictEqual(direct.program.start, wrongByHistory.start);
-		for (const [id, entries, inputs, code] of [
-			['shared-id', [], sources, 'ambiguous-recorded-id'],
-			['recorded-a', [match], { reserves2: [program({ recorded: undefined })] }, 'recorded-not-found'],
-			['recorded-a', [match, duplicateMatch], {}, 'ambiguous-match-id']
-		]) {
-			const result = resolver.resolveRecordedProgram(id, entries, inputs);
-			assert.strictEqual(result.source, null, code);
-			assert.strictEqual(result.program, null, code);
-			assert.strictEqual(result.resolution.error, code);
+			const sources = { recorded: [other, exact] };
+			assert.strictEqual(resolver.resolveRecordedProgram(exact.id, [], sources).program.fullTitle, 'Exact');
+			const direct = resolver.resolveRecordedProgram('recorded-a', [match], { recorded: [wrongByHistory] });
+			assert.strictEqual(direct.source, 'recorded');
+			assert.strictEqual(direct.program.start, wrongByHistory.start);
+			for (const [id, entries, inputs, code] of [
+				['shared-id', [], sources, 'ambiguous-recorded-id'],
+				['recorded-a', [match], { reserves2: [program({ recorded: undefined })] }, 'recorded-not-found'],
+				['recorded-a', [match, duplicateMatch], {}, 'ambiguous-match-id']
+			]) {
+				const result = resolver.resolveRecordedProgram(id, entries, inputs);
+				assert.strictEqual(result.source, null, code);
+				assert.strictEqual(result.program, null, code);
+				assert.strictEqual(result.resolution.error, code);
+			}
 		}
-	});
-
-	it('rejects match-only preview history before probing its former recording path', function() {
-		const script = fs.readFileSync(path.resolve(__dirname, '../api/script-recorded-program-preview.vm.js'), 'utf8');
-		let errorCode = null;
-		const matchFile = '/fixture/match.json';
-		const reserves2File = '/fixture/reserves2.json';
-		const context = {
-			request: { param: { id: 'recorded-a' }, query: {} },
-			response: {
-				error(code) { errorCode = code; },
-				head() { throw new Error('preview must not start without the current file'); },
-				end() {}
-			},
-			fs: {
-				existsSync(filename) {
-					assert.ok(filename === matchFile || filename === reserves2File, 'must not probe a match recording path');
-					return true;
+		// Rejects match-only preview history before probing its former recording path.
+		{
+			const script = fs.readFileSync(path.resolve(__dirname, '../api/script-recorded-program-preview.vm.js'), 'utf8');
+			let errorCode = null;
+			const matchFile = '/fixture/match.json';
+			const reserves2File = '/fixture/reserves2.json';
+			const context = {
+				request: { param: { id: 'recorded-a' }, query: {} },
+				response: {
+					error(code) { errorCode = code; },
+					head() { throw new Error('preview must not start without the current file'); },
+					end() {}
 				},
-				readFileSync(filename) {
-					if (filename === matchFile) return JSON.stringify([v2()]);
-					if (filename === reserves2File) return JSON.stringify([program({ id: 'reserve-a' })]);
-					throw new Error(`unexpected read ${filename}`);
-				}
-			},
-			define: { MATCH_DATA_FILE: matchFile, RESERVES2_DATA_FILE: reserves2File },
-			data: { recorded: [], reserves: [], schedule: [], status: { feature: { previewer: true } } },
-			matchDetailResolver: resolver,
-			child_process: {},
-			JSON,
-			String,
-			Number,
-			Array,
-			Object,
-			parseInt
-		};
+				fs: {
+					existsSync(filename) {
+						assert.ok(filename === matchFile || filename === reserves2File, 'must not probe a match recording path');
+						return true;
+					},
+					readFileSync(filename) {
+						if (filename === matchFile) return JSON.stringify([v2()]);
+						if (filename === reserves2File) return JSON.stringify([program({ id: 'reserve-a' })]);
+						throw new Error(`unexpected read ${filename}`);
+					}
+				},
+				define: { MATCH_DATA_FILE: matchFile, RESERVES2_DATA_FILE: reserves2File },
+				data: { recorded: [], reserves: [], schedule: [], status: { feature: { previewer: true } } },
+				matchDetailResolver: resolver,
+				child_process: {},
+				JSON,
+				String,
+				Number,
+				Array,
+				Object,
+				parseInt
+			};
 
-		vm.runInNewContext(script, context, { filename: 'api/script-recorded-program-preview.vm.js' });
-		assert.strictEqual(errorCode, 404);
+			vm.runInNewContext(script, context, { filename: 'api/script-recorded-program-preview.vm.js' });
+			assert.strictEqual(errorCode, 404);
+		}
 	});
 });

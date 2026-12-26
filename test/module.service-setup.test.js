@@ -36,176 +36,179 @@ function apps(root) {
 	}));
 }
 
-test('configures dedicated and shared PM2 and manages logrotate explicitly', t => {
-	const root = fixture(t);
-	const existing = apps(root);
-	const [operator, wui] = existing;
-	const stoppedWui = { ...wui, pid: 0, pm2_env: { ...wui.pm2_env, status: 'stopped' } };
-	const erroredOperator = { ...operator, pid: 0, pm2_env: { ...operator.pm2_env, status: 'errored' } };
-	const savedOnly = {name: 'other-saved-app', status: 'stopped'};
-	const backupOnly = {name: 'other-backup-app', status: 'online'};
-	for (const [before, saved, expected, after = existing, stopped = '', backup = []] of [
-		[[], [], ['start processes.json --only chinachu-operator,chinachu-wui', 'save', 'startup']],
-		[existing, existing, ['save']],
-		[existing, [savedOnly], [], existing, '', [backupOnly]],
-		[[erroredOperator, stoppedWui], [operator, stoppedWui],
-			['restart chinachu-operator', 'save'], [operator, stoppedWui], 'chinachu-wui']
-	]) {
-		const result = shell(root, String.raw`
-			set -e
-			manager_user=fixture
-			service_setup_user_home() { printf '%s/fixture-home\n' "$CHINACHU_DIR"; }
-			upgrade_pm2_runtime_valid() {
-				if [ -n "$setup_stopped" ]; then [ "$2" = chinachu-operator ]
-				else [ "$2" = 'chinachu-operator chinachu-wui' ]; fi
+test('sets up dedicated, shared and existing PM2', t => {
+	// Configures dedicated and shared PM2 and manages logrotate explicitly.
+	{
+		const root = fixture(t);
+		const existing = apps(root);
+		const [operator, wui] = existing;
+		const stoppedWui = { ...wui, pid: 0, pm2_env: { ...wui.pm2_env, status: 'stopped' } };
+		const erroredOperator = { ...operator, pid: 0, pm2_env: { ...operator.pm2_env, status: 'errored' } };
+		const savedOnly = {name: 'other-saved-app', status: 'stopped'};
+		const backupOnly = {name: 'other-backup-app', status: 'online'};
+		for (const [before, saved, expected, after = existing, stopped = '', backup = []] of [
+			[[], [], ['start processes.json --only chinachu-operator,chinachu-wui', 'save', 'startup']],
+			[existing, existing, ['save']],
+			[existing, [savedOnly], [], existing, '', [backupOnly]],
+			[[erroredOperator, stoppedWui], [operator, stoppedWui],
+				['restart chinachu-operator', 'save'], [operator, stoppedWui], 'chinachu-wui']
+		]) {
+			const result = shell(root, String.raw`
+				set -e
+				manager_user=fixture
+				service_setup_user_home() { printf '%s/fixture-home\n' "$CHINACHU_DIR"; }
+				upgrade_pm2_runtime_valid() {
+					if [ -n "$setup_stopped" ]; then [ "$2" = chinachu-operator ]
+					else [ "$2" = 'chinachu-operator chinachu-wui' ]; fi
+				}
+				manager_legacy_pid=''
+				active="$1"; manager_saved="$2"; fixture_after="$3"; setup_stopped="$4"; manager_backup="$5"
+				service_setup_read_manager() { manager_active="$active"; }
+				service_setup_account_helper() {
+					[ "$1:$2" = fixture:write ] || return 97
+					shift; service_setup_helper "$@"
+				}
+				service_setup_pm2_as_user() {
+					[ "$1" = fixture ] || return 97
+					shift; printf '%s\n' "$*" >> calls
+					case "$1" in start|restart) active="$fixture_after" ;; esac
+				}
+				service_setup_pm2_startup() { echo startup >> calls; touch enabled; }
+				service_setup_check_startup() { [ "$1" = fixture ] && [ -e enabled ]; }
+				systemctl() { [ "$*" = 'is-enabled --quiet pm2-fixture.service' ] && [ -e enabled ]; }
+				: > calls
+				rm -f enabled
+				if [ "$active" != '[]' ]; then touch enabled; fi
+				service_setup_apply
+			`, JSON.stringify(before), JSON.stringify(saved), JSON.stringify(after), stopped, JSON.stringify(backup));
+			assert.equal(result.status, 0, result.stdout + result.stderr);
+			assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean), expected);
+			if (saved.includes(savedOnly)) {
+				for (const [filename, foreign] of [['dump.pm2', savedOnly], ['dump.pm2.bak', backupOnly]]) {
+					const dump = JSON.parse(fs.readFileSync(path.join(root, 'fixture-home/.pm2', filename)));
+					assert.deepEqual(dump.map(row => row.name), [foreign.name, operator.name, wui.name]);
+					assert.deepEqual(dump[0], foreign);
+				}
 			}
-			manager_legacy_pid=''
-			active="$1"; manager_saved="$2"; fixture_after="$3"; setup_stopped="$4"; manager_backup="$5"
-			service_setup_read_manager() { manager_active="$active"; }
-			service_setup_account_helper() {
-				[ "$1:$2" = fixture:write ] || return 97
-				shift; service_setup_helper "$@"
+		}
+
+		const moduleEntry = (status, pid) => ({name: 'pm2-logrotate', pid, pm2_env: {status, pmx_module: true}});
+		const online = moduleEntry('online', 200);
+		const stopped = moduleEntry('stopped', 0);
+		for (const {mode, account, module, choice, expected, status = 0} of [
+			{mode: 'explicit', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture', 'confirm:install:y', 'fixture:install pm2-logrotate']},
+			{mode: 'explicit', account: 'root', choice: 'n', expected: ['inspect:root', 'repair:root', 'confirm:install:y']},
+			{mode: 'explicit', account: 'root', module: online, expected: ['inspect:root', 'repair:root']},
+			{mode: 'explicit', account: 'fixture', module: stopped, expected: ['inspect:fixture', 'repair:fixture', 'confirm:restart:n']},
+			{mode: 'menu', account: 'root', module: stopped, choice: 'y', expected: ['inspect:root', 'repair:root', 'confirm:restart:n', 'root:restart pm2-logrotate']},
+			{mode: 'noninteractive', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture', 'confirm:install:y']},
+			{mode: 'failed', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture'], status: 1}
+		]) {
+			const result = shell(root, String.raw`
+				mode="$1"; account="$2"; initial="$3"; running="$4"; answer="$5"
+				UPGRADE_USER=fixture; SERVICE_SETUP_LOCAL_USER=fixture
+				installer_lifecycle_lock() { :; }
+				function [ {
+					if [[ "$*" = '-t 0 ]' ]]; then [[ "$mode" != noninteractive ]]
+					else builtin [ "$@"; fi
+				}
+				service_setup_repair_selected_locked() {
+					printf 'repair:%s\n' "$1" >> calls
+					[ "$mode" != failed ]
+				}
+				service_setup_daemon_pid() {
+					printf 'inspect:%s\n' "$1" >> calls
+					[ "$1" = "$account" ]
+				}
+				service_setup_read_manager() { [ "$1" = "$account" ] && manager_active=$(cat active); }
+				service_setup_pm2_as_user() {
+					[ "$1" = "$account" ] || return 97
+					local user="$1"; shift
+					printf '%s:%s\n' "$user" "$*" >> calls
+					printf '%s\n' "$running" > active
+				}
+				confirm_installer_action() {
+					local action default=n reply="$answer"
+					if [ -n "$2" ]; then default="$2"; fi
+					case "$1" in *導入*) action=install ;; *起動*) action=restart ;; *) return 97 ;; esac
+					printf 'confirm:%s:%s\n' "$action" "$default" >> calls
+					if [ -z "$reply" ]; then reply="$default"; fi
+					[ -t 0 ] && [ "$reply" = y ]
+				}
+				: > calls
+				printf '%s\n' "$initial" > active
+				if [ "$mode" = menu ]; then
+					service_setup_logrotate <<< 2
+				else
+					service_setup_logrotate "$account"
+				fi
+			`, mode, account, JSON.stringify(module ? [...existing, module] : existing),
+				JSON.stringify([...existing, online]), choice || '');
+			assert.equal(result.status, status, result.stdout + result.stderr);
+			assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n'), expected);
+			assert.equal(result.stdout.includes('ログローテーションの管理先'), mode === 'menu');
+		}
+	}
+	// Reuses external PM2 and replaces a recognized Local PM2 link during user npm setup.
+	{
+		const root = fixture(t);
+		const home = path.join(root, 'home');
+		const localBin = path.join(home, '.local/bin');
+		const externalBin = path.join(root, 'external/bin');
+		const externalCli = path.join(root, 'external/pm2/bin/pm2');
+		const wrapper = path.join(root, '.nave/pm2');
+		for (const directory of [localBin, externalBin, path.dirname(externalCli), path.dirname(wrapper)]) {
+			fs.mkdirSync(directory, {recursive: true});
+		}
+		fs.writeFileSync(wrapper, '#!/bin/bash\n# Chinachu managed PM2\nexit 98\n', {mode: 0o755});
+		fs.writeFileSync(externalCli, '#!/bin/sh\nprintf "PM2 %s\\n" "$*"\n', {mode: 0o755});
+		const pm2 = path.join(externalBin, 'pm2');
+		fs.symlinkSync(externalCli, pm2);
+		const link = path.join(localBin, 'pm2');
+		fs.symlinkSync(wrapper, link);
+		const npm = path.join(externalBin, 'npm');
+		fs.writeFileSync(npm, `#!/bin/sh
+			printf '%s\\n' "$@" > "$HOME/npm-calls"
+			cp "${externalCli}" "$HOME/.local/bin/pm2-fixture"
+			mkdir -p "$HOME/.local/lib/node_modules/pm2/bin"
+			mv "$HOME/.local/bin/pm2-fixture" "$HOME/.local/lib/node_modules/pm2/bin/pm2"
+			ln -s ../lib/node_modules/pm2/bin/pm2 "$HOME/.local/bin/pm2"
+		`, {mode: 0o755});
+		fs.symlinkSync('/bin/true', path.join(externalBin, 'node'));
+		const setup = String.raw`
+			home="$1"; external="$2"
+			service_setup_shell() {
+				shift
+				HOME="$home" PATH="$home/.local/bin:$external:$PATH" CHINACHU_NAVE_DIR="$NAVE_DIR" bash -c "$@"
 			}
-			service_setup_pm2_as_user() {
-				[ "$1" = fixture ] || return 97
-				shift; printf '%s\n' "$*" >> calls
-				case "$1" in start|restart) active="$fixture_after" ;; esac
-			}
-			service_setup_pm2_startup() { echo startup >> calls; touch enabled; }
-			service_setup_check_startup() { [ "$1" = fixture ] && [ -e enabled ]; }
-			systemctl() { [ "$*" = 'is-enabled --quiet pm2-fixture.service' ] && [ -e enabled ]; }
-			: > calls
-			rm -f enabled
-			if [ "$active" != '[]' ]; then touch enabled; fi
-			service_setup_apply
-		`, JSON.stringify(before), JSON.stringify(saved), JSON.stringify(after), stopped, JSON.stringify(backup));
+			service_setup_prepare_pm2 fixture
+		`;
+		let result = shell(root, setup, home, externalBin);
 		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean), expected);
-		if (saved.includes(savedOnly)) {
-			for (const [filename, foreign] of [['dump.pm2', savedOnly], ['dump.pm2.bak', backupOnly]]) {
-				const dump = JSON.parse(fs.readFileSync(path.join(root, 'fixture-home/.pm2', filename)));
-				assert.deepEqual(dump.map(row => row.name), [foreign.name, operator.name, wui.name]);
-				assert.deepEqual(dump[0], foreign);
-			}
-		}
-	}
-
-	const moduleEntry = (status, pid) => ({name: 'pm2-logrotate', pid, pm2_env: {status, pmx_module: true}});
-	const online = moduleEntry('online', 200);
-	const stopped = moduleEntry('stopped', 0);
-	for (const {mode, account, module, choice, expected, status = 0} of [
-		{mode: 'explicit', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture', 'confirm:install:y', 'fixture:install pm2-logrotate']},
-		{mode: 'explicit', account: 'root', choice: 'n', expected: ['inspect:root', 'repair:root', 'confirm:install:y']},
-		{mode: 'explicit', account: 'root', module: online, expected: ['inspect:root', 'repair:root']},
-		{mode: 'explicit', account: 'fixture', module: stopped, expected: ['inspect:fixture', 'repair:fixture', 'confirm:restart:n']},
-		{mode: 'menu', account: 'root', module: stopped, choice: 'y', expected: ['inspect:root', 'repair:root', 'confirm:restart:n', 'root:restart pm2-logrotate']},
-		{mode: 'noninteractive', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture', 'confirm:install:y']},
-		{mode: 'failed', account: 'fixture', expected: ['inspect:fixture', 'repair:fixture'], status: 1}
-	]) {
-		const result = shell(root, String.raw`
-			mode="$1"; account="$2"; initial="$3"; running="$4"; answer="$5"
-			UPGRADE_USER=fixture; SERVICE_SETUP_LOCAL_USER=fixture
-			installer_lifecycle_lock() { :; }
-			function [ {
-				if [[ "$*" = '-t 0 ]' ]]; then [[ "$mode" != noninteractive ]]
-				else builtin [ "$@"; fi
-			}
-			service_setup_repair_selected_locked() {
-				printf 'repair:%s\n' "$1" >> calls
-				[ "$mode" != failed ]
-			}
-			service_setup_daemon_pid() {
-				printf 'inspect:%s\n' "$1" >> calls
-				[ "$1" = "$account" ]
-			}
-			service_setup_read_manager() { [ "$1" = "$account" ] && manager_active=$(cat active); }
-			service_setup_pm2_as_user() {
-				[ "$1" = "$account" ] || return 97
-				local user="$1"; shift
-				printf '%s:%s\n' "$user" "$*" >> calls
-				printf '%s\n' "$running" > active
-			}
-			confirm_installer_action() {
-				local action default=n reply="$answer"
-				if [ -n "$2" ]; then default="$2"; fi
-				case "$1" in *導入*) action=install ;; *起動*) action=restart ;; *) return 97 ;; esac
-				printf 'confirm:%s:%s\n' "$action" "$default" >> calls
-				if [ -z "$reply" ]; then reply="$default"; fi
-				[ -t 0 ] && [ "$reply" = y ]
-			}
-			: > calls
-			printf '%s\n' "$initial" > active
-			if [ "$mode" = menu ]; then
-				service_setup_logrotate <<< 2
-			else
-				service_setup_logrotate "$account"
-			fi
-		`, mode, account, JSON.stringify(module ? [...existing, module] : existing),
-			JSON.stringify([...existing, online]), choice || '');
-		assert.equal(result.status, status, result.stdout + result.stderr);
-		assert.deepEqual(fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n'), expected);
-		assert.equal(result.stdout.includes('ログローテーションの管理先'), mode === 'menu');
-	}
-});
-
-test('reuses external PM2 and replaces a recognized Local PM2 link during user npm setup', t => {
-	const root = fixture(t);
-	const home = path.join(root, 'home');
-	const localBin = path.join(home, '.local/bin');
-	const externalBin = path.join(root, 'external/bin');
-	const externalCli = path.join(root, 'external/pm2/bin/pm2');
-	const wrapper = path.join(root, '.nave/pm2');
-	for (const directory of [localBin, externalBin, path.dirname(externalCli), path.dirname(wrapper)]) {
-		fs.mkdirSync(directory, {recursive: true});
-	}
-	fs.writeFileSync(wrapper, '#!/bin/bash\n# Chinachu managed PM2\nexit 98\n', {mode: 0o755});
-	fs.writeFileSync(externalCli, '#!/bin/sh\nprintf "PM2 %s\\n" "$*"\n', {mode: 0o755});
-	const pm2 = path.join(externalBin, 'pm2');
-	fs.symlinkSync(externalCli, pm2);
-	const link = path.join(localBin, 'pm2');
-	fs.symlinkSync(wrapper, link);
-	const npm = path.join(externalBin, 'npm');
-	fs.writeFileSync(npm, `#!/bin/sh
-		printf '%s\\n' "$@" > "$HOME/npm-calls"
-		cp "${externalCli}" "$HOME/.local/bin/pm2-fixture"
-		mkdir -p "$HOME/.local/lib/node_modules/pm2/bin"
-		mv "$HOME/.local/bin/pm2-fixture" "$HOME/.local/lib/node_modules/pm2/bin/pm2"
-		ln -s ../lib/node_modules/pm2/bin/pm2 "$HOME/.local/bin/pm2"
-	`, {mode: 0o755});
-	fs.symlinkSync('/bin/true', path.join(externalBin, 'node'));
-	const setup = String.raw`
-		home="$1"; external="$2"
-		service_setup_shell() {
-			shift
-			HOME="$home" PATH="$home/.local/bin:$external:$PATH" CHINACHU_NAVE_DIR="$NAVE_DIR" bash -c "$@"
-		}
-		service_setup_prepare_pm2 fixture
-	`;
-	let result = shell(root, setup, home, externalBin);
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	assert.match(result.stdout, /外部 PM2 を再利用します/);
-	assert(!fs.existsSync(link));
-	assert(!fs.existsSync(path.join(home, 'npm-calls')));
-	fs.unlinkSync(pm2);
-	fs.symlinkSync(wrapper, link);
-	result = shell(root, setup, home, externalBin);
-	if (process.getuid() === 0) {
-		assert.equal(result.status, 1, result.stdout + result.stderr);
-		assert.equal(fs.readlinkSync(link), wrapper);
+		assert.match(result.stdout, /外部 PM2 を再利用します/);
+		assert(!fs.existsSync(link));
 		assert(!fs.existsSync(path.join(home, 'npm-calls')));
-	} else {
-		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.match(result.stdout, /外部 PM2:/);
-		assert.deepEqual(fs.readFileSync(path.join(home, 'npm-calls'), 'utf8').trim().split('\n'),
-			['install', '--global', '--prefix', path.join(home, '.local'), 'pm2']);
-		assert(!fs.realpathSync(link).startsWith(path.join(root, '.nave')));
-		for (const file of ['.bashrc', '.profile']) {
-			const login = shell(root, 'HOME="$1"; . "$HOME/$2"; . "$HOME/$2"; command -v pm2', home, file);
-			assert.equal(login.status, 0, login.stderr);
-			assert.equal(login.stdout.trim(), link);
+		fs.unlinkSync(pm2);
+		fs.symlinkSync(wrapper, link);
+		result = shell(root, setup, home, externalBin);
+		if (process.getuid() === 0) {
+			assert.equal(result.status, 1, result.stdout + result.stderr);
+			assert.equal(fs.readlinkSync(link), wrapper);
+			assert(!fs.existsSync(path.join(home, 'npm-calls')));
+		} else {
+			assert.equal(result.status, 0, result.stdout + result.stderr);
+			assert.match(result.stdout, /外部 PM2:/);
+			assert.deepEqual(fs.readFileSync(path.join(home, 'npm-calls'), 'utf8').trim().split('\n'),
+				['install', '--global', '--prefix', path.join(home, '.local'), 'pm2']);
+			assert(!fs.realpathSync(link).startsWith(path.join(root, '.nave')));
+			for (const file of ['.bashrc', '.profile']) {
+				const login = shell(root, 'HOME="$1"; . "$HOME/$2"; . "$HOME/$2"; command -v pm2', home, file);
+				assert.equal(login.status, 0, login.stderr);
+				assert.equal(login.stdout.trim(), link);
+			}
 		}
+		assert(fs.existsSync(wrapper));
 	}
-	assert(fs.existsSync(wrapper));
 });
 
 // PM2 commands operate on these in-fixture state files. Saved-file parsing,

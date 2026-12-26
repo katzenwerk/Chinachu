@@ -20,20 +20,23 @@ const reserve = (id, hours, extra) => ({ id, channel, start: now + hours * HOUR,
 const run = (availableBytes, reserves) => forecastShortage({ group: { filesystemId: '8:1', roots: ['/mnt/a/tv'], availableBytes },
 	config, reserves, recorded, limitBytes: 5 * GB, now, mountInfo });
 
-test('the shortage is found in the reservations of the same disk', () => {
-	const reserves = [reserve('1', 1), reserve('2', 2, { recordedDirId: 'b' }), reserve('3', 3, { isSkip: true }), reserve('4', 4, { recordedDirId: 'same' })];
-	assert.deepEqual(run(24 * GB, reserves), { at: now + 5 * HOUR, basis: 'reservations' });
-	assert.match(describeForecast(run(24 * GB, reserves), now), /^あと約5時間で容量不足になる見込みです（1月1日.*14時ごろ、/);
-});
-
-test('beyond the reservations the recent pace is used, and a distant shortage has no date', () => {
-	const soon = run(45 * GB, [reserve('1', 1)]);
-	assert.equal(soon.basis, 'pace');
-	assert.ok(Math.abs(soon.at - (now + 2 * HOUR + 3 * 24 * HOUR)) < HOUR);
-	assert.match(describeForecast(soon, now), /^あと約3日で.*（1月4日ごろ、/);
-	assert.deepEqual([4, 3, 0].map(days => isSoon(soon, days, now)), [true, false, false]);
-	assert.equal(run(5000 * GB, []).at, null);
-	assert.equal(isSoon(run(5000 * GB, []), 60, now), false);
+test('the shortage date comes from reservations, then from the recent pace', () => {
+	// The shortage is found in the reservations of the same disk.
+	{
+		const reserves = [reserve('1', 1), reserve('2', 2, { recordedDirId: 'b' }), reserve('3', 3, { isSkip: true }), reserve('4', 4, { recordedDirId: 'same' })];
+		assert.deepEqual(run(24 * GB, reserves), { at: now + 5 * HOUR, basis: 'reservations' });
+		assert.match(describeForecast(run(24 * GB, reserves), now), /^あと約5時間で容量不足になる見込みです（1月1日.*14時ごろ、/);
+	}
+	// Beyond the reservations the recent pace is used, and a distant shortage has no date.
+	{
+		const soon = run(45 * GB, [reserve('1', 1)]);
+		assert.equal(soon.basis, 'pace');
+		assert.ok(Math.abs(soon.at - (now + 2 * HOUR + 3 * 24 * HOUR)) < HOUR);
+		assert.match(describeForecast(soon, now), /^あと約3日で.*（1月4日ごろ、/);
+		assert.deepEqual([4, 3, 0].map(days => isSoon(soon, days, now)), [true, false, false]);
+		assert.equal(run(5000 * GB, []).at, null);
+		assert.equal(isSoon(run(5000 * GB, []), 60, now), false);
+	}
 });
 
 // Usually 8 GB each but 10 GB at most, which is what counts; 5 GB are to be kept free.

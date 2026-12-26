@@ -17,19 +17,22 @@ function createProcessFixture(options) {
 }
 
 describe('Runtime privilege drop', function() {
-	it('initializes supplementary groups before setgid and setuid for root', function() {
-		const { calls, fixture } = createProcessFixture({ uid: 0 });
+	it('drops root privileges in a safe order, or refuses', () => {
+		// Initializes supplementary groups before setgid and setuid for root.
+		{
+			const { calls, fixture } = createProcessFixture({ uid: 0 });
 
-		assert.strictEqual(runtimePrivileges.dropPrivileges(fixture, { uid: 'chinachu', gid: 'video' }), true);
-		assert.deepStrictEqual(calls, [
-			[ 'initgroups', 'chinachu', 'video' ],
-			[ 'setgid', 'video' ],
-			[ 'setuid', 'chinachu' ]
-		]);
-	});
-
-	it('rejects a root privilege drop without config uid', function() {
-		const { fixture } = createProcessFixture({ uid: 0 });
-		assert.throws(() => runtimePrivileges.dropPrivileges(fixture, { gid: 'video' }), /uid.*required/);
+			assert.strictEqual(runtimePrivileges.dropPrivileges(fixture, { uid: 'chinachu', gid: 'video' }), true);
+			assert.deepStrictEqual(calls, [
+				[ 'initgroups', 'chinachu', 'video' ],
+				[ 'setgid', 'video' ],
+				[ 'setuid', 'chinachu' ]
+			]);
+		}
+		// Rejects a root privilege drop without config uid.
+		{
+			const { fixture } = createProcessFixture({ uid: 0 });
+			assert.throws(() => runtimePrivileges.dropPrivileges(fixture, { gid: 'video' }), /uid.*required/);
+		}
 	});
 });

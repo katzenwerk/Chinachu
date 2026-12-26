@@ -106,24 +106,27 @@ function integrationFixture(options) {
 }
 
 describe('Mirakurun EPG reconciliation', function() {
-	it('recovers a completed clean cycle without observing its active parent event', async function() {
-		const fixture = integrationFixture({
-			children: [ {}, { hasSkipped: true, hasAborted: true } ]
-		});
-		const cycle = await fixture.reconciler.check();
+	it('recovers a missed cycle only when it completed cleanly', async () => {
+		// Recovers a completed clean cycle without observing its active parent event.
+		{
+			const fixture = integrationFixture({
+				children: [ {}, { hasSkipped: true, hasAborted: true } ]
+			});
+			const cycle = await fixture.reconciler.check();
 
-		assert.strictEqual(cycle.parentId, 'parent-latest');
-		assert.deepStrictEqual(cycle.summary, { total: 2, completed: 1, skipped: 1, failed: 0, aborted: 0 });
-		assert.strictEqual(fixture.runtime.starts, 1);
-		assert.match(fixture.runtime.logs.join('\n'), /EPG: reconciliation recovered: parent=parent-latest/);
-	});
-
-	it('does not start recovery for failed or abnormal aborted cycles', async function() {
-		for (const child of [ { hasFailed: true }, { hasAborted: true } ]) {
-			const fixture = integrationFixture({ children: [ child ] });
-			await fixture.reconciler.check();
-			assert.strictEqual(fixture.runtime.starts, 0);
-			assert.match(fixture.runtime.logs.join('\n'), /EPG: reconciliation skipped: parent=parent-latest/);
+			assert.strictEqual(cycle.parentId, 'parent-latest');
+			assert.deepStrictEqual(cycle.summary, { total: 2, completed: 1, skipped: 1, failed: 0, aborted: 0 });
+			assert.strictEqual(fixture.runtime.starts, 1);
+			assert.match(fixture.runtime.logs.join('\n'), /EPG: reconciliation recovered: parent=parent-latest/);
+		}
+		// Does not start recovery for failed or abnormal aborted cycles.
+		{
+			for (const child of [ { hasFailed: true }, { hasAborted: true } ]) {
+				const fixture = integrationFixture({ children: [ child ] });
+				await fixture.reconciler.check();
+				assert.strictEqual(fixture.runtime.starts, 0);
+				assert.match(fixture.runtime.logs.join('\n'), /EPG: reconciliation skipped: parent=parent-latest/);
+			}
 		}
 	});
 

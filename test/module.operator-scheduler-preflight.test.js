@@ -214,189 +214,194 @@ function createOperatorLaunchFixture(store) {
 }
 
 describe('Operator scheduler preflight', function() {
-	it('classifies clean, content, metadata-only, and unavailable inputs', async function() {
-		assert.deepStrictEqual(preflightModule.projectReserves([{ id: 'manual', isManualReserved: true, recordingHandoffProtected: true,
-			recordingBoundaryPolicy: 'end', allowEndLack: true }]), [{ id: 'manual', isManualReserved: true }]);
-		const local = createFixture();
-		try {
-			assert.deepStrictEqual(await local.preflight.check(), {
-				dirty: false,
-				reasons: [],
-				advisory: [],
-				lastSchedulerStartedAt: 3000,
-				lastSchedulerSuccessAt: 3500
-			});
-			const future = new Date(Date.now() + 5000);
-			fs.utimesSync(local.paths.rules, future, future);
-			assert.strictEqual((await local.preflight.check()).reasons.includes('rules'), false);
-			let entered;
-			let release;
-			const fetching = new Promise(resolve => { entered = resolve; });
-			const remoteReady = new Promise(resolve => { release = resolve; });
-			const fetchJobs = local.preflight.fetchJobs;
-			local.preflight.fetchJobs = () => { entered(); return remoteReady.then(fetchJobs); };
-			const checking = local.preflight.check();
-			assert.strictEqual(local.preflight.check(), checking);
-			await fetching;
-			assert.ok(local.preflight.worker, 'The actual check must execute in a Worker');
-			writeJson(local.paths.rules, [ { types: [ 'BS' ] } ]);
-			release();
-			const changedWhileChecking = await checking;
-			assert.strictEqual(changedWhileChecking.dirty, true);
-			assert.ok(changedWhileChecking.reasons.includes('preflight-input-changed'));
-			assert.strictEqual(local.preflight.worker, null);
-			assert.strictEqual(local.preflight.getState().checkPending, false);
-			local.preflight.fetchJobs = fetchJobs;
-			assert.ok((await local.preflight.check()).reasons.includes('rules'));
-			writeJson(local.paths.rules, local.values.rules);
-			writeJson(local.paths.recorded, [{ id: 'new-recording' }]);
-			const recordedOnly = await local.preflight.check();
-			assert.strictEqual(recordedOnly.dirty, false);
-			assert.ok(recordedOnly.advisory.includes('recorded'));
-		} finally {
-			await local.cleanup();
-		}
-
-		const remote = createFixture();
-		try {
-			for (const name of [ 'jobs', 'services', 'tuners' ]) {
-				const property = 'fetch' + name.charAt(0).toUpperCase() + name.slice(1);
-				const original = remote.preflight[property];
-				remote.preflight[property] = () => Promise.reject(new Error('unavailable'));
-				const result = await remote.preflight.check();
-				assert.ok(result.reasons.includes(name === 'jobs' ? 'epg-unavailable' : name + '-unavailable'));
-				remote.preflight[property] = original;
-			}
-		} finally {
-			await remote.cleanup();
-		}
-	});
-
-	it('skips clean periodic checks, starts dirty updates, and falls back after worker failure', async function() {
-		for (const testCase of [
-			{
-				workerFailure: false,
-				expectedStarted: false,
-				expectedStarts: 0
-			},
-			{
-				workerFailure: false,
-				changedRules: true,
-				expectedStarted: true,
-				expectedStarts: 1
-			},
-			{
-				workerFailure: true,
-				expectedStarted: true,
-				expectedStarts: 1
-			}
-		]) {
-			let starts = 0;
-			const logs = [];
-			const fixture = createFixture();
-			if (testCase.changedRules) writeJson(fixture.paths.rules, [{ types: ['BS'] }]);
-			if (testCase.workerFailure) {
-				fixture.preflight.fetchJobs = async () => {
-					await fixture.preflight.worker.terminate();
-					return jobsFixture();
-				};
-			}
-			const runner = new preflightModule.ShadowPeriodicScheduler({
-				preflight: fixture.preflight,
-				startScheduler: () => { starts++; return true; },
-				log: message => logs.push(message)
-			});
+	it('starts the Scheduler only for changed inputs, or when they cannot be checked', async () => {
+		// Classifies clean, content, metadata-only, and unavailable inputs.
+		{
+			assert.deepStrictEqual(preflightModule.projectReserves([{ id: 'manual', isManualReserved: true, recordingHandoffProtected: true,
+				recordingBoundaryPolicy: 'end', allowEndLack: true }]), [{ id: 'manual', isManualReserved: true }]);
+			const local = createFixture();
 			try {
-				const first = runner.request();
-				const second = runner.request();
-				assert.strictEqual(first, second);
-				assert.strictEqual((await first).started, testCase.expectedStarted);
-				assert.strictEqual(starts, testCase.expectedStarts);
-				assert.strictEqual(logs.length, 1);
-				assert.strictEqual(fixture.preflight.worker, null);
-				assert.strictEqual(fixture.preflight.getState().checkPending, false);
-				if (testCase.workerFailure) assert.match(logs[0], /preflight-error/);
+				assert.deepStrictEqual(await local.preflight.check(), {
+					dirty: false,
+					reasons: [],
+					advisory: [],
+					lastSchedulerStartedAt: 3000,
+					lastSchedulerSuccessAt: 3500
+				});
+				const future = new Date(Date.now() + 5000);
+				fs.utimesSync(local.paths.rules, future, future);
+				assert.strictEqual((await local.preflight.check()).reasons.includes('rules'), false);
+				let entered;
+				let release;
+				const fetching = new Promise(resolve => { entered = resolve; });
+				const remoteReady = new Promise(resolve => { release = resolve; });
+				const fetchJobs = local.preflight.fetchJobs;
+				local.preflight.fetchJobs = () => { entered(); return remoteReady.then(fetchJobs); };
+				const checking = local.preflight.check();
+				assert.strictEqual(local.preflight.check(), checking);
+				await fetching;
+				assert.ok(local.preflight.worker, 'The actual check must execute in a Worker');
+				writeJson(local.paths.rules, [ { types: [ 'BS' ] } ]);
+				release();
+				const changedWhileChecking = await checking;
+				assert.strictEqual(changedWhileChecking.dirty, true);
+				assert.ok(changedWhileChecking.reasons.includes('preflight-input-changed'));
+				assert.strictEqual(local.preflight.worker, null);
+				assert.strictEqual(local.preflight.getState().checkPending, false);
+				local.preflight.fetchJobs = fetchJobs;
+				assert.ok((await local.preflight.check()).reasons.includes('rules'));
+				writeJson(local.paths.rules, local.values.rules);
+				writeJson(local.paths.recorded, [{ id: 'new-recording' }]);
+				const recordedOnly = await local.preflight.check();
+				assert.strictEqual(recordedOnly.dirty, false);
+				assert.ok(recordedOnly.advisory.includes('recorded'));
 			} finally {
-				runner.stop();
-				await fixture.cleanup();
+				await local.cleanup();
+			}
+
+			const remote = createFixture();
+			try {
+				for (const name of [ 'jobs', 'services', 'tuners' ]) {
+					const property = 'fetch' + name.charAt(0).toUpperCase() + name.slice(1);
+					const original = remote.preflight[property];
+					remote.preflight[property] = () => Promise.reject(new Error('unavailable'));
+					const result = await remote.preflight.check();
+					assert.ok(result.reasons.includes(name === 'jobs' ? 'epg-unavailable' : name + '-unavailable'));
+					remote.preflight[property] = original;
+				}
+			} finally {
+				await remote.cleanup();
+			}
+		}
+		// Skips clean periodic checks, starts dirty updates, and falls back after worker failure.
+		{
+			for (const testCase of [
+				{
+					workerFailure: false,
+					expectedStarted: false,
+					expectedStarts: 0
+				},
+				{
+					workerFailure: false,
+					changedRules: true,
+					expectedStarted: true,
+					expectedStarts: 1
+				},
+				{
+					workerFailure: true,
+					expectedStarted: true,
+					expectedStarts: 1
+				}
+			]) {
+				let starts = 0;
+				const logs = [];
+				const fixture = createFixture();
+				if (testCase.changedRules) writeJson(fixture.paths.rules, [{ types: ['BS'] }]);
+				if (testCase.workerFailure) {
+					fixture.preflight.fetchJobs = async () => {
+						await fixture.preflight.worker.terminate();
+						return jobsFixture();
+					};
+				}
+				const runner = new preflightModule.ShadowPeriodicScheduler({
+					preflight: fixture.preflight,
+					startScheduler: () => { starts++; return true; },
+					log: message => logs.push(message)
+				});
+				try {
+					const first = runner.request();
+					const second = runner.request();
+					assert.strictEqual(first, second);
+					assert.strictEqual((await first).started, testCase.expectedStarted);
+					assert.strictEqual(starts, testCase.expectedStarts);
+					assert.strictEqual(logs.length, 1);
+					assert.strictEqual(fixture.preflight.worker, null);
+					assert.strictEqual(fixture.preflight.getState().checkPending, false);
+					if (testCase.workerFailure) assert.match(logs[0], /preflight-error/);
+				} finally {
+					runner.stop();
+					await fixture.cleanup();
+				}
 			}
 		}
 	});
-
 });
 
 describe('Operator EPG scheduler requests', function() {
-	it('records successful parents and releases failed Scheduler launches exactly once', function() {
-		const fixture = createStateFixture();
-		try {
-			const request = createOperatorLaunchFixture(fixture.store);
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-1', cleanSummary()), true);
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-1', cleanSummary()), false);
-			assert.strictEqual(request.children.length, 1);
-			assert.strictEqual(fixture.store.load().lastAppliedParentId, null);
+	it('applies each successful EPG parent once and ignores failed ones', () => {
+		// Records successful parents and releases failed Scheduler launches exactly once.
+		{
+			const fixture = createStateFixture();
+			try {
+				const request = createOperatorLaunchFixture(fixture.store);
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-1', cleanSummary()), true);
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-1', cleanSummary()), false);
+				assert.strictEqual(request.children.length, 1);
+				assert.strictEqual(fixture.store.load().lastAppliedParentId, null);
 
-			fixture.store.recordSchedulerSuccess(4500, 5000);
-			request.children[0].emit('exit', 0, null);
-			request.children[0].emit('close', 0, null);
-			const saved = fixture.store.load();
-			assert.strictEqual(saved.lastSchedulerStartedAt, 4500);
-			assert.strictEqual(saved.lastSchedulerSuccessAt, 5000);
-			assert.strictEqual(saved.lastAppliedParentId, 'parent-1');
-			assert.strictEqual(request.runtime.scheduler, null);
-			assert.strictEqual(request.runtime.schedulerStartedAt, 0);
+				fixture.store.recordSchedulerSuccess(4500, 5000);
+				request.children[0].emit('exit', 0, null);
+				request.children[0].emit('close', 0, null);
+				const saved = fixture.store.load();
+				assert.strictEqual(saved.lastSchedulerStartedAt, 4500);
+				assert.strictEqual(saved.lastSchedulerSuccessAt, 5000);
+				assert.strictEqual(saved.lastAppliedParentId, 'parent-1');
+				assert.strictEqual(request.runtime.scheduler, null);
+				assert.strictEqual(request.runtime.schedulerStartedAt, 0);
 
-			request.runtime.failNext = true;
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), true);
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-3', cleanSummary()), true);
-			const failedChild = request.children[1];
-			failedChild.emit('error', new Error('spawn ./chinachu ENOENT'));
-			assert.strictEqual(request.children.length, 3, 'Pending work must start after launch failure');
-			assert.strictEqual(request.runtime.scheduler, request.children[2]);
-			failedChild.emit('exit', 0, null);
-			failedChild.emit('close', 0, null);
-			assert.strictEqual(request.runtime.scheduler, request.children[2], 'Late events must not clear the next child');
-			assert.strictEqual(fixture.store.load().lastAppliedParentId, 'parent-1');
-			assert.strictEqual(request.coordinator.activeParentIds.has('parent-2'), false);
-			request.children[2].emit('error', new Error('kill EPERM'));
-			request.children[2].emit('error', new Error('kill EPERM'));
-			assert.strictEqual(request.runtime.scheduler, request.children[2], 'A signalling error must not release a running child');
-			request.children[2].emit('exit', 1, null);
-			request.children[2].emit('close', 1, null);
-			assert.strictEqual(request.runtime.scheduler, null);
-			assert.strictEqual(request.runtime.schedulerStartedAt, 0);
+				request.runtime.failNext = true;
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), true);
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-3', cleanSummary()), true);
+				const failedChild = request.children[1];
+				failedChild.emit('error', new Error('spawn ./chinachu ENOENT'));
+				assert.strictEqual(request.children.length, 3, 'Pending work must start after launch failure');
+				assert.strictEqual(request.runtime.scheduler, request.children[2]);
+				failedChild.emit('exit', 0, null);
+				failedChild.emit('close', 0, null);
+				assert.strictEqual(request.runtime.scheduler, request.children[2], 'Late events must not clear the next child');
+				assert.strictEqual(fixture.store.load().lastAppliedParentId, 'parent-1');
+				assert.strictEqual(request.coordinator.activeParentIds.has('parent-2'), false);
+				request.children[2].emit('error', new Error('kill EPERM'));
+				request.children[2].emit('error', new Error('kill EPERM'));
+				assert.strictEqual(request.runtime.scheduler, request.children[2], 'A signalling error must not release a running child');
+				request.children[2].emit('exit', 1, null);
+				request.children[2].emit('close', 1, null);
+				assert.strictEqual(request.runtime.scheduler, null);
+				assert.strictEqual(request.runtime.schedulerStartedAt, 0);
 
-			request.runtime.throwNext = true;
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), false);
-			assert.strictEqual(request.coordinator.activeParentIds.size, 0);
-			request.runtime.failNext = true;
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), true);
-			request.runtime.shutdownStarted = true;
-			request.runtime.maintenanceBusy = true;
-			request.children[3].emit('error', new Error('spawn ./chinachu EACCES'));
-			request.children[3].emit('close', -1, null);
-			assert.strictEqual(request.runtime.scheduler, null);
-			assert.strictEqual(request.runtime.schedulerStartedAt, 0);
-			assert.deepStrictEqual(request.exits, [], 'Shutdown waits for recorded maintenance');
-			request.runtime.maintenanceBusy = false;
-			request.runtime.completeOperatorShutdown();
-			assert.deepStrictEqual(request.exits, [0], 'Shutdown completion must run only once');
-			assert.strictEqual(fixture.store.load().lastAppliedParentId, 'parent-1');
-			assert.ok(request.logs.some(message => /Scheduler process failed.*ENOENT/.test(message)));
-		} finally {
-			fixture.cleanup();
+				request.runtime.throwNext = true;
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), false);
+				assert.strictEqual(request.coordinator.activeParentIds.size, 0);
+				request.runtime.failNext = true;
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-2', cleanSummary()), true);
+				request.runtime.shutdownStarted = true;
+				request.runtime.maintenanceBusy = true;
+				request.children[3].emit('error', new Error('spawn ./chinachu EACCES'));
+				request.children[3].emit('close', -1, null);
+				assert.strictEqual(request.runtime.scheduler, null);
+				assert.strictEqual(request.runtime.schedulerStartedAt, 0);
+				assert.deepStrictEqual(request.exits, [], 'Shutdown waits for recorded maintenance');
+				request.runtime.maintenanceBusy = false;
+				request.runtime.completeOperatorShutdown();
+				assert.deepStrictEqual(request.exits, [0], 'Shutdown completion must run only once');
+				assert.strictEqual(fixture.store.load().lastAppliedParentId, 'parent-1');
+				assert.ok(request.logs.some(message => /Scheduler process failed.*ENOENT/.test(message)));
+			} finally {
+				fixture.cleanup();
+			}
 		}
-	});
-
-	it('does not start or apply failed and aborted EPG parents', function() {
-		const fixture = createStateFixture();
-		try {
-			const request = createRequestFixture({ stateStore: fixture.store });
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-failed', cleanSummary({ failed: 1 })), false);
-			assert.strictEqual(request.coordinator.requestEpgCycle('parent-aborted', cleanSummary({ aborted: 1 })), false);
-			assert.strictEqual(request.state.starts, 0);
-			assert.strictEqual(fixture.store.load().lastAppliedParentId, null);
-		} finally {
-			fixture.cleanup();
+		// Does not start or apply failed and aborted EPG parents.
+		{
+			const fixture = createStateFixture();
+			try {
+				const request = createRequestFixture({ stateStore: fixture.store });
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-failed', cleanSummary({ failed: 1 })), false);
+				assert.strictEqual(request.coordinator.requestEpgCycle('parent-aborted', cleanSummary({ aborted: 1 })), false);
+				assert.strictEqual(request.state.starts, 0);
+				assert.strictEqual(fixture.store.load().lastAppliedParentId, null);
+			} finally {
+				fixture.cleanup();
+			}
 		}
 	});
 });

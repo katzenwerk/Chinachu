@@ -371,141 +371,143 @@ if chinachu_installer_dependencies_ready; then exit 72; fi
 		} finally { fs.rmSync(root, {recursive: true, force: true}); }
 	});
 
-	it('creates a missing runtime baseline without replacing existing data', function() {
-		const newFixture = createLauncherFixture();
-		const existingFixture = createLauncherFixture();
+	it('creates missing data without replacing existing or broken files', () => {
+		// Creates a missing runtime baseline without replacing existing data.
+		{
+			const newFixture = createLauncherFixture();
+			const existingFixture = createLauncherFixture();
 
-		try {
-			assert.strictEqual(fs.existsSync(path.join(newFixture, 'rules.sample.json')), false);
-			const newResult = runServiceBootstrap(newFixture);
-			assert.strictEqual(newResult.status, 0, newResult.stdout + newResult.stderr);
-			assert.strictEqual(fs.readFileSync(path.join(newFixture, 'rules.json'), 'utf8'), '[]\n');
+			try {
+				assert.strictEqual(fs.existsSync(path.join(newFixture, 'rules.sample.json')), false);
+				const newResult = runServiceBootstrap(newFixture);
+				assert.strictEqual(newResult.status, 0, newResult.stdout + newResult.stderr);
+				assert.strictEqual(fs.readFileSync(path.join(newFixture, 'rules.json'), 'utf8'), '[]\n');
 
-			// Standalone verify must initialize its own runtime context, without bootstrap.
-			const standaloneSource = writeSourceableLauncher(newFixture);
-			const standaloneNpm = writeSuccessfulNpm(newFixture);
-			const standaloneBin = path.join(newFixture, 'system-bin');
-			writeFakeFfmpegPair(standaloneBin);
-			fs.mkdirSync(path.join(newFixture, '.nave'));
-			fs.symlinkSync(process.execPath, path.join(newFixture, '.nave/node'));
-			fs.symlinkSync(standaloneNpm, path.join(newFixture, '.nave/npm'));
-			fs.mkdirSync(path.join(newFixture, 'node_modules'));
-			fs.writeFileSync(path.join(newFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
-			fs.writeFileSync(path.join(newFixture, 'package.json'), '{}');
-			fs.writeFileSync(path.join(newFixture, 'package-lock.json'), '{"packages":{"":{}}}');
-			fs.writeFileSync(path.join(newFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
-			const verified = runShell(newFixture, ['-c', [
-				'. "$2"', 'cd "$1"', 'CHINACHU_DIR=$PWD', 'NAVE_DIR=$PWD/.nave', 'USR_DIR=$PWD/usr',
-				'NODE_PATH="$3"', 'NPM_PATH="$4"', 'PATH="$5:$PATH"',
-				fixtureIdentity, 'NODE_VER=$("$NODE_PATH" -p process.versions.node)',
-				'BOOTSTRAP_NODE_COMMAND=', 'chinachu_installer_verify'
-			].join('; '), 'bash', newFixture, standaloneSource, process.execPath, standaloneNpm, standaloneBin]);
-			assert.strictEqual(verified.status, 0, verified.stdout + verified.stderr);
+				// Standalone verify must initialize its own runtime context, without bootstrap.
+				const standaloneSource = writeSourceableLauncher(newFixture);
+				const standaloneNpm = writeSuccessfulNpm(newFixture);
+				const standaloneBin = path.join(newFixture, 'system-bin');
+				writeFakeFfmpegPair(standaloneBin);
+				fs.mkdirSync(path.join(newFixture, '.nave'));
+				fs.symlinkSync(process.execPath, path.join(newFixture, '.nave/node'));
+				fs.symlinkSync(standaloneNpm, path.join(newFixture, '.nave/npm'));
+				fs.mkdirSync(path.join(newFixture, 'node_modules'));
+				fs.writeFileSync(path.join(newFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
+				fs.writeFileSync(path.join(newFixture, 'package.json'), '{}');
+				fs.writeFileSync(path.join(newFixture, 'package-lock.json'), '{"packages":{"":{}}}');
+				fs.writeFileSync(path.join(newFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
+				const verified = runShell(newFixture, ['-c', [
+					'. "$2"', 'cd "$1"', 'CHINACHU_DIR=$PWD', 'NAVE_DIR=$PWD/.nave', 'USR_DIR=$PWD/usr',
+					'NODE_PATH="$3"', 'NPM_PATH="$4"', 'PATH="$5:$PATH"',
+					fixtureIdentity, 'NODE_VER=$("$NODE_PATH" -p process.versions.node)',
+					'BOOTSTRAP_NODE_COMMAND=', 'chinachu_installer_verify'
+				].join('; '), 'bash', newFixture, standaloneSource, process.execPath, standaloneNpm, standaloneBin]);
+				assert.strictEqual(verified.status, 0, verified.stdout + verified.stderr);
 
-			const config = JSON.parse(fs.readFileSync(path.join(newFixture, 'config.json'), 'utf8'));
-			assert.strictEqual(config.uid, 'fixture');
-			assert.strictEqual(config.gid, 'fixture-group');
-			for (const name of [ 'reserves', 'reserves2', 'recording', 'recorded', 'schedule', 'match' ]) {
-				assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(newFixture, 'data', name + '.json'), 'utf8')), []);
+				const config = JSON.parse(fs.readFileSync(path.join(newFixture, 'config.json'), 'utf8'));
+				assert.strictEqual(config.uid, 'fixture');
+				assert.strictEqual(config.gid, 'fixture-group');
+				for (const name of [ 'reserves', 'reserves2', 'recording', 'recorded', 'schedule', 'match' ]) {
+					assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(newFixture, 'data', name + '.json'), 'utf8')), []);
+				}
+
+				fs.mkdirSync(path.join(existingFixture, 'data'));
+				fs.mkdirSync(path.join(existingFixture, 'log'));
+				fs.mkdirSync(path.join(existingFixture, 'recorded'));
+				fs.writeFileSync(path.join(existingFixture, 'config.json'), JSON.stringify({
+					uid: 'keep-this-value',
+					gid: 'keep-this-group',
+					recordedDir: './recorded/'
+				}));
+				fs.writeFileSync(path.join(existingFixture, 'rules.json'), 'existing rules content');
+				for (const name of [ 'reserves', 'reserves2', 'recording', 'recorded', 'schedule', 'match' ]) {
+					fs.writeFileSync(path.join(existingFixture, 'data', name + '.json'), 'existing ' + name + ' content');
+				}
+				fs.writeFileSync(path.join(existingFixture, 'recorded', 'keep.m2ts'), 'recording bytes');
+				fs.writeFileSync(path.join(existingFixture, 'log', 'operator'), 'existing log');
+
+				const before = new Map();
+				for (const file of [
+					'config.json', 'rules.json', 'data/reserves.json', 'data/reserves2.json',
+					'data/recording.json', 'data/recorded.json', 'data/schedule.json', 'data/match.json',
+					'recorded/keep.m2ts', 'log/operator'
+				]) {
+					before.set(file, fs.readFileSync(path.join(existingFixture, file)));
+				}
+
+				const existingResult = runServiceBootstrap(existingFixture);
+				assert.strictEqual(existingResult.status, 0, existingResult.stdout + existingResult.stderr);
+				for (const [ file, content ] of before) {
+					assert.deepStrictEqual(fs.readFileSync(path.join(existingFixture, file)), content, file);
+				}
+
+				const missingVolume = path.join(existingFixture, 'missing-volume', 'recordings');
+				fs.writeFileSync(path.join(existingFixture, 'config.json'), JSON.stringify({recordedDir: missingVolume}));
+				const missing = runServiceBootstrap(existingFixture);
+				assert.equal(missing.status, 1);
+				assert.match(missing.stderr, /設定された録画先を利用できません/);
+				assert(!fs.existsSync(path.dirname(missingVolume)));
+				assert.deepEqual(fs.readFileSync(path.join(existingFixture, 'data', 'recorded.json')),
+					before.get('data/recorded.json'));
+			} finally {
+				fs.rmSync(newFixture, { recursive: true, force: true });
+				fs.rmSync(existingFixture, { recursive: true, force: true });
 			}
+		}
+		// Rejects invalid existing config or runtime JSON without replacing it.
+		{
+			const configFixture = createLauncherFixture();
+			const runtimeFixture = createLauncherFixture();
 
-			fs.mkdirSync(path.join(existingFixture, 'data'));
-			fs.mkdirSync(path.join(existingFixture, 'log'));
-			fs.mkdirSync(path.join(existingFixture, 'recorded'));
-			fs.writeFileSync(path.join(existingFixture, 'config.json'), JSON.stringify({
-				uid: 'keep-this-value',
-				gid: 'keep-this-group',
-				recordedDir: './recorded/'
-			}));
-			fs.writeFileSync(path.join(existingFixture, 'rules.json'), 'existing rules content');
-			for (const name of [ 'reserves', 'reserves2', 'recording', 'recorded', 'schedule', 'match' ]) {
-				fs.writeFileSync(path.join(existingFixture, 'data', name + '.json'), 'existing ' + name + ' content');
+			try {
+				fs.writeFileSync(path.join(configFixture, 'config.json'), 'invalid existing config');
+				const configResult = runServiceBootstrap(configFixture);
+
+				assert.strictEqual(configResult.status, 1);
+				assert.strictEqual(fs.readFileSync(path.join(configFixture, 'config.json'), 'utf8'), 'invalid existing config');
+				assert.strictEqual(fs.existsSync(path.join(configFixture, 'data')), false);
+
+				const sourceable = writeSourceableLauncher(runtimeFixture);
+				const npmPath = writeSuccessfulNpm(runtimeFixture);
+				const systemBin = path.join(runtimeFixture, 'system-bin');
+				writeFakeFfmpegPair(systemBin);
+				fs.mkdirSync(path.join(runtimeFixture, 'data'));
+				fs.writeFileSync(path.join(runtimeFixture, 'data', 'recorded.json'), 'do not replace invalid data');
+				fs.mkdirSync(path.join(runtimeFixture, '.nave'));
+				fs.symlinkSync(process.execPath, path.join(runtimeFixture, '.nave/node'));
+				fs.symlinkSync(npmPath, path.join(runtimeFixture, '.nave/npm'));
+				fs.mkdirSync(path.join(runtimeFixture, 'node_modules'));
+				fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
+				fs.writeFileSync(path.join(runtimeFixture, 'package.json'), '{}');
+				fs.writeFileSync(path.join(runtimeFixture, 'package-lock.json'), '{"packages":{"":{}}}');
+				fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
+
+				const runtimeResult = runShell(runtimeFixture, [ '-c', [
+					'cd "$1"',
+					'. "$2"',
+					'CHINACHU_DIR=$PWD',
+					'USR_DIR="$PWD/usr"',
+					'NODE_PATH="$3"',
+					'NPM_PATH="$4"',
+					'PATH="$5:$PATH"',
+					'NAVE_DIR="$PWD/.nave"',
+					fixtureIdentity,
+					'NODE_VER=$("$NODE_PATH" --version)',
+					'NODE_VER=${NODE_VER#v}',
+					'chinachu_runtime_bootstrap',
+					'chinachu_installer_verify'
+				].join('; '), 'bash', runtimeFixture, sourceable, process.execPath, npmPath, systemBin ]);
+
+				assert.strictEqual(runtimeResult.status, 1);
+				assert.match(runtimeResult.stderr, /設定または実行用データの JSON 検証に失敗しました/);
+				assert.strictEqual(
+					fs.readFileSync(path.join(runtimeFixture, 'data', 'recorded.json'), 'utf8'),
+					'do not replace invalid data'
+				);
+			} finally {
+				fs.rmSync(configFixture, { recursive: true, force: true });
+				fs.rmSync(runtimeFixture, { recursive: true, force: true });
 			}
-			fs.writeFileSync(path.join(existingFixture, 'recorded', 'keep.m2ts'), 'recording bytes');
-			fs.writeFileSync(path.join(existingFixture, 'log', 'operator'), 'existing log');
-
-			const before = new Map();
-			for (const file of [
-				'config.json', 'rules.json', 'data/reserves.json', 'data/reserves2.json',
-				'data/recording.json', 'data/recorded.json', 'data/schedule.json', 'data/match.json',
-				'recorded/keep.m2ts', 'log/operator'
-			]) {
-				before.set(file, fs.readFileSync(path.join(existingFixture, file)));
-			}
-
-			const existingResult = runServiceBootstrap(existingFixture);
-			assert.strictEqual(existingResult.status, 0, existingResult.stdout + existingResult.stderr);
-			for (const [ file, content ] of before) {
-				assert.deepStrictEqual(fs.readFileSync(path.join(existingFixture, file)), content, file);
-			}
-
-			const missingVolume = path.join(existingFixture, 'missing-volume', 'recordings');
-			fs.writeFileSync(path.join(existingFixture, 'config.json'), JSON.stringify({recordedDir: missingVolume}));
-			const missing = runServiceBootstrap(existingFixture);
-			assert.equal(missing.status, 1);
-			assert.match(missing.stderr, /設定された録画先を利用できません/);
-			assert(!fs.existsSync(path.dirname(missingVolume)));
-			assert.deepEqual(fs.readFileSync(path.join(existingFixture, 'data', 'recorded.json')),
-				before.get('data/recorded.json'));
-		} finally {
-			fs.rmSync(newFixture, { recursive: true, force: true });
-			fs.rmSync(existingFixture, { recursive: true, force: true });
 		}
 	});
-
-	it('rejects invalid existing config or runtime JSON without replacing it', function() {
-		const configFixture = createLauncherFixture();
-		const runtimeFixture = createLauncherFixture();
-
-		try {
-			fs.writeFileSync(path.join(configFixture, 'config.json'), 'invalid existing config');
-			const configResult = runServiceBootstrap(configFixture);
-
-			assert.strictEqual(configResult.status, 1);
-			assert.strictEqual(fs.readFileSync(path.join(configFixture, 'config.json'), 'utf8'), 'invalid existing config');
-			assert.strictEqual(fs.existsSync(path.join(configFixture, 'data')), false);
-
-			const sourceable = writeSourceableLauncher(runtimeFixture);
-			const npmPath = writeSuccessfulNpm(runtimeFixture);
-			const systemBin = path.join(runtimeFixture, 'system-bin');
-			writeFakeFfmpegPair(systemBin);
-			fs.mkdirSync(path.join(runtimeFixture, 'data'));
-			fs.writeFileSync(path.join(runtimeFixture, 'data', 'recorded.json'), 'do not replace invalid data');
-			fs.mkdirSync(path.join(runtimeFixture, '.nave'));
-			fs.symlinkSync(process.execPath, path.join(runtimeFixture, '.nave/node'));
-			fs.symlinkSync(npmPath, path.join(runtimeFixture, '.nave/npm'));
-			fs.mkdirSync(path.join(runtimeFixture, 'node_modules'));
-			fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.chinachu-node-abi'), process.versions.modules);
-			fs.writeFileSync(path.join(runtimeFixture, 'package.json'), '{}');
-			fs.writeFileSync(path.join(runtimeFixture, 'package-lock.json'), '{"packages":{"":{}}}');
-			fs.writeFileSync(path.join(runtimeFixture, 'node_modules/.package-lock.json'), '{"packages":{}}');
-
-			const runtimeResult = runShell(runtimeFixture, [ '-c', [
-				'cd "$1"',
-				'. "$2"',
-				'CHINACHU_DIR=$PWD',
-				'USR_DIR="$PWD/usr"',
-				'NODE_PATH="$3"',
-				'NPM_PATH="$4"',
-				'PATH="$5:$PATH"',
-				'NAVE_DIR="$PWD/.nave"',
-				fixtureIdentity,
-				'NODE_VER=$("$NODE_PATH" --version)',
-				'NODE_VER=${NODE_VER#v}',
-				'chinachu_runtime_bootstrap',
-				'chinachu_installer_verify'
-			].join('; '), 'bash', runtimeFixture, sourceable, process.execPath, npmPath, systemBin ]);
-
-			assert.strictEqual(runtimeResult.status, 1);
-			assert.match(runtimeResult.stderr, /設定または実行用データの JSON 検証に失敗しました/);
-			assert.strictEqual(
-				fs.readFileSync(path.join(runtimeFixture, 'data', 'recorded.json'), 'utf8'),
-				'do not replace invalid data'
-			);
-		} finally {
-			fs.rmSync(configFixture, { recursive: true, force: true });
-			fs.rmSync(runtimeFixture, { recursive: true, force: true });
-		}
-	});
-
 });

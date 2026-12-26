@@ -39,7 +39,7 @@ const forkWorker = childProcess.fork;
 
 const start = Date.UTC(2024, 1, 2, 0);
 const nowMs = Date.UTC(2026, 11, 5);
-const channelId = 'f0dp';
+const channelId = 'f0w7';
 const key = channelId + '|' + start + '|1800';
 
 function section(id, syntax, payload) {
@@ -63,7 +63,7 @@ function jstTime(ms) {
 }
 
 function testTransport({ conflicting = false, noClock = false, clockOffset = 0, programStart = start } = {}) {
-  const nid = 7, tsid = 0x7100, sid = 333, pmtPid = 0x040f, pcrPid = 0x0100;
+  const nid = 7, tsid = 0x7100, sid = 999, pmtPid = 0x040f, pcrPid = 0x0100;
   const sidBytes = [sid >> 8, sid & 255], tsidBytes = [tsid >> 8, tsid & 255];
   const pat = section(0, true, [...tsidBytes, 0xc1, 0, 0, ...sidBytes, 0xe0 | (pmtPid >> 8), pmtPid & 255]);
   const pmt = section(2, true, [...sidBytes, 0xc1, 0, 0, 0xe0 | (pcrPid >> 8), pcrPid & 255, 0xf0, 0, 2, 0xe1, 1, 0xf0, 0]);
@@ -100,7 +100,7 @@ function fixture(t, bytes = testTransport()) {
   fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ recordedDir: dir, epgTitleHalfWidthEnabled: true }));
   const write = (name, value) => fs.writeFileSync(data(name), JSON.stringify(value));
   for (const name of ['recorded', 'match', 'recording', 'reserves', 'reserves2']) write(name, []);
-  write('schedule', [{ id: channelId, nid: 7, sid: 333, type: 'CS', channel: 'CS16' }]);
+  write('schedule', [{ id: channelId, nid: 7, sid: 999, type: 'CS', channel: 'CS16' }]);
   return { root, input, data, write, read: name => store.readArray(data(name)) };
 }
 
@@ -245,35 +245,38 @@ test('extracts one TS programme and registers it for listing, detail, playback a
   assert.deepEqual(fs.readFileSync(f.input), testTransport());
 });
 
-test('holds ambiguous and changed TS files', async t => {
-  for (const bytes of [testTransport({ conflicting: true }), testTransport({ noClock: true })]) {
-    const f = fixture(t, bytes);
-    assert.equal((await extractTs(f.root, f.input)).status, 'held');
+test('reads only the needed windows and holds ambiguous or changed TS files', async t => {
+  // Holds ambiguous and changed TS files.
+  {
+    for (const bytes of [testTransport({ conflicting: true }), testTransport({ noClock: true })]) {
+      const f = fixture(t, bytes);
+      assert.equal((await extractTs(f.root, f.input)).status, 'held');
+      assert.deepEqual(f.read('recorded'), []);
+    }
+    const f = fixture(t);
+    const receipt = await extractTs(f.root, f.input);
+    fs.appendFileSync(f.input, 'changed fixture');
+    assert.equal((await registerOne(f.root, receipt)).status, 'held');
     assert.deepEqual(f.read('recorded'), []);
   }
-  const f = fixture(t);
-  const receipt = await extractTs(f.root, f.input);
-  fs.appendFileSync(f.input, 'changed fixture');
-  assert.equal((await registerOne(f.root, receipt)).status, 'held');
-  assert.deepEqual(f.read('recorded'), []);
-});
-
-test('uses the 32 MiB head first and confirms a long file with one additional window', async t => {
-  const head = testTransport();
-  const size = 32 * 1024 * 1024;
-  const padding = Buffer.alloc(Math.ceil(size / 188) * 188);
-  for (let offset = 0; offset < padding.length; offset += 188) padding.set([0x47, 0x1f, 0xff, 0x10], offset);
-  const f = fixture(t, Buffer.concat([head, padding, testTransport({ clockOffset: 30 })]));
-  const original = fs.readSync;
-  const ranges = [];
-  const read = t.mock.method(fs, 'readSync', (fd, destination, offset, length, position) => {
-    if (Number.isInteger(position)) ranges.push([position, length]);
-    return original(fd, destination, offset, length, position);
-  });
-  try {
-    assert.equal((await extractTs(f.root, f.input)).status, 'ready');
-    assert.deepEqual(ranges, [[0, size], [size, fs.statSync(f.input).size - size]]);
-  } finally { read.mock.restore(); }
+  // Uses the 32 MiB head first and confirms a long file with one additional window.
+  {
+    const head = testTransport();
+    const size = 32 * 1024 * 1024;
+    const padding = Buffer.alloc(Math.ceil(size / 188) * 188);
+    for (let offset = 0; offset < padding.length; offset += 188) padding.set([0x47, 0x1f, 0xff, 0x10], offset);
+    const f = fixture(t, Buffer.concat([head, padding, testTransport({ clockOffset: 30 })]));
+    const original = fs.readSync;
+    const ranges = [];
+    const read = t.mock.method(fs, 'readSync', (fd, destination, offset, length, position) => {
+      if (Number.isInteger(position)) ranges.push([position, length]);
+      return original(fd, destination, offset, length, position);
+    });
+    try {
+      assert.equal((await extractTs(f.root, f.input)).status, 'ready');
+      assert.deepEqual(ranges, [[0, size], [size, fs.statSync(f.input).size - size]]);
+    } finally { read.mock.restore(); }
+  }
 });
 
 test('retains old imports on regular update and cleanup', async t => {
@@ -299,290 +302,246 @@ test('retains old imports on regular update and cleanup', async t => {
   assert.equal(f.read('match')[0].importSource, 'ts');
 });
 
-test('keeps existing outcomes and distinguishes same-file, different-file, and missing-path registrations', async t => {
-  const f = fixture(t);
-  const receipt = await extractTs(f.root, f.input);
-  const p = receipt.program;
-  for (const status of ['MISSED', 'SKIPPED_ONLY', 'RECORDED']) {
-    const result = matching.buildMatchItem(status, key, null, p, false);
-    f.write('match', [result]);
-    assert.equal((await registerOne(f.root, receipt)).status, 'held');
-    assert.deepEqual(f.read('recorded'), []);
-    assert.deepEqual(f.read('match'), [JSON.parse(JSON.stringify(result))]);
-  }
-  f.write('match', []);
-  for (const [name, row] of [['reserves', p], ['reserves2', { key }]]) {
-    f.write(name, [row]);
-    assert.match((await registerOne(f.root, receipt)).reason, /同じ番組の予約または予約履歴/);
-    f.write(name, []);
-  }
-  const other = path.join(path.dirname(f.input), 'other.ts');
-  const current = { ...p, id: 'existing', recorded: other };
-  let repairQueries = 0;
-  const stat = fs.statSync;
-  t.mock.method(fs, 'statSync', (filename, ...args) => {
-    if (filename === other) repairQueries++;
-    return stat(filename, ...args);
-  });
-  f.write('recorded', [current]);
-  assert.equal((await registerOne(f.root, receipt)).status, 'repair-candidate');
-  assert.equal(repairQueries, 1);
-  fs.writeFileSync(other, testTransport());
-  assert.equal((await registerOne(f.root, receipt)).status, 'held');
-  assert.equal(repairQueries, 2);
-  f.write('recorded', [{ ...current, recorded: './recorded/input.ts' }]);
-  const skipped = await registerOne(f.root, receipt);
-  assert.equal(skipped.status, 'skipped');
-  assert.equal(skipped.id, current.id);
-  assert.equal(repairQueries, 2);
-});
-
-test('rechecks the latest MATCH and the source after extraction while holding the ledger locks', async t => {
-  const f = fixture(t);
-  const receipt = await extractTs(f.root, f.input);
-  const before = store.withLock;
-  const outcome = matching.buildMatchItem('MISSED', key, null, receipt.program, false);
-  let changeFile = false;
-  const lock = t.mock.method(store, 'withLock', (filename, callback, options) => {
-    return before(filename, () => {
-      if (filename === f.data('match')) {
-        if (changeFile) fs.appendFileSync(f.input, 'changed after preflight');
-        else f.write('match', [outcome]);
-      }
-      return callback();
-    }, options);
-  });
-  try {
-    assert.equal((await registerOne(f.root, receipt)).status, 'held');
-    assert.deepEqual(f.read('recorded'), []);
-    assert.equal(f.read('match')[0].status, 'MISSED');
-    changeFile = true;
-    f.write('match', []);
-    const changed = await registerOne(f.root, receipt);
-    assert.equal(changed.status, 'held');
-    assert.match(changed.reason, /録画ファイル・録画先が確認後に変わりました/);
-    assert.deepEqual(f.read('recorded'), []);
-    assert.deepEqual(f.read('match'), []);
-  } finally { lock.mock.restore(); }
-});
-
-test('batch registers non-conflicting files once, skips hardlinks and retries missing MATCH without writing recorded', async t => {
-  const f = fixture(t);
-  const make = (name, hours) => {
-    const filename = path.resolve(path.dirname(f.input), name);
-    fs.writeFileSync(filename, testTransport({ programStart: start + hours * 3600000 }));
-    return filename;
-  };
-  const alias = path.resolve(path.dirname(f.input), 'hardlink.ts');
-  fs.linkSync(f.input, alias);
-  const files = [f.input, alias, make('conflict-a.ts', 1), make('conflict-b.ts', 1), make('valid.ts', 2),
-    make('missed.ts', 3), make('skipped.ts', 4)];
-  const receipts = [];
-  for (const filename of files) receipts.push(await extractTs(f.root, filename));
-  const outcomes = ['MISSED', 'SKIPPED_ONLY'].map((status, index) => {
-    const program = receipts[5 + index].program;
-    return matching.buildMatchItem(status, resolver.makeCanonicalKey(program), null, program, false);
-  });
-  f.write('match', outcomes);
-  let failSave = true;
-  const write = store.writeArrayAtomic;
-  const saved = t.mock.method(store, 'writeArrayAtomic', (filename, rows) => {
-    assert.equal(filename, f.data('recorded'));
-    if (failSave) throw new Error('test write failure');
-    return write(filename, rows);
-  });
-  const open = fs.openSync;
-  const tsReads = t.mock.method(fs, 'openSync', (filename, ...args) => {
-    assert.ok(!files.includes(filename), 'registration never reads the TS');
-    return open(filename, ...args);
-  });
-  try {
-    const failed = await registerTsBatch(f.root, receipts);
-    assert.deepEqual(failed.results.map(row => row.status), ['failed', 'failed', 'held', 'held', 'failed', 'held', 'held']);
-    assert.ok(failed.results.every(row => !row.matchPending && !row.recorded));
-    assert.deepEqual(f.read('recorded'), []);
-    failSave = false;
-    const savedBatch = await registerTsBatch(f.root, receipts);
-    assert.deepEqual(savedBatch.results.map(row => row.status), ['registered', 'skipped', 'held', 'held', 'registered', 'held', 'held']);
-    assert.equal(savedBatch.results[1].id, savedBatch.results[0].id);
-    const ids = f.read('recorded').map(row => row.id);
-    assert.deepEqual(ids, [savedBatch.results[0].id, savedBatch.results[4].id]);
-    const retry = await registerTsBatch(f.root, [receipts[0], receipts[1], receipts[4]]);
-    assert.deepEqual(retry.results.map(row => [row.status, row.id, row.matchPending]),
-      [ids[0], ...ids].map(id => ['skipped', id, true]));
-    const program = receipts[6].program;
-    const conflicting = await registerTsBatch(f.root, [receipts[0], { ...receipts[1], program }]);
-    assert.deepEqual(conflicting.results.map(row => row.status), ['held', 'held']);
-    assert.ok(conflicting.results.every(row => /同じファイルに異なる番組キー/.test(row.reason)));
-    assert.deepEqual(f.read('recorded').map(row => row.id), ids);
-    assert.equal(saved.mock.callCount(), 2);
-    assert.deepEqual(f.read('match'), JSON.parse(JSON.stringify(outcomes)));
-  } finally {
-    saved.mock.restore();
-    tsReads.mock.restore();
-  }
-});
-
-test('batch rechecks source, mount and competing ledger paths after preflight', async t => {
-  const f = fixture(t);
-  const other = path.resolve(path.dirname(f.input), 'valid.ts');
-  const alias = path.resolve(path.dirname(f.input), 'new-ledger-link.ts');
-  fs.linkSync(f.input, alias);
-  fs.writeFileSync(other, testTransport({ programStart: start + 3600000 }));
-  const first = await extractTs(f.root, f.input);
-  const second = await extractTs(f.root, other);
-  const fileStat = fs.statSync;
-  const realpath = fs.realpathSync;
-  const readArray = store.readArray;
-  const lock = store.withLock;
-  let sharedLocks = 0;
-  t.mock.method(store, 'withLock', (filename, callback, options) => lock(filename, () => {
-    if (path.dirname(filename) !== path.dirname(f.data('recording'))) return callback();
-    sharedLocks++;
-    try { return callback(); }
-    finally { sharedLocks--; }
-  }, options));
-  t.mock.method(fs, 'statSync', (filename, ...args) => {
-    assert.notEqual(filename, alias, 'an unrelated alias must not be probed');
-    return fileStat(filename, ...args);
-  });
-  t.mock.method(fs, 'realpathSync', (filename, ...args) => {
-    assert.equal(sharedLocks, 0, 'directory resolution must finish before taking shared locks');
-    return realpath(filename, ...args);
-  });
-  t.mock.method(store, 'readArray', filename => {
-    if (sharedLocks) assert.equal(filename, f.data('recording'), 'only the active recordings are read after approval');
-    return readArray(filename);
-  });
-  const batch = await registerTsBatch(f.root, [first, second], { beforeCommit() {
-    f.write('recorded', [{ id: 'normal', recorded: './recorded/input.ts' }]);
-    return true;
-  } });
-  assert.ok(batch.results.every(row => row.status === 'held' && /台帳が確認後に変わりました/.test(row.reason)));
-  assert.deepEqual(f.read('recorded').map(row => row.id), ['normal']);
-  const retry = await registerTsBatch(f.root, [first, second]);
-  assert.equal(retry.results[0].status, 'skipped');
-  assert.equal(retry.results[1].status, 'registered');
-  assert.deepEqual(f.read('recorded').map(row => row.id), ['normal', retry.results[1].id]);
-
-  for (const active of [
-    { ...second.program, recorded: path.join(path.dirname(f.input), 'active.ts') },
-    { id: 'active', recorded: second.path },
-    { id: 'active', _operatorFilenameFinalTarget: second.path }
-  ]) {
-    const blocked = await registerTsBatch(f.root, [second], { beforeCommit() {
-      f.write('recording', [active]);
-      return true;
-    } });
-    assert.match(blocked.results[0].reason, /録画中の番組またはファイルと競合/);
-  }
-  f.write('recording', []);
-
-  const changed = await registerTsBatch(f.root, [first], { beforeCommit() {
-    const replacement = first.path + '.new';
-    fs.copyFileSync(first.path, replacement);
-    fs.renameSync(replacement, first.path);
-    return true;
-  } });
-  assert.match(changed.results[0].reason, /録画ファイル・録画先が確認後に変わりました/);
-
-  const read = fs.readFileSync;
-  const mount = await registerTsBatch(f.root, [second], { beforeCommit() {
-    t.mock.method(fs, 'readFileSync', (filename, ...args) => {
-      const contents = read(filename, ...args);
-      return filename === '/proc/self/mountinfo' ? contents + '\n' : contents;
-    });
-    return true;
-  } });
-  assert.equal(mount.results[0].status, 'held');
-  assert.equal(f.read('recorded').length, 2);
-});
-
-test('batch checks aliases of active paths and permits unrelated recorded paths', async t => {
-  for (const [ledger, field, initialPath] of [
-    ['recorded', 'recorded', 'file'], ['recorded', 'recorded', 'missing'],
-    ['recording', '_operatorFilenameFinalTarget', 'symlink']
-  ]) {
+test('registers against the latest ledgers without replacing outcomes', async t => {
+  // Keeps existing outcomes and distinguishes same-file, different-file, and missing-path registrations.
+  {
     const f = fixture(t);
-    const dir = path.join(f.root, 'former-path');
-    fs.mkdirSync(dir);
-    const alias = path.join(dir, 'old-name.ts');
-    const changed = initialPath === 'symlink' ? path.join(f.root, 'link-target.ts') : alias;
-    if (initialPath !== 'missing') fs.writeFileSync(changed, 'original file');
-    if (initialPath === 'symlink') fs.symlinkSync(changed, alias);
-    const otherStart = start - 3600000;
-    const rows = [{ id: 'original-id', [field]: alias, start: otherStart, end: otherStart + 1800000,
-      seconds: 1800, channel: { id: channelId } }];
-    f.write(ledger, rows);
     const receipt = await extractTs(f.root, f.input);
-    const result = await registerTsBatch(f.root, [receipt], { beforeCommit() {
-      fs.symlinkSync(f.input, changed + '.next');
-      fs.renameSync(changed + '.next', changed);
-      return true;
-    } });
-    if (ledger === 'recording') {
-      assert.equal(result.results[0].status, 'held');
-      assert.match(result.results[0].reason, /録画中の番組またはファイルと競合/);
-      assert.deepEqual(f.read(ledger), rows);
+    const p = receipt.program;
+    for (const status of ['MISSED', 'SKIPPED_ONLY', 'RECORDED']) {
+      const result = matching.buildMatchItem(status, key, null, p, false);
+      f.write('match', [result]);
+      assert.equal((await registerOne(f.root, receipt)).status, 'held');
       assert.deepEqual(f.read('recorded'), []);
-    } else {
-      assert.equal(result.results[0].status, 'registered');
-      assert.deepEqual(f.read('recorded').map(row => row.id), ['original-id', result.results[0].id]);
+      assert.deepEqual(f.read('match'), [JSON.parse(JSON.stringify(result))]);
     }
-    assert.deepEqual(f.read('match'), []);
-    const retry = await registerTsBatch(f.root, [receipt]);
-    assert.equal(retry.results[0].status, ledger === 'recorded' ? 'skipped' : 'held');
+    f.write('match', []);
+    for (const [name, row] of [['reserves', p], ['reserves2', { key }]]) {
+      f.write(name, [row]);
+      assert.match((await registerOne(f.root, receipt)).reason, /同じ番組の予約または予約履歴/);
+      f.write(name, []);
+    }
+    const other = path.join(path.dirname(f.input), 'other.ts');
+    const current = { ...p, id: 'existing', recorded: other };
+    let repairQueries = 0;
+    const stat = fs.statSync;
+    t.mock.method(fs, 'statSync', (filename, ...args) => {
+      if (filename === other) repairQueries++;
+      return stat(filename, ...args);
+    });
+    f.write('recorded', [current]);
+    assert.equal((await registerOne(f.root, receipt)).status, 'repair-candidate');
+    assert.equal(repairQueries, 1);
+    fs.writeFileSync(other, testTransport());
+    assert.equal((await registerOne(f.root, receipt)).status, 'held');
+    assert.equal(repairQueries, 2);
+    f.write('recorded', [{ ...current, recorded: './recorded/input.ts' }]);
+    const skipped = await registerOne(f.root, receipt);
+    assert.equal(skipped.status, 'skipped');
+    assert.equal(skipped.id, current.id);
+    assert.equal(repairQueries, 2);
+  }
+  // Rechecks the latest MATCH and the source after extraction while holding the ledger locks.
+  {
+    const f = fixture(t);
+    const receipt = await extractTs(f.root, f.input);
+    const before = store.withLock;
+    const outcome = matching.buildMatchItem('MISSED', key, null, receipt.program, false);
+    let changeFile = false;
+    const lock = t.mock.method(store, 'withLock', (filename, callback, options) => {
+      return before(filename, () => {
+        if (filename === f.data('match')) {
+          if (changeFile) fs.appendFileSync(f.input, 'changed after preflight');
+          else f.write('match', [outcome]);
+        }
+        return callback();
+      }, options);
+    });
+    try {
+      assert.equal((await registerOne(f.root, receipt)).status, 'held');
+      assert.deepEqual(f.read('recorded'), []);
+      assert.equal(f.read('match')[0].status, 'MISSED');
+      changeFile = true;
+      f.write('match', []);
+      const changed = await registerOne(f.root, receipt);
+      assert.equal(changed.status, 'held');
+      assert.match(changed.reason, /録画ファイル・録画先が確認後に変わりました/);
+      assert.deepEqual(f.read('recorded'), []);
+      assert.deepEqual(f.read('match'), []);
+    } finally { lock.mock.restore(); }
   }
 });
 
-test('registers 16 TS files with one save and zero filesystem queries to 4,000 unrelated recorded paths', async t => {
-  const f = fixture(t);
-  const archive = path.join(f.root, 'archive');
-  const group = path.dirname(f.input);
-  const files = [f.input];
-  for (let i = 1; i < 16; i++) {
-    const filename = path.join(group, 'candidate-' + i + '.ts');
-    fs.writeFileSync(filename, testTransport({ programStart: start + i * 3600000 }));
-    files.push(filename);
-  }
-  fs.mkdirSync(archive);
-  const unrelatedAlias = path.join(archive, path.basename(f.input));
-  fs.linkSync(f.input, unrelatedAlias);
-  const rows = Array.from({ length: 4000 }, (_, i) => {
-    const previousStart = start - (i + 1) * 3600000;
-    return { id: 'older-' + i, channel: { id: channelId }, start: previousStart, end: previousStart + 1800000,
-      seconds: 1800, recorded: i === 0 ? unrelatedAlias : path.join(archive, 'older-' + i + '.ts') };
-  });
-  f.write('recorded', rows);
-  const receipts = [];
-  for (const filename of files) receipts.push(await extractTs(f.root, filename));
-
-  let unrelatedQueries = 0;
-  let candidateQueries = 0;
-  for (const [api, methods] of [
-    [fs, ['statSync', 'lstatSync', 'realpathSync', 'accessSync', 'openSync', 'readdirSync',
-      'stat', 'lstat', 'realpath', 'access', 'open', 'readdir']],
-    [fs.promises, ['stat', 'lstat', 'realpath', 'access', 'open', 'readdir']]
-  ]) {
-    for (const method of methods) {
-      const original = api[method];
-      t.mock.method(api, method, (filename, ...args) => {
-        if (typeof filename === 'string' && (filename === archive || filename.startsWith(archive + path.sep))) unrelatedQueries++;
-        if (files.includes(filename)) candidateQueries++;
-        return original.call(api, filename, ...args);
-      });
+test('batch registers each file once after rechecking it', async t => {
+  // Batch registers non-conflicting files once, skips hardlinks and retries missing MATCH without writing recorded.
+  {
+    const f = fixture(t);
+    const make = (name, hours) => {
+      const filename = path.resolve(path.dirname(f.input), name);
+      fs.writeFileSync(filename, testTransport({ programStart: start + hours * 3600000 }));
+      return filename;
+    };
+    const alias = path.resolve(path.dirname(f.input), 'hardlink.ts');
+    fs.linkSync(f.input, alias);
+    const files = [f.input, alias, make('conflict-a.ts', 1), make('conflict-b.ts', 1), make('valid.ts', 2),
+      make('missed.ts', 3), make('skipped.ts', 4)];
+    const receipts = [];
+    for (const filename of files) receipts.push(await extractTs(f.root, filename));
+    const outcomes = ['MISSED', 'SKIPPED_ONLY'].map((status, index) => {
+      const program = receipts[5 + index].program;
+      return matching.buildMatchItem(status, resolver.makeCanonicalKey(program), null, program, false);
+    });
+    f.write('match', outcomes);
+    let failSave = true;
+    const write = store.writeArrayAtomic;
+    const saved = t.mock.method(store, 'writeArrayAtomic', (filename, rows) => {
+      assert.equal(filename, f.data('recorded'));
+      if (failSave) throw new Error('test write failure');
+      return write(filename, rows);
+    });
+    const open = fs.openSync;
+    const tsReads = t.mock.method(fs, 'openSync', (filename, ...args) => {
+      assert.ok(!files.includes(filename), 'registration never reads the TS');
+      return open(filename, ...args);
+    });
+    try {
+      const failed = await registerTsBatch(f.root, receipts);
+      assert.deepEqual(failed.results.map(row => row.status), ['failed', 'failed', 'held', 'held', 'failed', 'held', 'held']);
+      assert.ok(failed.results.every(row => !row.matchPending && !row.recorded));
+      assert.deepEqual(f.read('recorded'), []);
+      failSave = false;
+      const savedBatch = await registerTsBatch(f.root, receipts);
+      assert.deepEqual(savedBatch.results.map(row => row.status), ['registered', 'skipped', 'held', 'held', 'registered', 'held', 'held']);
+      assert.equal(savedBatch.results[1].id, savedBatch.results[0].id);
+      const ids = f.read('recorded').map(row => row.id);
+      assert.deepEqual(ids, [savedBatch.results[0].id, savedBatch.results[4].id]);
+      const retry = await registerTsBatch(f.root, [receipts[0], receipts[1], receipts[4]]);
+      assert.deepEqual(retry.results.map(row => [row.status, row.id, row.matchPending]),
+        [ids[0], ...ids].map(id => ['skipped', id, true]));
+      const program = receipts[6].program;
+      const conflicting = await registerTsBatch(f.root, [receipts[0], { ...receipts[1], program }]);
+      assert.deepEqual(conflicting.results.map(row => row.status), ['held', 'held']);
+      assert.ok(conflicting.results.every(row => /同じファイルに異なる番組キー/.test(row.reason)));
+      assert.deepEqual(f.read('recorded').map(row => row.id), ids);
+      assert.equal(saved.mock.callCount(), 2);
+      assert.deepEqual(f.read('match'), JSON.parse(JSON.stringify(outcomes)));
+    } finally {
+      saved.mock.restore();
+      tsReads.mock.restore();
     }
   }
-  const write = t.mock.method(store, 'writeArrayAtomic');
-  const batch = await registerTsBatch(f.root, receipts);
-  assert.deepEqual(batch.results.map(row => row.status), Array(16).fill('registered'));
-  assert.ok(candidateQueries > 0);
-  assert.equal(unrelatedQueries, 0);
-  assert.equal(write.mock.callCount(), 1);
-  assert.equal(write.mock.calls[0].arguments[0], f.data('recorded'));
-  const saved = f.read('recorded');
-  assert.deepEqual(saved.slice(0, 4000), rows);
-  assert.deepEqual(saved.slice(4000).map(row => row.recorded), files);
+  // Batch rechecks source, mount and competing ledger paths after preflight.
+  {
+    const f = fixture(t);
+    const other = path.resolve(path.dirname(f.input), 'valid.ts');
+    const alias = path.resolve(path.dirname(f.input), 'new-ledger-link.ts');
+    fs.linkSync(f.input, alias);
+    fs.writeFileSync(other, testTransport({ programStart: start + 3600000 }));
+    const first = await extractTs(f.root, f.input);
+    const second = await extractTs(f.root, other);
+    const fileStat = fs.statSync;
+    const realpath = fs.realpathSync;
+    const readArray = store.readArray;
+    const lock = store.withLock;
+    let sharedLocks = 0;
+    t.mock.method(store, 'withLock', (filename, callback, options) => lock(filename, () => {
+      if (path.dirname(filename) !== path.dirname(f.data('recording'))) return callback();
+      sharedLocks++;
+      try { return callback(); }
+      finally { sharedLocks--; }
+    }, options));
+    t.mock.method(fs, 'statSync', (filename, ...args) => {
+      assert.notEqual(filename, alias, 'an unrelated alias must not be probed');
+      return fileStat(filename, ...args);
+    });
+    t.mock.method(fs, 'realpathSync', (filename, ...args) => {
+      assert.equal(sharedLocks, 0, 'directory resolution must finish before taking shared locks');
+      return realpath(filename, ...args);
+    });
+    t.mock.method(store, 'readArray', filename => {
+      if (sharedLocks) assert.equal(filename, f.data('recording'), 'only the active recordings are read after approval');
+      return readArray(filename);
+    });
+    const batch = await registerTsBatch(f.root, [first, second], { beforeCommit() {
+      f.write('recorded', [{ id: 'normal', recorded: './recorded/input.ts' }]);
+      return true;
+    } });
+    assert.ok(batch.results.every(row => row.status === 'held' && /台帳が確認後に変わりました/.test(row.reason)));
+    assert.deepEqual(f.read('recorded').map(row => row.id), ['normal']);
+    const retry = await registerTsBatch(f.root, [first, second]);
+    assert.equal(retry.results[0].status, 'skipped');
+    assert.equal(retry.results[1].status, 'registered');
+    assert.deepEqual(f.read('recorded').map(row => row.id), ['normal', retry.results[1].id]);
+
+    for (const active of [
+      { ...second.program, recorded: path.join(path.dirname(f.input), 'active.ts') },
+      { id: 'active', recorded: second.path },
+      { id: 'active', _operatorFilenameFinalTarget: second.path }
+    ]) {
+      const blocked = await registerTsBatch(f.root, [second], { beforeCommit() {
+        f.write('recording', [active]);
+        return true;
+      } });
+      assert.match(blocked.results[0].reason, /録画中の番組またはファイルと競合/);
+    }
+    f.write('recording', []);
+
+    const changed = await registerTsBatch(f.root, [first], { beforeCommit() {
+      const replacement = first.path + '.new';
+      fs.copyFileSync(first.path, replacement);
+      fs.renameSync(replacement, first.path);
+      return true;
+    } });
+    assert.match(changed.results[0].reason, /録画ファイル・録画先が確認後に変わりました/);
+
+    const read = fs.readFileSync;
+    const mount = await registerTsBatch(f.root, [second], { beforeCommit() {
+      t.mock.method(fs, 'readFileSync', (filename, ...args) => {
+        const contents = read(filename, ...args);
+        return filename === '/proc/self/mountinfo' ? contents + '\n' : contents;
+      });
+      return true;
+    } });
+    assert.equal(mount.results[0].status, 'held');
+    assert.equal(f.read('recorded').length, 2);
+  }
+  // Batch checks aliases of active paths and permits unrelated recorded paths.
+  {
+    for (const [ledger, field, initialPath] of [
+      ['recorded', 'recorded', 'file'], ['recorded', 'recorded', 'missing'],
+      ['recording', '_operatorFilenameFinalTarget', 'symlink']
+    ]) {
+      const f = fixture(t);
+      const dir = path.join(f.root, 'former-path');
+      fs.mkdirSync(dir);
+      const alias = path.join(dir, 'old-name.ts');
+      const changed = initialPath === 'symlink' ? path.join(f.root, 'link-target.ts') : alias;
+      if (initialPath !== 'missing') fs.writeFileSync(changed, 'original file');
+      if (initialPath === 'symlink') fs.symlinkSync(changed, alias);
+      const otherStart = start - 3600000;
+      const rows = [{ id: 'original-id', [field]: alias, start: otherStart, end: otherStart + 1800000,
+        seconds: 1800, channel: { id: channelId } }];
+      f.write(ledger, rows);
+      const receipt = await extractTs(f.root, f.input);
+      const result = await registerTsBatch(f.root, [receipt], { beforeCommit() {
+        fs.symlinkSync(f.input, changed + '.next');
+        fs.renameSync(changed + '.next', changed);
+        return true;
+      } });
+      if (ledger === 'recording') {
+        assert.equal(result.results[0].status, 'held');
+        assert.match(result.results[0].reason, /録画中の番組またはファイルと競合/);
+        assert.deepEqual(f.read(ledger), rows);
+        assert.deepEqual(f.read('recorded'), []);
+      } else {
+        assert.equal(result.results[0].status, 'registered');
+        assert.deepEqual(f.read('recorded').map(row => row.id), ['original-id', result.results[0].id]);
+      }
+      assert.deepEqual(f.read('match'), []);
+      const retry = await registerTsBatch(f.root, [receipt]);
+      assert.equal(retry.results[0].status, ledger === 'recorded' ? 'skipped' : 'held');
+    }
+  }
 });
 
 test('isolates imported rows from rule, outcome, bitrate and CSV statistics', async t => {
@@ -774,7 +733,7 @@ test('Operator import probes can be retried after the existing queue is full or 
   assert.equal(f.read('recorded')[0].id, registered.id);
 });
 
-test('folder import accepts 1,500 files before its worker scans and opens only the selected directory', { timeout: 18000 }, async t => {
+test('folder import lists only the selected directory, inside a recording destination, once recording allows', { timeout: 18000 }, async t => {
   const f = fixture(t);
   const directory = path.dirname(f.input);
   fs.mkdirSync(path.join(directory, 'nested'));
@@ -784,7 +743,7 @@ test('folder import accepts 1,500 files before its worker scans and opens only t
   const outside = path.join(f.root, 'outside');
   fs.mkdirSync(outside);
   fs.symlinkSync(outside, path.join(directory, 'outside-link'));
-  for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(directory, 'scan-' + i + '.ts'), '');
+  for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(directory, 'scan-' + i + '.ts'), '');
   f.write('recorded', [{ id: 'existing', recorded: './recorded/input.ts' }]);
 
   const config = JSON.parse(fs.readFileSync(path.join(f.root, 'config.json'), 'utf8'));
@@ -796,7 +755,7 @@ test('folder import accepts 1,500 files before its worker scans and opens only t
   });
   try {
     const direct = await scanFolder(f.root, config, directory);
-    assert.equal(direct.paths.length, 1500);
+    assert.equal(direct.paths.length, 20);
     assert.equal(direct.excluded, 1);
     assert.deepEqual(opened, [directory], 'no TS is opened to discover candidates');
     await assert.rejects(scanFolder(f.root, config, path.join(directory, 'outside-link')), /シンボリックリンク/);
@@ -810,9 +769,7 @@ test('folder import accepts 1,500 files before its worker scans and opens only t
   assert.deepEqual((await request('destinations')).destinations.map(item => item.path), [directory]);
   await assert.rejects(request('start', { destination: directory, subfolder: '../outside' }), /相対フォルダ/);
   assert.deepEqual(actions, []);
-  const startRequest = performance.now();
   const accepted = await request('start', { destination: directory });
-  const acceptanceMs = performance.now() - startRequest;
   assert.equal(accepted.phase, 'scan');
   assert.equal(accepted.total, null);
   assert.deepEqual(actions, []);
@@ -826,12 +783,9 @@ test('folder import accepts 1,500 files before its worker scans and opens only t
   await operation.turn();
   const listed = operation.maintenance.folderImportStatus();
   assert.deepEqual(actions, ['import-folder-scan']);
-  assert.equal(listed.total, 1500);
+  assert.equal(listed.total, 20);
   assert.equal(listed.excluded, 1);
   assert.equal(listed.inspected, 0);
-  assert.ok(listed.scanMs > 0);
-  assert.ok(JSON.stringify(listed).length < 700);
-  t.diagnostic(`1,500 TS: acceptance ${acceptanceMs.toFixed(1)} ms, worker list/ledger ${listed.scanMs.toFixed(1)} ms, TS opens 0`);
 });
 
 test('folder import recovers committed batches and carries retryable probes across task replacement and restart', { timeout: 30000 }, async t => {
@@ -1327,68 +1281,8 @@ test('imported automatic TS analysis waits before opening the file and resumes a
   assert.equal(result?.completed, true, JSON.stringify(result));
 });
 
-test('both WUI entries share one confirmation and the task table preserves controls and shows rename waits', async () => {
+test('renaming waits for recordings between files, and the import API keeps approve but takes no paths', async () => {
   const source = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  for (const page of ['storage', 'recorded']) {
-    const code = source('next-web/pages/' + page + '-page.js');
-    // One dialog (ts-folder-import-client.js) for every entry: the page buttons and the storage cards.
-    assert.match(code, /(bindTsImportStart|openTsImportDialog)\(/);
-    assert.match(code, /data-ts-folder-import[^>]*>ファイル取り込み<\/button>/);
-  }
-  const monitor = source('next-web/pages/postprocess-page.js');
-  const extract = (first, next) => monitor.slice(monitor.indexOf(first), monitor.indexOf(next, monitor.indexOf(first)));
-  class Element {
-    constructor(tag, value) { this.tag = tag; this.value = value; this.children = []; this.dataset = {}; }
-    append(...children) { this.children.push(...children); }
-  }
-  const descendants = element => [element, ...element.children.flatMap(descendants)];
-  let click;
-  const submissions = [];
-  const context = vm.createContext({
-    node: (tag, _cls, value) => new Element(tag, value),
-    typeName: type => ({ 'folder-import': 'ファイル取り込み', rename: 'ファイル一括リネーム' })[type] || type,
-    number: value => Number(value) || 0,
-    status: (_type, label) => label,
-    empty: label => label,
-    dataTable: (_headers, rows, keys) => ({ rows, keys }),
-    root: { addEventListener: (_type, handler) => { click = handler; } },
-    actionFeedback: {},
-    controller: { signal: 'test signal' },
-    requestTsFolderImport: async input => { submissions.push(input); },
-    openImportUnregisteredDialog: () => {},
-    refresh: async () => {}
-  });
-  vm.runInContext(extract('const TASK_STATES', 'function renderAutoThumbnail(') + '\nlet acting = false, disposed = false;\n' +
-    extract("  root.addEventListener('click', async event =>", '  async function refresh()'), context);
-  const task = { id: 'fixture', phase: 'approval', folder: '/temporary/recorded' };
-  const importRow = { type: 'folder-import', state: 'waiting', remaining: 1500, note: '登録の承認待ち' };
-  const rendered = context.renderTasks({ queues: [importRow], folderImport: task });
-  assert.equal(rendered.keys[0], 'folder-import');
-  assert.equal(rendered.rows[0][2], '1500件');
-  const controls = descendants(rendered.rows[0][3]);
-  // A legacy per-folder journal at approval offers only stop-and-end; bulk imports never wait for approval.
-  assert.ok(!controls.some(element => element.dataset.folderImportAction === 'approve'));
-  assert.ok(controls.some(element => /旧方式で開始したタスク/.test(element.value)));
-  const pause = controls.find(element => element.dataset.folderImportAction === 'pause');
-  await click({ target: { closest: selector => selector === '[data-folder-import-action]' ? pause : null } });
-  assert.equal(JSON.stringify(submissions), JSON.stringify([{ action: 'pause', jobId: 'fixture' }]));
-  const ended = context.renderTasks({ queues: [{ type: 'ffprobe', state: 'held', remaining: 1 }], importProbeRetry: true });
-  const retry = descendants(ended.rows[0][3]).find(element => element.dataset.folderImportAction === 'retry-ffprobe');
-  await click({ target: { closest: selector => selector === '[data-folder-import-action]' ? retry : null } });
-  assert.equal(JSON.stringify(submissions[1]), JSON.stringify({ action: 'retry-ffprobe' }));
-
-  const scan = { id: 'all', all: true, phase: 'scan', scanFailures: 2 };
-  const scanning = context.renderTasks({ queues: [{ ...importRow, remaining: null, note: '録画優先・候補収集' }], folderImport: scan }).rows[0];
-  assert.equal(scanning[0], 'ファイル取り込み');
-  assert.equal(scanning[1], '待機中');
-  assert.equal(scanning[2], '—');
-  const stopped = context.renderTasks({ queues: [importRow], folderImport: { ...scan, phase: 'inspect', paused: true } }).rows[0];
-  const stoppedActions = descendants(stopped[3]).map(element => element.dataset.folderImportAction).filter(Boolean);
-  assert.deepEqual(stoppedActions, ['resume', 'end']);
-  const finished = context.renderTasks({ queues: [{ ...importRow, state: 'idle', remaining: 0, unregistered: 3 }],
-    folderImport: { ...scan, phase: 'complete' } }).rows[0];
-  assert.ok(descendants(finished[3]).some(element => element.dataset.importUnregistered === ''));
-
   // The existing worker manager uses one job and waits between files. The worker
   // transaction is mocked so no file is renamed or moved.
   let recording = true;

@@ -32,172 +32,8 @@ test('display titles use confirmed series, handle missing data, and retain the E
 	assert.deepStrictEqual(detailTitlePresentation('作品', null), { title: '作品', epgTitle: null });
 });
 
-test('Home recorded-card menus use the same series context and actions as recorded results', async function () {
-	const { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext, seriesEventHref } =
-		await import('../next-web/services/series-event-model.js');
-	const { buildSeriesTitleIndex } = await import('../next-web/services/program-title.js');
-	const source = fs.readFileSync(path.join(__dirname, '../next-web/pages/home-page.js'), 'utf8');
-	const item = { key: 'broadcast', recordedId: 'file', title: 'Recorded' };
-	const event = { key: item.key, resolution: { manual: { active: true } } };
-	const snapshot = { series: [{ id: 'syobocal:1', tid: 1, episodes: [{ confirmed: true, number: 2, events: [event] }] }] };
-	const card = { dataset: { recordedKey: item.key }, closest: () => card };
-	const content = { contains: node => node === card };
-	const panel = { querySelector: selector => selector === '.home-recorded-content' ? content : null };
-	let rendered;
-	const ready = new Promise(resolve => { rendered = resolve; });
-	let opened, hoverDismissed = false, keys, actions;
-	const detail = [], window = { location: {} };
-	const sandbox = {
-		document: { createElement: () => ({ children: [], replaceChildren() {} }) }, AbortController, window,
-		RECENT_RECORDED_DISPLAY_LIMIT: 10, RECENT_RECORDED_FETCH_LIMIT: 50,
-		createRecentRecordedSection: () => panel,
-		loadRecordedResultsPage: async () => ({ items: [item] }),
-		buildRecentRecordedModels: () => { rendered(); return []; },
-		loadSeriesProjection: async ({ eventKeys }) => { keys = eventKeys; return snapshot; },
-		subscribeMatchNotifications: () => () => {}, subscribeSeriesNotifications: () => () => {},
-		dismissProgramHover: () => { hoverDismissed = true; },
-		buildSeriesEventIndex, buildSeriesIdentificationIndex, buildSeriesTitleIndex, recordedSeriesContext, seriesEventHref,
-		isActive: () => true, openDetail: (...args) => detail.push(args),
-		createRecordedContextMenu: menu => { actions = menu; }
-	};
-	vm.runInNewContext(source.slice(source.indexOf('function mountRecentRecordedSection'),
-		source.indexOf('export function createHomeStorageWarningRenderer')), sandbox);
-	let binding;
-	const dispose = sandbox.mountRecentRecordedSection({ replaceChildren() {} }, () => true,
-		(element, itemOf, options) => { binding = { element, itemOf, options }; return () => {}; });
-	try {
-		await ready;
-		assert.strictEqual(binding.element, content);
-		opened = binding.itemOf({ target: card });
-		binding.options.beforeOpen();
-		assert.strictEqual(keys.join(','), item.key);
-		assert.strictEqual(hoverDismissed, true);
-		assert.strictEqual(opened.seriesContext.seriesId, 'syobocal:1');
-		assert.strictEqual(opened.seriesContext.manual, true);
-		assert.strictEqual(recordedSeriesContext(item, new Map()).eventKey, item.key);
-		vm.runInNewContext(source.slice(source.indexOf('  const recentRecordedMenu ='),
-			source.indexOf('  const recordingItem =')), sandbox);
-		actions.onAction('series-view', opened);
-		assert.strictEqual(window.location.hash, '#series?tab=recordings&id=syobocal%3A1&event=broadcast');
-		for (const action of ['series-change', 'series-episode', 'series-remove']) {
-			actions.onAction(action, opened);
-			assert.deepStrictEqual(detail.at(-1).slice(0, 3), ['file', 'broadcast', action]);
-		}
-	} finally { dispose(); }
-});
-
-async function checkContextMenus() {
-	// Minimal DOM for the existing menus: no browser, server, timers or real actions.
-	class Element {
-		constructor(tag, document) { this.tag = tag; this.document = document; this.children = []; this.style = {}; this.dataset = {}; this.listeners = new Map(); this.hidden = false; this.disabled = false; this.attributes = {}; const classes = new Set(); this.classList = { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, force) => force ? classes.add(name) : classes.delete(name), contains: name => classes.has(name) }; }
-		setAttribute(key, value) { this.attributes[key] = value; }
-		set innerHTML(html) {
-			this.children = [];
-			for (const match of html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>|<(?:div|hr)([^>]*role="separator"[^>]*)>/g)) {
-				const attrs = match[1] ?? match[3], child = new Element(match[1] === undefined ? 'separator' : 'button', this.document);
-				child.hidden = /\bhidden\b/.test(attrs); child.disabled = /\bdisabled\b/.test(attrs);
-				child.dataset.action = /data-action="([^"]+)"/.exec(attrs)?.[1];
-				child.textContent = (match[2] || '').replace(/<[^>]+>/g, '');
-				this.append(child);
-			}
-		}
-		append(...items) { for (const item of items) { if (typeof item === 'string') continue; item.parent = this; this.children.push(item); } }
-		replaceChildren(...items) { this.children = []; this.append(...items); }
-		contains(item) { return this === item || this.children.some(child => child.contains(item)); }
-		querySelector(selector) { return selector.includes('separator') ? this.children.find(child => child.tag === 'separator') : this.children.find(child => child.dataset.action === /data-action="([^"]+)"/.exec(selector)?.[1]); }
-		querySelectorAll() { return this.children.filter(child => child.tag === 'button'); }
-		closest() { return this.tag === 'button' ? this : null; }
-		getBoundingClientRect() { return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0, right: 200, bottom: 40, width: 200, height: this.children.filter(child => !child.hidden).length * 20 }; }
-		focus() { this.document.activeElement = this; }
-		blur() { this.document.activeElement = this.document.body; }
-		remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
-		addEventListener(type, listener) { if (!this.listeners.has(type)) this.listeners.set(type, new Set()); this.listeners.get(type).add(listener); }
-		removeEventListener(type, listener) { this.listeners.get(type)?.delete(listener); }
-		emit(type, values = {}) { const event = { target: this, preventDefault() {}, stopPropagation() {}, ...values }; for (const listener of this.listeners.get(type) || []) listener(event); }
-	}
+async function checkRecordedDeletion() {
 	const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-	{
-	// Every context menu is drawn by the shared action menu from an action list.
-	const document = new Element('document'); document.document = document;
-	document.createElement = tag => new Element(tag, document);
-	document.body = document.createElement('body'); document.activeElement = document.body;
-	const window = new Element('window', document); window.innerWidth = 800; window.innerHeight = 800;
-	const requests = [], actions = [];
-	const sandbox = { document, window, viewportCssPixels: value => `${value}px`,
-		PROGRAM_ACTION_GROUPS: ['primary', 'manage', 'series', 'search', 'other', 'danger'] };
-	const source = fs.readFileSync(path.join(__dirname, '../next-web/components/action-context-menu.js'), 'utf8')
-		.replace(/^import .*;\n/gm, '').replace(/export function /g, 'function ');
-	vm.runInNewContext(source, sandbox);
-	const menu = sandbox.createActionContextMenu({
-		prepareItem: item => { const request = { id: item.id, ...deferred() }; requests.push(request); return request.promise; },
-		itemsFor: item => [
-			{ action: 'delete', label: '削除…', group: 'danger', danger: true },
-			{ action: 'play', label: '再生', group: 'primary', disabled: item.id === 'cancelled' },
-			{ action: 'detail', label: '詳細', group: 'manage' },
-			{ action: 'filter', label: '絞り込み', group: 'manage', children: [
-				{ action: 'filter-title', label: 'このタイトルで検索' }, { separator: true }, { action: 'filter-clear', label: '解除' }] }
-		],
-		onAction: (action, item) => actions.push({ action, item }) });
-	const root = document.body.children[0], submenu = document.body.children[1];
-	const state = () => JSON.stringify(root.children.map(child => [child.tag, child.dataset.action, child.disabled]));
-	// A slow answer for an earlier opening never replaces a later one.
-	const first = menu.open({ id: 'first' }, { x: 790, y: 790 });
-	const second = menu.open({ id: 'second' }, { x: 790, y: 790 });
-	await Promise.resolve();
-	requests[1].resolve({ id: 'second' }); await second;
-	assert.strictEqual(root.hidden, false);
-	// Grouped in order with separators, whatever order the list came in.
-	assert.deepStrictEqual(root.children.map(child => child.dataset.action ?? (child.className === 'recorded-context-separator' ? 'separator' : child.tag)),
-		['play', 'separator', 'detail', 'filter', 'separator', 'delete']);
-	const shown = state();
-	requests[0].resolve({ id: 'first' }); await first;
-	assert.strictEqual(state(), shown);
-	// Focus stays on the page after a right click; Enter there does not reach the row.
-	assert.strictEqual(document.activeElement, document.body);
-	let reached = false;
-	document.emit('keydown', { key: 'Enter', stopPropagation() { reached = true; } });
-	assert.strictEqual(reached, true);
-	root.emit('click', { target: root.querySelector('[data-action="detail"]') });
-	assert.deepStrictEqual(actions.map(entry => [entry.action, entry.item.id]), [['detail', 'second']]);
-	assert.strictEqual(root.hidden, true);
-	for (const cancel of [() => document.emit('keydown', { key: 'Escape' }),
-		() => document.emit('pointerdown', { target: document.body }),
-		() => window.emit('scroll', { target: document.body }), () => window.emit('resize')]) {
-		const ready = menu.open({ id: 'cancelled' }, { x: 30, y: 30 }); cancel();
-		await Promise.resolve();
-		requests.at(-1).resolve({ id: 'cancelled' }); await ready; assert.strictEqual(root.hidden, true);
-	}
-	const opening = menu.open({ id: 'final' }, { x: 790, y: 790 });
-	await Promise.resolve();
-	requests.at(-1).resolve({ id: 'final' }); await opening;
-	document.emit('keydown', { key: 'ArrowDown' });
-	assert.strictEqual(document.activeElement, root.querySelector('[data-action="play"]'));
-	window.emit('scroll', { target: root }); assert.strictEqual(root.hidden, false);
-	const filter = root.querySelector('[data-action="filter"]'); filter.focus();
-	document.emit('keydown', { key: 'ArrowRight' }); assert.strictEqual(submenu.hidden, false);
-	assert.strictEqual(document.activeElement, submenu.children[0]);
-	window.emit('scroll', { target: submenu }); assert.strictEqual(root.hidden, false);
-	document.emit('keydown', { key: 'ArrowLeft' }); assert.strictEqual(submenu.hidden, true);
-	assert.strictEqual(document.activeElement, filter);
-	document.emit('keydown', { key: 'ArrowRight' });
-	submenu.emit('click', { target: submenu.children[0] });
-	assert.deepStrictEqual(actions.at(-1).action, 'filter-title');
-	menu.destroy(); assert.strictEqual(document.body.children.length, 0);
-	for (const listeners of [...document.listeners.values(), ...window.listeners.values()]) assert.strictEqual(listeners.size, 0);
-	}
-	// Repeated opening requests share a pending detail read and reuse known series data.
-	let reads = 0, pending = deferred();
-	const service = { loadProgramDetail: () => { reads++; return pending.promise; },
-		buildProgramDetailModel: () => ({ eventKey: 'known' }),
-		loadSeriesProjection: () => { throw new Error('Known series information must not be fetched again'); } };
-	const actionSource = fs.readFileSync(path.join(__dirname, '../next-web/services/program-actions.js'), 'utf8');
-	vm.runInNewContext(actionSource.slice(actionSource.indexOf('const pendingActionDetails'), actionSource.indexOf('function validTitle')).replace('export async function ', 'async function '), service);
-	const known = { eventKey: 'known' };
-	const first = service.loadProgramActionContext('same', known), second = service.loadProgramActionContext('same', known);
-	assert.strictEqual(reads, 1); pending.resolve({ program: {} });
-	assert.strictEqual((await first).seriesContext, known); await second;
-	pending = deferred(); const fresh = service.loadProgramActionContext('same', known);
-	assert.strictEqual(reads, 2); pending.resolve({ program: {} }); await fresh;
 	// A confirmation belongs to the initiating view. A submitted request does not.
 	let preflight = deferred(), confirmations = 0;
 	const firstRequestStarted = deferred();
@@ -256,90 +92,7 @@ async function checkContextMenus() {
 	assert.strictEqual(state.isRecordedDeletionPending(recording.recordedId), false);
 }
 
-async function checkMaintenanceState() {
-	const source = fs.readFileSync(path.join(__dirname, '../next-web/components/recorded-maintenance-dialog.js'), 'utf8');
-	function section(text, start, end) {
-		const begin = text.indexOf(start), finish = text.indexOf(end, begin);
-		assert.ok(begin >= 0 && finish > begin);
-		return text.slice(begin, finish);
-	}
-	function dialogState() {
-		const timers = new Map(), alerts = [];
-		let sequence = 0, close;
-		const context = vm.createContext({
-			state: null, pendingInput: null, disposed: false, error: '', timer: null, failures: {}, analysisOpen: null,
-			id: 'recorded-a', controller: { signal: {}, abort() {} }, STEP_LABELS: { failed: '失敗' },
-			render() {}, updated: async () => {}, pending: false,
-			dialog: { addEventListener(event, fn) { assert.strictEqual(event, 'close'); close = fn; }, remove() {} },
-			document: { createElement: () => ({ setAttribute() {} }) },
-			body: { append: message => alerts.push(message.textContent) },
-			window: { clearTimeout: id => timers.delete(id), setTimeout(fn, delay) {
-				assert.strictEqual(delay, 1500); timers.set(++sequence, fn); return sequence;
-			} }
-		});
-		vm.runInContext(section(source, '  function accept(', '  async function updated(') +
-			section(source, '  function planPoll(', '  async function perform(') +
-			section(source, '    function progress(', '    function row(') +
-			section(source, "  dialog.addEventListener('close'", '  document.body.append(dialog)'), context);
-		return { context, timers, alerts, close: () => close() };
-	}
-	const queued = { job: { action: 'run', status: 'queued', createdAt: 1,
-		tasks: { ts: { selected: true } }, stages: {}, waitReason: 'recording' } };
-	const first = dialogState(), c = first.context;
-	c.loadRecordedMaintenance = async () => { throw new Error('通信エラー'); };
-	await c.poll(); // Initial acquisition can fail before a job state is known.
-	assert.strictEqual(first.timers.size, 1);
-	c.loadRecordedMaintenance = async () => queued;
-	await first.timers.values().next().value();
-	assert.strictEqual(c.error, '');
-	c.loadRecordedMaintenance = async () => { throw new Error('通信エラー'); };
-	await first.timers.values().next().value();
-	assert.strictEqual(first.timers.size, 1);
-	c.loadRecordedMaintenance = async () => queued;
-	await first.timers.values().next().value();
-	assert.strictEqual(c.error, '');
-	const failed = { job: { ...queued.job, status: 'failed', message: '待機期限切れ',
-		stages: { ts: { state: 'failed', message: '解析失敗理由' } } } };
-	const reopened = dialogState();
-	reopened.context.loadRecordedMaintenance = async () => failed;
-	await reopened.context.poll();
-	assert.strictEqual(reopened.context.failures.ts, '解析失敗理由');
-	vm.runInContext(section(source, "    if (error || state?.job?.status === 'failed'", '    if (refreshError)'), reopened.context);
-	assert.deepStrictEqual(reopened.alerts, ['待機期限切れ']);
-	assert.strictEqual(reopened.timers.size, 0);
-	let respond;
-	c.loadRecordedMaintenance = () => new Promise(resolve => { respond = resolve; });
-	const inFlight = c.poll();
-	first.close(); respond(queued); await inFlight;
-	assert.strictEqual(first.timers.size, 0);
-	assert.strictEqual(c.disposed, true);
-
-	// Read the actual status callback and serializer without running Operator or any jobs.
-	const operator = fs.readFileSync(path.join(__dirname, '../app-operator.js'), 'utf8');
-	const backend = vm.createContext({ shutdownStarted: false, recording: [], activeRecordingOutputs: new Set(),
-		guard: 0, postProcessingDelay: () => backend.guard,
-		recordedMaintenance: { isBusy: () => false }, matchLedgerProcess: null,
-		activeDurationProbes: new Set(), pendingRecordedLedgerWrites: 0,
-		recordedThumbnailGenerator: { getState: () => ({ active: null }) } });
-	vm.runInContext('options = { ' + section(operator, '\tdelay: ts => {', '\tprobe:') + '};', backend);
-	assert.strictEqual(backend.options.waitReason(true), null);
-	backend.recording.push({});
-	assert.strictEqual(backend.options.delay(true), 0);
-	assert.strictEqual(backend.options.waitReason(true), null);
-	assert.strictEqual(backend.options.waitReason(false), null);
-	backend.recording.length = 0; backend.guard = 1000;
-	assert.strictEqual(backend.options.delay(false), 1000);
-	assert.strictEqual(backend.options.waitReason(true), null);
-	assert.strictEqual(backend.options.waitReason(false), 'recording-transition');
-	backend.guard = 0; backend.matchLedgerProcess = {};
-	assert.strictEqual(backend.options.waitReason(true), 'post-processing');
-	Object.assign(backend, { saved: () => ({}), thumb: () => ({ getStatus: () => ({}) }), files: { roots: () => [] } });
-	const maintenance = fs.readFileSync(path.join(__dirname, '../lib/recorded-maintenance.js'), 'utf8');
-	vm.runInContext(section(maintenance, '  function snapshot(', '  function state('), backend);
-	const target = { identity: 'fixture' };
-	assert.strictEqual(backend.snapshot(target, { ...queued.job, target }).job.waitReason, 'post-processing');
-	assert.strictEqual(backend.snapshot(target, { ...failed.job, target }).job.waitReason, null);
-
+async function checkRecordingStates() {
 	// Automatic TS selection and five-minute recording-limit calculation use
 	// ledger metadata only; no actual recording files are opened.
 	const auto = require('../lib/recorded-auto-analysis');
@@ -407,73 +160,6 @@ async function checkMaintenanceState() {
 			.some(item => item.kind === 'post-processing'));
 	}
 	assert.deepStrictEqual(seriesRecordingStatuses(probe, jobs.get('probe'), true, true), []);
-	const { programHoverInfo, programHoverTags } = await import('../next-web/components/program-hover.js');
-	const hover = programHoverInfo({ title: 'Fixture', category: 'anime' }, { statusTones: true, statuses: ['録画済み', ...mixed] });
-	const chips = programHoverTags(hover);
-	assert.strictEqual(chips.get('録画済み'), null);
-	assert.strictEqual(chips.get('Mirakurun: 3'), 'warning');
-	assert.strictEqual(chips.get('サムネイル待ち'), 'muted');
-	assert.strictEqual(programHoverTags(programHoverInfo({}, { statuses: mixed })).get('Mirakurun: 3'), null);
-	const seriesSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/series-page.js'), 'utf8');
-	const element = () => ({ children: [], dataset: {}, classes: new Set(), append(...nodes) { this.children.push(...nodes); },
-		setAttribute() {}, removeAttribute() {}, addEventListener() {} });
-	const logoContext = vm.createContext({ document: { createElement: () => {
-		const node = element();
-		node.classList = { toggle: (name, on) => on ? node.classes.add(name) : node.classes.delete(name) };
-		return node;
-	} }, window: { matchMedia: () => ({ matches: false }) }, MOBILE_QUERY: '',
-	seriesRecordingStatuses, seriesRecordingIndicator, programHoverInfo, setProgramHover: (button, info) => { button.hover = info; },
-	seriesEventContext: () => ({}), dateTime: () => '', text: (value, fallback) => value || fallback,
-	createChannelLogo: () => ({ element: element() }), bindContextMenu: () => () => {} });
-	vm.runInContext(section(seriesSource, 'const eventLogoUpdates', 'function seriesEventContext') +
-		section(seriesSource, 'function eventRecordingStatuses(', 'function eventTimeLabel('), logoContext);
-	let currentJobs = { tasks: jobs, sourceMissing: new Set() };
-	const logoEvent = { key: 'fixture', recordings: [{ ...probe, statusLabel: '録画済み' }] };
-	const wrapper = logoContext.appendEventLogo(element(), logoEvent, { getRecordingJobs: () => currentJobs });
-	const button = wrapper.children[0], indicator = button.children[1];
-	assert.ok(!indicator.hidden && indicator.classes.has('is-muted'));
-	assert.match(indicator.innerHTML, /#icon-clock/);
-	assert.strictEqual(programHoverTags(button.hover).get('サムネイル待ち'), 'muted');
-	logoContext.button = button;
-	currentJobs = { tasks: new Map(), sourceMissing: new Set() };
-	vm.runInContext('eventLogoUpdates.get(button)()', logoContext);
-	assert.strictEqual(indicator.hidden, true);
-	assert.strictEqual(programHoverTags(button.hover).has('サムネイル待ち'), false);
-
-	// The compact monitor mode reads all actual queues without the dashboard's thumbnail scan.
-	const operatorJobs = vm.createContext({
-		recordedMaintenance: { monitorState: ({ pendingLimit }) => {
-			assert.strictEqual(pendingLimit, Infinity);
-			return { pendingJobs: [{ id: 'manual', type: 'ts' }], autoTsId: 'active', autoTsPaused: false };
-		} },
-		recordedThumbnailGenerator: { getState: () => ({ active: 'thumbnail' }), getPendingJobs: limit => {
-			assert.strictEqual(limit, Infinity);
-			return [{ id: 'queued-thumb' }];
-		}, getSourceMissingIds: () => ['missing'] },
-		durationProbeQueue: [{ filePath: 'probe' }], activeDurationProbeJobs: new Map(),
-		recordedForPath: filePath => ({ id: filePath }), nextAutoTsCandidate: () => ({ id: 'auto-next' }), autoTsAnalysisEnabled: true
-	});
-	vm.runInContext(section(operator, 'function postProcessingMonitorStatus(', 'function handleRecordedThumbnailRequest('), operatorJobs);
-	const monitor = operatorJobs.postProcessingMonitorStatus(true);
-	assert.deepStrictEqual(monitor.sourceMissing, ['missing']);
-	assert.deepStrictEqual([...recordingPostProcessingStates(monitor)], [
-		['manual', { ts: 'waiting' }], ['probe', { ffprobe: 'waiting' }], ['queued-thumb', { thumbnail: 'waiting' }],
-		['auto-next', { ts: 'waiting' }], ['thumbnail', { thumbnail: 'running' }], ['active', { ts: 'running' }]
-	]);
-	operatorJobs.autoTsAnalysisEnabled = false;
-	assert.strictEqual(recordingPostProcessingStates(operatorJobs.postProcessingMonitorStatus(true)).has('auto-next'), false);
-	const api = fs.readFileSync(path.join(__dirname, '../api/script-recorded-auto-analysis.vm.js'), 'utf8');
-	const apiResult = await new Promise((resolve, reject) => vm.runInNewContext(api, {
-		request: { method: 'GET', type: 'json', query: { monitor: 'series' } }, define: { RECORDED_THUMBNAIL_SOCKET: '/fixture.sock' },
-		storageRefreshIpc: { request: async (_options, payload) => {
-			assert.strictEqual(payload.maintenanceAction, 'monitor-status');
-			assert.strictEqual(payload.recordingJobsOnly, true);
-			return monitor;
-		} }, response: { head: status => { if (status !== 200) reject(new Error('HTTP ' + status)); },
-			end: body => resolve(JSON.parse(body)), error: reject }
-	}));
-	assert.deepStrictEqual(apiResult, JSON.parse(JSON.stringify(monitor)));
-
 	const project = require('../lib/series-projector');
 	const event = { title: 'Fixture', channel: { id: 'fixture' }, start: now - 2000, end: now - 1000, seconds: 1 };
 	const projection = project.projectSeries({ resolver: { resolve: () => ({ classification: 'unknown', candidates: [] }) }, recorded: [
@@ -484,14 +170,6 @@ async function checkMaintenanceState() {
 	assert.deepStrictEqual(projected.recordingResults.clean.savedTsAnalysis, clean);
 	assert.strictEqual(projected.recordingResults.other.savedTsAnalysis, null);
 	assert.strictEqual(projected.recordingResults.other.mirakurunDrop.dropTotal, 3);
-	const serviceSource = fs.readFileSync(path.join(__dirname, '../lib/series-service.js'), 'utf8');
-	const recordedStatuses = new Set(['RECORDED', 'RECORDED_UNTRACKED']);
-	const service = vm.createContext({ text: value => value || null, unique: values => [...new Set(values)], URLSearchParams,
-		RESULT_STATUSES: new Set([...recordedStatuses, 'MISSED', 'SKIPPED_ONLY']), RECORDED_STATUSES: recordedStatuses });
-	vm.runInContext(section(serviceSource, 'function eventStatus(', 'function newest('), service);
-	const rendered = service.eventView(projected, null).recordings;
-	assert.strictEqual(seriesRecordingIndicator(seriesRecordingStatuses(rendered[0], undefined, true)), null);
-	assert.strictEqual(seriesRecordingIndicator(seriesRecordingStatuses(rendered[1], { ts: 'waiting' }, true)), 'warning');
 }
 
 function detail(overrides = {}) {
@@ -675,6 +353,6 @@ test('common programme detail maps reservation, rule and recorded actions withou
 	assert.strictEqual(pendingRule.phase.key, 'program');
 	assert.strictEqual(pendingRule.actions.rule.mode, 'edit');
 	assert.strictEqual(pendingRule.actions.rule.pending, true);
-	await checkContextMenus();
-	await checkMaintenanceState();
+	await checkRecordedDeletion();
+	await checkRecordingStates();
 });

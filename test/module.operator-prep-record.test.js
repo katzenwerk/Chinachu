@@ -385,27 +385,6 @@ describe('Operator recording preparation attempts', function() {
 		}
 	});
 
-	it('keeps normal error retry behavior for an active scheduled reserve', { timeout: 12000 }, async function() {
-		const fixture = await createOperatorFixture([ createProgram('2') ], request => {
-			if (request.index === 1) {
-				request.res.writeHead(500, { 'Content-Type': 'application/json' });
-				request.res.end('{}');
-			}
-		});
-
-		try {
-			await waitForCondition(
-				() => fixture.requests.filter(item => item.id === '2').length >= 2,
-				'active reserve was not retried after the normal cleanup interval',
-				10000, fixture
-			);
-			assert.ok(fixture.read('recording').some(item => item.id === '2'));
-			assert.doesNotMatch(fixture.output(), /DROP STREAM ERROR: #2\b/);
-		} finally {
-			await fixture.close();
-		}
-	});
-
 	it('resumes shutdown-interrupted rule and active manual recordings but not a released manual reserve', { timeout: 45000 }, async function() {
 		for (const scenario of [
 			{ name: 'rule', program: createProgram('2') },

@@ -249,97 +249,101 @@ function runUpdateWithCliAtMarker(directory, marker, mode, id, options) {
 }
 
 describe('Common scheduler persistent state', function() {
-	it('preserves the version 3 state contract and rejects unsafe current state', function() {
-		const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-scheduler-state-'));
-		const file = path.join(directory, 'scheduler-state.json');
-		const legacy = path.join(directory, 'epg-scheduler-state.json');
-		try {
-			const store = new schedulerState.SchedulerStateStore(file, { legacyFilePath: legacy });
-			assert.deepStrictEqual(store.load(), commonState());
+	it('records only successful updates in the common state', () => {
+		// Preserves the version 3 state contract and rejects unsafe current state.
+		{
+			const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-scheduler-state-'));
+			const file = path.join(directory, 'scheduler-state.json');
+			const legacy = path.join(directory, 'epg-scheduler-state.json');
+			try {
+				const store = new schedulerState.SchedulerStateStore(file, { legacyFilePath: legacy });
+				assert.deepStrictEqual(store.load(), commonState());
 
-			store.save(commonState({
-				lastSchedulerStartedAt: 3000,
-				lastSchedulerSuccessAt: 4000,
-				lastAppliedParentId: 'parent-1',
-				lastAppliedAt: 2000
-			}));
-			assert.deepStrictEqual(fs.readdirSync(directory), [ 'scheduler-state.json' ]);
-			assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+				store.save(commonState({
+					lastSchedulerStartedAt: 3000,
+					lastSchedulerSuccessAt: 4000,
+					lastAppliedParentId: 'parent-1',
+					lastAppliedAt: 2000
+				}));
+				assert.deepStrictEqual(fs.readdirSync(directory), [ 'scheduler-state.json' ]);
+				assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
 
-			store.recordSchedulerSuccess(5000, 6000);
-			assert.deepStrictEqual(store.load(), commonState({
-				lastSchedulerStartedAt: 5000,
-				lastSchedulerSuccessAt: 6000,
-				lastAppliedParentId: 'parent-1',
-				lastAppliedAt: 2000
-			}));
+				store.recordSchedulerSuccess(5000, 6000);
+				assert.deepStrictEqual(store.load(), commonState({
+					lastSchedulerStartedAt: 5000,
+					lastSchedulerSuccessAt: 6000,
+					lastAppliedParentId: 'parent-1',
+					lastAppliedAt: 2000
+				}));
 
-			fs.writeFileSync(file, '{broken');
-			fs.writeFileSync(legacy, JSON.stringify({ version: 1 }));
-			assert.throws(() => store.load(), /Unexpected token|Expected property name/);
-			assert.strictEqual(fs.readFileSync(file, 'utf8'), '{broken');
-			assert.throws(() => schedulerState.normalizeState({ version: 1 }), /unsupported state version/);
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
+				fs.writeFileSync(file, '{broken');
+				fs.writeFileSync(legacy, JSON.stringify({ version: 1 }));
+				assert.throws(() => store.load(), /Unexpected token|Expected property name/);
+				assert.strictEqual(fs.readFileSync(file, 'utf8'), '{broken');
+				assert.throws(() => schedulerState.normalizeState({ version: 1 }), /unsupported state version/);
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		}
+		// Records a direct ./chinachu update success in the common state.
+		{
+			const directory = writeFixture('success');
+			const stateFile = path.join(directory, 'data', 'scheduler-state.json');
+			try {
+				const store = new schedulerState.SchedulerStateStore(stateFile);
+				const before = Date.now();
+				const result = runUpdate(directory);
+				const after = Date.now();
+
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				const saved = store.load();
+				assert.ok(saved.lastSchedulerStartedAt >= before);
+				assert.ok(saved.lastSchedulerStartedAt <= saved.lastSchedulerSuccessAt);
+				assert.ok(saved.lastSchedulerSuccessAt <= after);
+				[ 'rules', 'config', 'reserves', 'services', 'tuners', 'recorded' ].forEach(name => {
+					assert.ok(saved.baselines[name] && typeof saved.baselines[name].hash === 'string');
+				});
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		}
+		// Does not advance a successful baseline when scheduler processing fails.
+		{
+			const directory = writeFixture('failure');
+			const stateFile = path.join(directory, 'data', 'scheduler-state.json');
+			try {
+				const store = new schedulerState.SchedulerStateStore(stateFile);
+				store.recordSchedulerSuccess(1000, 2000);
+				const result = runUpdate(directory);
+
+				assert.notStrictEqual(result.status, 0);
+				assert.match(result.stdout + result.stderr, /test Mirakurun failure/);
+				assert.strictEqual(store.load().lastSchedulerStartedAt, 1000);
+				assert.strictEqual(store.load().lastSchedulerSuccessAt, 2000);
+				assert.deepStrictEqual(store.load().baselines, schedulerState.emptyBaselines());
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		}
+		// Keeps a corrupted current state untouched and still completes scheduler work.
+		{
+			const directory = writeFixture('success');
+			const stateFile = path.join(directory, 'data', 'scheduler-state.json');
+			try {
+				fs.writeFileSync(stateFile, '{broken');
+				const result = runUpdate(directory);
+
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				assert.match(result.stdout + result.stderr, /WARNING: scheduler state save failed:/);
+				assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), '{broken');
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
 		}
 	});
 });
 
 describe('Common scheduler success receipt', function() {
-	it('records a direct ./chinachu update success in the common state', function() {
-		const directory = writeFixture('success');
-		const stateFile = path.join(directory, 'data', 'scheduler-state.json');
-		try {
-			const store = new schedulerState.SchedulerStateStore(stateFile);
-			const before = Date.now();
-			const result = runUpdate(directory);
-			const after = Date.now();
-
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			const saved = store.load();
-			assert.ok(saved.lastSchedulerStartedAt >= before);
-			assert.ok(saved.lastSchedulerStartedAt <= saved.lastSchedulerSuccessAt);
-			assert.ok(saved.lastSchedulerSuccessAt <= after);
-			[ 'rules', 'config', 'reserves', 'services', 'tuners', 'recorded' ].forEach(name => {
-				assert.ok(saved.baselines[name] && typeof saved.baselines[name].hash === 'string');
-			});
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it('does not advance a successful baseline when scheduler processing fails', function() {
-		const directory = writeFixture('failure');
-		const stateFile = path.join(directory, 'data', 'scheduler-state.json');
-		try {
-			const store = new schedulerState.SchedulerStateStore(stateFile);
-			store.recordSchedulerSuccess(1000, 2000);
-			const result = runUpdate(directory);
-
-			assert.notStrictEqual(result.status, 0);
-			assert.match(result.stdout + result.stderr, /test Mirakurun failure/);
-			assert.strictEqual(store.load().lastSchedulerStartedAt, 1000);
-			assert.strictEqual(store.load().lastSchedulerSuccessAt, 2000);
-			assert.deepStrictEqual(store.load().baselines, schedulerState.emptyBaselines());
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it('keeps a corrupted current state untouched and still completes scheduler work', function() {
-		const directory = writeFixture('success');
-		const stateFile = path.join(directory, 'data', 'scheduler-state.json');
-		try {
-			fs.writeFileSync(stateFile, '{broken');
-			const result = runUpdate(directory);
-
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			assert.match(result.stdout + result.stderr, /WARNING: scheduler state save failed:/);
-			assert.strictEqual(fs.readFileSync(stateFile, 'utf8'), '{broken');
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
-		}
-	});
 });
 
 describe('Scheduler reservation snapshot propagation', function() {
@@ -415,109 +419,113 @@ describe('Scheduler reservation snapshot propagation', function() {
 		});
 	}
 
-	it('preserves legacy and explicit rule identities and the last matching destination', function() {
-		const scenarios = [
-			{
-				rules: [{ sid: 1 }, { sid: 2, recordedDirId: 'missing' }],
-				first: { ruleId: 0, ruleIdSource: 'index' },
-				second: { ruleId: 1, ruleIdSource: 'index', recordedDirId: 'missing' }
-			},
-			{
-				rules: [
-					{ id: 0, sid: 1 },
-					{ sid: 2, recordedDirId: 'recorded-a' },
-					{ id: 'rule-recorded', ruleUid: 'uid-recorded-b', sid: 2, recordedDirId: ' recorded-b ', recorded_format: '<title>/<id>.m2ts' }
-				],
-				first: { ruleId: 0, ruleIdSource: 'id' },
-				second: { ruleId: 'rule-recorded', ruleIdSource: 'id', ruleUid: 'uid-recorded-b',
-					recordedDirId: 'recorded-b', recordedFormat: '<title>/<id>.m2ts' }
-			}
-		];
-		const empty = { ruleUid: undefined, recordedDirId: undefined, recordedDir: undefined };
-		for (const { rules, first, second } of scenarios) {
-			const directory = writeFixture('success', multiProgramFixtureOptions(rules));
-			try {
-				const result = runUpdate(directory);
-				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-				const recordedDir = second.ruleUid ? path.join(directory, 'recorded-b') + '/' : undefined;
-				assertSnapshots(directory, {
-					[(1001001).toString(36)]: { ...empty, ...first },
-					[(1002001).toString(36)]: { ...empty, ...second, recordedDir }
-				});
-				assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(directory, 'rules.json'), 'utf8')), rules);
-				for (const name of ['recorded-a', 'recorded-b', 'recorded']) {
-					assert.strictEqual(fs.existsSync(path.join(directory, name)), false);
+	it('keeps rule identities and skipped duplicates between runs', () => {
+		// Preserves legacy and explicit rule identities and the last matching destination.
+		{
+			const scenarios = [
+				{
+					rules: [{ sid: 1 }, { sid: 2, recordedDirId: 'missing' }],
+					first: { ruleId: 0, ruleIdSource: 'index' },
+					second: { ruleId: 1, ruleIdSource: 'index', recordedDirId: 'missing' }
+				},
+				{
+					rules: [
+						{ id: 0, sid: 1 },
+						{ sid: 2, recordedDirId: 'recorded-a' },
+						{ id: 'rule-recorded', ruleUid: 'uid-recorded-b', sid: 2, recordedDirId: ' recorded-b ', recorded_format: '<title>/<id>.m2ts' }
+					],
+					first: { ruleId: 0, ruleIdSource: 'id' },
+					second: { ruleId: 'rule-recorded', ruleIdSource: 'id', ruleUid: 'uid-recorded-b',
+						recordedDirId: 'recorded-b', recordedFormat: '<title>/<id>.m2ts' }
 				}
+			];
+			const empty = { ruleUid: undefined, recordedDirId: undefined, recordedDir: undefined };
+			for (const { rules, first, second } of scenarios) {
+				const directory = writeFixture('success', multiProgramFixtureOptions(rules));
+				try {
+					const result = runUpdate(directory);
+					assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+					const recordedDir = second.ruleUid ? path.join(directory, 'recorded-b') + '/' : undefined;
+					assertSnapshots(directory, {
+						[(1001001).toString(36)]: { ...empty, ...first },
+						[(1002001).toString(36)]: { ...empty, ...second, recordedDir }
+					});
+					assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(directory, 'rules.json'), 'utf8')), rules);
+					for (const name of ['recorded-a', 'recorded-b', 'recorded']) {
+						assert.strictEqual(fs.existsSync(path.join(directory, name)), false);
+					}
+				} finally {
+					fs.rmSync(directory, { recursive: true, force: true });
+				}
+			}
+		}
+		// Keeps a skipped duplicate stable and returns to the low SID after Unskip regardless of service order.
+		{
+			const runInitialSelection = reverseServices => {
+				const fixture = duplicateFixtureOptions(reverseServices);
+				const directory = writeFixture('success', {
+					rules: [{ ruleUid: 'stable-rule', recordedDirId: 'recorded-a', recorded_format: '<title>/<id>.m2ts' }],
+					tuners: [{ types: ['GR'] }],
+					services: fixture.services,
+					programs: fixture.programs
+				});
+
+				try {
+					const result = runUpdate(directory);
+					assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+					assert.deepStrictEqual(readData(directory, 'reserves').map(program => program.id), [ fixture.lowId ]);
+					return { fixture, directory };
+				} catch (error) {
+					fs.rmSync(directory, { recursive: true, force: true });
+					throw error;
+				}
+			};
+
+			const representative = runInitialSelection(true);
+			try {
+				const beforeSkip = ['reserves', 'reserves2'].map(name => readData(representative.directory, name));
+				let result = runCli(representative.directory, 'skip', representative.fixture.lowId, 'reserves2');
+				assert.notStrictEqual(result.status, 0);
+				assert.deepStrictEqual(['reserves', 'reserves2'].map(name => readData(representative.directory, name)), beforeSkip);
+				result = runCli(representative.directory, 'skip', representative.fixture.lowId);
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				for (let i = 0; i < 2; i++) {
+					result = runUpdate(representative.directory);
+					assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+					const skipped = readData(representative.directory, 'reserves');
+					assert.strictEqual(skipped.length, 1);
+					assert.strictEqual(skipped[0].id, representative.fixture.lowId);
+					assert.strictEqual(skipped[0].isSkip, true);
+					assert.strictEqual(skipped[0].ruleUid, 'stable-rule');
+					assert.strictEqual(skipped[0].recordedDirId, 'recorded-a');
+					assert.strictEqual(skipped[0].recordedDir, path.join(representative.directory, 'recorded-a') + '/');
+					assert.strictEqual(skipped[0].recordedFormat, '<title>/<id>.m2ts');
+				}
+
+				const beforeUnskip = ['reserves', 'reserves2'].map(name => readData(representative.directory, name));
+				result = runCli(representative.directory, 'unskip', representative.fixture.lowId, 'reserves');
+				assert.notStrictEqual(result.status, 0);
+				assert.deepStrictEqual(['reserves', 'reserves2'].map(name => readData(representative.directory, name)), beforeUnskip);
+				result = runCli(representative.directory, 'unskip', representative.fixture.lowId);
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				for (let i = 0; i < 2; i++) {
+					result = runUpdate(representative.directory);
+					assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+					const active = readData(representative.directory, 'reserves');
+					assert.strictEqual(active.length, 1);
+					assert.strictEqual(active[0].id, representative.fixture.lowId);
+					assert.strictEqual(active[0].isSkip, undefined);
+				}
+				const opposite = runInitialSelection(false);
+				fs.rmSync(opposite.directory, { recursive: true, force: true });
 			} finally {
-				fs.rmSync(directory, { recursive: true, force: true });
+				fs.rmSync(representative.directory, { recursive: true, force: true });
 			}
 		}
 	});
 });
 
 describe('Scheduler Skip and duplicate reservation boundaries', function() {
-	it('keeps a skipped duplicate stable and returns to the low SID after Unskip regardless of service order', function() {
-		const runInitialSelection = reverseServices => {
-			const fixture = duplicateFixtureOptions(reverseServices);
-			const directory = writeFixture('success', {
-				rules: [{ ruleUid: 'stable-rule', recordedDirId: 'recorded-a', recorded_format: '<title>/<id>.m2ts' }],
-				tuners: [{ types: ['GR'] }],
-				services: fixture.services,
-				programs: fixture.programs
-			});
-
-			try {
-				const result = runUpdate(directory);
-				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-				assert.deepStrictEqual(readData(directory, 'reserves').map(program => program.id), [ fixture.lowId ]);
-				return { fixture, directory };
-			} catch (error) {
-				fs.rmSync(directory, { recursive: true, force: true });
-				throw error;
-			}
-		};
-
-		const representative = runInitialSelection(true);
-		try {
-			const beforeSkip = ['reserves', 'reserves2'].map(name => readData(representative.directory, name));
-			let result = runCli(representative.directory, 'skip', representative.fixture.lowId, 'reserves2');
-			assert.notStrictEqual(result.status, 0);
-			assert.deepStrictEqual(['reserves', 'reserves2'].map(name => readData(representative.directory, name)), beforeSkip);
-			result = runCli(representative.directory, 'skip', representative.fixture.lowId);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			for (let i = 0; i < 2; i++) {
-				result = runUpdate(representative.directory);
-				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-				const skipped = readData(representative.directory, 'reserves');
-				assert.strictEqual(skipped.length, 1);
-				assert.strictEqual(skipped[0].id, representative.fixture.lowId);
-				assert.strictEqual(skipped[0].isSkip, true);
-				assert.strictEqual(skipped[0].ruleUid, 'stable-rule');
-				assert.strictEqual(skipped[0].recordedDirId, 'recorded-a');
-				assert.strictEqual(skipped[0].recordedDir, path.join(representative.directory, 'recorded-a') + '/');
-				assert.strictEqual(skipped[0].recordedFormat, '<title>/<id>.m2ts');
-			}
-
-			const beforeUnskip = ['reserves', 'reserves2'].map(name => readData(representative.directory, name));
-			result = runCli(representative.directory, 'unskip', representative.fixture.lowId, 'reserves');
-			assert.notStrictEqual(result.status, 0);
-			assert.deepStrictEqual(['reserves', 'reserves2'].map(name => readData(representative.directory, name)), beforeUnskip);
-			result = runCli(representative.directory, 'unskip', representative.fixture.lowId);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			for (let i = 0; i < 2; i++) {
-				result = runUpdate(representative.directory);
-				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-				const active = readData(representative.directory, 'reserves');
-				assert.strictEqual(active.length, 1);
-				assert.strictEqual(active[0].id, representative.fixture.lowId);
-				assert.strictEqual(active[0].isSkip, undefined);
-			}
-			const opposite = runInitialSelection(false);
-			fs.rmSync(opposite.directory, { recursive: true, force: true });
-		} finally {
-			fs.rmSync(representative.directory, { recursive: true, force: true });
-		}
-	});
 
 	it('persists one manual duplicate without duplication and removes it without discarding Skip history', function() {
 		const fixture = duplicateFixtureOptions(true);
@@ -599,58 +607,61 @@ describe('Scheduler Skip and duplicate reservation boundaries', function() {
 		}
 	});
 
-	it('retries once and preserves a CLI Skip made before the scheduler output lock', { timeout: 10000 }, async function() {
-		const fixture = duplicateFixtureOptions(false);
-		const directory = writeFixture('success', {
-			rules: [{ ruleUid: 'race-rule', recordedDirId: 'recorded-a', recorded_format: '<title>/<id>.m2ts' }],
-			tuners: [{ types: ['GR'] }],
-			services: fixture.services,
-			programs: fixture.programs
-		});
-		try {
-			let result = runUpdate(directory);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			instrumentScheduler(directory, 'function outputReserves() {', 'BEFORE_RESERVATION_LOCK');
-			const raced = await runUpdateWithCliAtMarker(directory, 'BEFORE_RESERVATION_LOCK', 'skip', fixture.lowId);
-			assert.strictEqual(raced.status, 0, raced.output);
-			assert.strictEqual(raced.cliStatus, 0, raced.cliOutput);
-			assert.match(raced.output, /reserves\.json changed while scheduler was running/);
-			assert.match(raced.output, /retrying once with the latest reserves\.json/);
-			assert.strictEqual(raced.output.split('BEFORE_RESERVATION_LOCK').length - 1, 2);
-			const low = readData(directory, 'reserves').find(program => program.id === fixture.lowId);
-			assert.strictEqual(low.isSkip, true);
-			assert.strictEqual(low.ruleUid, 'race-rule');
-			assert.strictEqual(low.recordedDirId, 'recorded-a');
-			assert.strictEqual(low.recordedDir, path.join(directory, 'recorded-a') + '/');
-			assert.strictEqual(low.recordedFormat, '<title>/<id>.m2ts');
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it('serializes a CLI Skip started after the scheduler acquires its output lock', { timeout: 10000 }, async function() {
-		const fixture = duplicateFixtureOptions(false);
-		const directory = writeFixture('success', {
-			rules: [{}],
-			tuners: [{ types: ['GR'] }],
-			services: fixture.services,
-			programs: fixture.programs
-		});
-
-		try {
-			let result = runUpdate(directory);
-			assert.strictEqual(result.status, 0, result.stdout + result.stderr);
-			instrumentScheduler(directory, '// reservation output lock acquired', 'AFTER_RESERVATION_LOCK');
-			const raced = await runUpdateWithCliAtMarker(directory, 'AFTER_RESERVATION_LOCK', 'skip', fixture.lowId, {
-				releaseWhenCliAttemptsLock: true
+	it('keeps a CLI Skip made around the output lock', { timeout: 20000 }, async () => {
+		// Retries once and preserves a CLI Skip made before the scheduler output lock.
+		{
+			const fixture = duplicateFixtureOptions(false);
+			const directory = writeFixture('success', {
+				rules: [{ ruleUid: 'race-rule', recordedDirId: 'recorded-a', recorded_format: '<title>/<id>.m2ts' }],
+				tuners: [{ types: ['GR'] }],
+				services: fixture.services,
+				programs: fixture.programs
 			});
-			assert.strictEqual(raced.status, 0, raced.output);
-			assert.strictEqual(raced.cliStatus, 0, raced.cliOutput);
-			assert.strictEqual(fs.readFileSync(path.join(directory, 'data/AFTER_RESERVATION_LOCK.waited'), 'utf8'), path.join(directory, 'rules.json'));
-			assert.strictEqual(readData(directory, 'reserves').find(program => program.id === fixture.lowId).isSkip, true);
-			assert.strictEqual(fs.existsSync(path.join(directory, 'data', 'reserves.json.lock')), false);
-		} finally {
-			fs.rmSync(directory, { recursive: true, force: true });
+			try {
+				let result = runUpdate(directory);
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				instrumentScheduler(directory, 'function outputReserves() {', 'BEFORE_RESERVATION_LOCK');
+				const raced = await runUpdateWithCliAtMarker(directory, 'BEFORE_RESERVATION_LOCK', 'skip', fixture.lowId);
+				assert.strictEqual(raced.status, 0, raced.output);
+				assert.strictEqual(raced.cliStatus, 0, raced.cliOutput);
+				assert.match(raced.output, /reserves\.json changed while scheduler was running/);
+				assert.match(raced.output, /retrying once with the latest reserves\.json/);
+				assert.strictEqual(raced.output.split('BEFORE_RESERVATION_LOCK').length - 1, 2);
+				const low = readData(directory, 'reserves').find(program => program.id === fixture.lowId);
+				assert.strictEqual(low.isSkip, true);
+				assert.strictEqual(low.ruleUid, 'race-rule');
+				assert.strictEqual(low.recordedDirId, 'recorded-a');
+				assert.strictEqual(low.recordedDir, path.join(directory, 'recorded-a') + '/');
+				assert.strictEqual(low.recordedFormat, '<title>/<id>.m2ts');
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		}
+		// Serializes a CLI Skip started after the scheduler acquires its output lock.
+		{
+			const fixture = duplicateFixtureOptions(false);
+			const directory = writeFixture('success', {
+				rules: [{}],
+				tuners: [{ types: ['GR'] }],
+				services: fixture.services,
+				programs: fixture.programs
+			});
+
+			try {
+				let result = runUpdate(directory);
+				assert.strictEqual(result.status, 0, result.stdout + result.stderr);
+				instrumentScheduler(directory, '// reservation output lock acquired', 'AFTER_RESERVATION_LOCK');
+				const raced = await runUpdateWithCliAtMarker(directory, 'AFTER_RESERVATION_LOCK', 'skip', fixture.lowId, {
+					releaseWhenCliAttemptsLock: true
+				});
+				assert.strictEqual(raced.status, 0, raced.output);
+				assert.strictEqual(raced.cliStatus, 0, raced.cliOutput);
+				assert.strictEqual(fs.readFileSync(path.join(directory, 'data/AFTER_RESERVATION_LOCK.waited'), 'utf8'), path.join(directory, 'rules.json'));
+				assert.strictEqual(readData(directory, 'reserves').find(program => program.id === fixture.lowId).isSkip, true);
+				assert.strictEqual(fs.existsSync(path.join(directory, 'data', 'reserves.json.lock')), false);
+			} finally {
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
 		}
 	});
 });

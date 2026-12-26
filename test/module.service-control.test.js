@@ -117,74 +117,77 @@ async function waitFor(predicate, timeout) {
 	throw new Error('condition was not met');
 }
 
-test('rejects invalid targets, duplicate execution, and all unsafe Operator activity states', async t => {
-	const subject = fixture();
-	t.after(() => fs.rmSync(subject.root, { recursive: true, force: true }));
-	let report = await subject.control.inspect();
-	assert.strictEqual(report.targets.operator.activity, 'idle');
-	assert.strictEqual(report.targets.operator.recordingCount, 0);
-	assert.strictEqual(report.targets.operator.restartable, true);
-	assert.strictEqual(report.targets.wui.restartable, true);
-	await assert.rejects(subject.control.prepareRestart('arbitrary'), error => error.code === 'invalid_target' && error.statusCode === 400);
+test('refuses unsafe or duplicate requests, up to the moment of the restart', async t => {
+	// Rejects invalid targets, duplicate execution, and all unsafe Operator activity states.
+	{
+		const subject = fixture();
+		t.after(() => fs.rmSync(subject.root, { recursive: true, force: true }));
+		let report = await subject.control.inspect();
+		assert.strictEqual(report.targets.operator.activity, 'idle');
+		assert.strictEqual(report.targets.operator.recordingCount, 0);
+		assert.strictEqual(report.targets.operator.restartable, true);
+		assert.strictEqual(report.targets.wui.restartable, true);
+		await assert.rejects(subject.control.prepareRestart('arbitrary'), error => error.code === 'invalid_target' && error.statusCode === 400);
 
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"preparing-or-recording","operatorPrepareStart":1}]');
-	report = await subject.control.inspect();
-	assert.strictEqual(report.targets.operator.activity, 'busy');
-	assert.strictEqual(report.targets.operator.activityPhase, 'preparing');
-	assert.strictEqual(report.targets.operator.recordingCount, 1);
-	assert.strictEqual(report.targets.operator.restartable, false);
-	await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_busy');
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"recording","operatorRecordingStart":10}]');
-	report = await subject.control.inspect();
-	assert.strictEqual(report.targets.operator.activityPhase, 'recording');
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"finalizing","operatorRecordingStart":10,"operatorRecordingEnd":20}]');
-	report = await subject.control.inspect();
-	assert.strictEqual(report.targets.operator.activityPhase, 'finalizing');
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '{"count":0}');
-	report = await subject.control.inspect();
-	assert.strictEqual(report.targets.operator.activity, 'unknown');
-	assert.strictEqual(report.targets.operator.restartable, false);
-	await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_state_unknown');
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), 'not-json');
-	await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_state_unknown');
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '[]');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"preparing-or-recording","operatorPrepareStart":1}]');
+		report = await subject.control.inspect();
+		assert.strictEqual(report.targets.operator.activity, 'busy');
+		assert.strictEqual(report.targets.operator.activityPhase, 'preparing');
+		assert.strictEqual(report.targets.operator.recordingCount, 1);
+		assert.strictEqual(report.targets.operator.restartable, false);
+		await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_busy');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"recording","operatorRecordingStart":10}]');
+		report = await subject.control.inspect();
+		assert.strictEqual(report.targets.operator.activityPhase, 'recording');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"finalizing","operatorRecordingStart":10,"operatorRecordingEnd":20}]');
+		report = await subject.control.inspect();
+		assert.strictEqual(report.targets.operator.activityPhase, 'finalizing');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '{"count":0}');
+		report = await subject.control.inspect();
+		assert.strictEqual(report.targets.operator.activity, 'unknown');
+		assert.strictEqual(report.targets.operator.restartable, false);
+		await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_state_unknown');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), 'not-json');
+		await assert.rejects(subject.control.prepareRestart('operator'), error => error.code === 'operator_state_unknown');
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '[]');
 
-	const accepted = await subject.control.prepareRestart('operator');
-	await assert.rejects(subject.control.prepareRestart('wui'), error => error.code === 'operation_in_progress');
-	assert.strictEqual(subject.control.startPreparedRestart(accepted.id), true);
-	assert.strictEqual(subject.control.startPreparedRestart(accepted.id), false);
-	const completed = await waitFor(async () => {
-		const report = await subject.control.inspect();
-		return report.operations.operator && report.operations.operator.state === 'succeeded' ? report : null;
-	});
-	assert.strictEqual(completed.targets.operator.pid, 1111);
-	assert.ok(subject.calls.some(call => call.args[0] === 'restart' && call.args[1] === '0'));
-	assert.ok(!subject.calls.some(call => call.args[0] === 'restart' && call.args[1] === 'chinachu-operator'));
-	assert.ok(subject.logs.some(line => line === 'SERVICE: Restart requested target=chinachu-operator'));
-	assert.ok(subject.logs.some(line => line === 'SERVICE: Restart completed target=chinachu-operator'));
-});
+		const accepted = await subject.control.prepareRestart('operator');
+		await assert.rejects(subject.control.prepareRestart('wui'), error => error.code === 'operation_in_progress');
+		assert.strictEqual(subject.control.startPreparedRestart(accepted.id), true);
+		assert.strictEqual(subject.control.startPreparedRestart(accepted.id), false);
+		const completed = await waitFor(async () => {
+			const report = await subject.control.inspect();
+			return report.operations.operator && report.operations.operator.state === 'succeeded' ? report : null;
+		});
+		assert.strictEqual(completed.targets.operator.pid, 1111);
+		assert.ok(subject.calls.some(call => call.args[0] === 'restart' && call.args[1] === '0'));
+		assert.ok(!subject.calls.some(call => call.args[0] === 'restart' && call.args[1] === 'chinachu-operator'));
+		assert.ok(subject.logs.some(line => line === 'SERVICE: Restart requested target=chinachu-operator'));
+		assert.ok(subject.logs.some(line => line === 'SERVICE: Restart completed target=chinachu-operator'));
+	}
+	// Serializes concurrent requests and rechecks Operator activity immediately before restart.
+	{
+		const subject = fixture();
+		t.after(() => fs.rmSync(subject.root, { recursive: true, force: true }));
+		const simultaneous = await Promise.allSettled([
+			subject.control.prepareRestart('operator'),
+			subject.control.prepareRestart('wui')
+		]);
+		assert.strictEqual(simultaneous.filter(result => result.status === 'fulfilled').length, 1);
+		const rejected = simultaneous.find(result => result.status === 'rejected');
+		assert.strictEqual(rejected.reason.code, 'operation_in_progress');
+		const accepted = simultaneous.find(result => result.status === 'fulfilled').value;
 
-test('serializes concurrent requests and rechecks Operator activity immediately before restart', async t => {
-	const subject = fixture();
-	t.after(() => fs.rmSync(subject.root, { recursive: true, force: true }));
-	const simultaneous = await Promise.allSettled([
-		subject.control.prepareRestart('operator'),
-		subject.control.prepareRestart('wui')
-	]);
-	assert.strictEqual(simultaneous.filter(result => result.status === 'fulfilled').length, 1);
-	const rejected = simultaneous.find(result => result.status === 'rejected');
-	assert.strictEqual(rejected.reason.code, 'operation_in_progress');
-	const accepted = simultaneous.find(result => result.status === 'fulfilled').value;
-
-	fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"started-after-acceptance"}]');
-	subject.control.startPreparedRestart(accepted.id);
-	const failed = await waitFor(async () => {
-		const report = await subject.control.inspect();
-		return report.operations[accepted.target]?.state === 'failed' ? report.operations[accepted.target] : null;
-	});
-	assert.match(failed.message, /録画中|開始準備中/);
-	assert.strictEqual(subject.calls.filter(call => call.args[0] === 'restart').length, 0);
-	assert.ok(subject.logs.some(line => /Restart rejected .*operation_in_progress/.test(line)));
+		fs.writeFileSync(path.join(subject.data, 'recording.json'), '[{"id":"started-after-acceptance"}]');
+		subject.control.startPreparedRestart(accepted.id);
+		const failed = await waitFor(async () => {
+			const report = await subject.control.inspect();
+			return report.operations[accepted.target]?.state === 'failed' ? report.operations[accepted.target] : null;
+		});
+		assert.match(failed.message, /録画中|開始準備中/);
+		assert.strictEqual(subject.calls.filter(call => call.args[0] === 'restart').length, 0);
+		assert.ok(subject.logs.some(line => /Restart rejected .*operation_in_progress/.test(line)));
+	}
 });
 
 test('accepts WUI restart before scheduling it and exposes verified recovery without resending', async t => {

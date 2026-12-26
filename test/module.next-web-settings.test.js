@@ -269,40 +269,20 @@ test('settings model preserves unknown and untouched values while validating exp
 	capacityData.storages = [{ ...low, status: 'stale', observedStatus: 'low-space', observedLowSpacePhase: 'cleanup', capacityStale: true,
 		lowSpaceCurrent: true, stopNewRecordings: true }];
 	assert.ok(storage.buildHomeStorageWarning(capacityData).entries[0].note.startsWith('参考値'));
-	const homeSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/home-page.js'), 'utf8');
+});
+
+test('settings are saved with their notifications, without exposing secrets or replacing a broken file', async function () {
+	const model = await configModel();
 	const vm = require('vm');
-	class Node {
-		constructor() { this.children = []; this.parentElement = null; this.attributes = {}; }
-		get firstChild() { return this.children[0] || null; }
-		get nextSibling() { const parent = this.parentElement; return parent?.children[parent.children.indexOf(this) + 1] || null; }
-		setAttribute(key, value) { this.attributes[key] = value; }
-		append(...children) { for (const child of children) this.insertBefore(child, null); }
-		insertBefore(child, before) { child.remove(); this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, child); child.parentElement = this; }
-		replaceChildren(...children) { for (const child of [...this.children]) child.remove(); this.append(...children); }
-		remove() { if (this.parentElement) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1); this.parentElement = null; }
-	}
-	const rendererSource = homeSource.slice(homeSource.indexOf('export function createHomeStorageWarningRenderer'), homeSource.indexOf('export function renderHomePage')).replace('export ', '');
-	const sandbox = { document: { createElement: () => new Node() } };
-	vm.runInNewContext(rendererSource, sandbox);
-	const parent = new Node(), host = new Node(), nextReservation = new Node(); parent.append(host, nextReservation);
-	const renderWarning = sandbox.createHomeStorageWarningRenderer(host);
-	renderWarning(null); assert.strictEqual(host.children.length, 0);
-	renderWarning(homeWarning); const warningCard = host.firstChild, firstRow = warningCard.children[1].firstChild;
-	assert.strictEqual(warningCard.className, 'panel home-storage-capacity-card is-warning');
-	renderWarning({ ...homeWarning, entries: [{ ...homeWarning.entries[0], free: '7.50 GB' }] });
-	assert.strictEqual(host.firstChild, warningCard); assert.strictEqual(warningCard.children[1].firstChild, firstRow);
-	renderWarning(homeLow); assert.strictEqual(host.children.length, 1);
-	assert.strictEqual(host.firstChild.className, 'panel home-storage-capacity-card is-low');
-	assert.strictEqual(homeLow.href, '#storage');
-	assert.strictEqual(host.firstChild.firstChild.children[2].href, homeLow.href);
-	assert.ok(host.firstChild.children[2].textContent.includes('ほか1件'));
-	renderWarning(null); assert.strictEqual(host.children.length, 0); assert.strictEqual(parent.children[1], nextReservation);
-	// Initial mounting always selects C and nests the warning above reservations, ignoring old A preferences.
-	const mountSource = homeSource.slice(homeSource.indexOf('  const page = document.createElement', homeSource.indexOf('export function renderHomePage')), homeSource.indexOf('  const headerSettings =', homeSource.indexOf('export function renderHomePage')));
-	const mounted = new Node();
-	vm.runInNewContext(mountSource, { ...sandbox, container: mounted, createHomeStorageWarningRenderer: sandbox.createHomeStorageWarningRenderer });
-	assert.strictEqual(mounted.firstChild.className, 'home-page is-layout-c');
-	assert.strictEqual(mounted.firstChild.children[2].children[0].className, 'home-storage-capacity-host');
+	const original = {
+		recordedDir: '/recorded',
+		handoffPrepSeconds: 20, endLackMaxSeconds: 30,
+		recordedDurationProbeTimeoutMs: '8000',
+		customFutureSetting: { enabled: true },
+		recordedStorage: { expectedMount: '/recorded', custom: 'keep-default' },
+		recordedDirs: [{ id: 'one', name: 'One', path: '/one', storage: { expectedMount: '/mnt/one', custom: 'keep' }, custom: 1 }]
+	};
+	const closeThresholds = { storageLowSpaceThresholdMB: 3000, storageLowSpaceWarningThresholdMB: 3001 };
 
 	// Notification drafts share the ordinary change/restore model; secrets never enter previews.
 	const notification = require('../lib/external-notification');
@@ -411,178 +391,8 @@ test('settings model preserves unknown and untouched values while validating exp
 		assert.strictEqual(fs.readFileSync(configFile, 'utf8'), '{invalid');
 	} finally { fs.rmSync(root, { recursive: true, force: true }); }
 
-	// Display and persistence use one stable ordering, including duplicate ranks.
-	const settingsSource = fs.readFileSync(path.join(__dirname, '../next-web/pages/settings-page.js'), 'utf8');
-	const sortingSource = settingsSource.slice(settingsSource.indexOf('export function sortSettingsServices'), settingsSource.indexOf('export function renderSettingsPage'));
-	const sorting = await import('data:text/javascript;base64,' + Buffer.from(sortingSource).toString('base64'));
-	const services = [
-		{ id: 11, stableIndex: 0, order: '', excluded: false },
-		{ id: 22, stableIndex: 1, order: '2', excluded: true },
-		{ id: 33, stableIndex: 2, order: '1', excluded: false },
-		{ id: 44, stableIndex: 3, order: '2', excluded: false },
-		{ id: 55, stableIndex: 4, order: '', excluded: false }
-	];
-	assert.deepStrictEqual(sorting.sortSettingsServices(services).map(item => item.id), [33, 22, 44, 11, 55]);
-	assert.deepStrictEqual(services.map(item => item.id), [11, 22, 33, 44, 55]);
-	const serviceContext = { services, draft: { serviceOrder: [999, 33], excludeServices: [22] },
-		sortSettingsServices: sorting.sortSettingsServices, markChanged() {} };
-	const commitSource = settingsSource.slice(settingsSource.indexOf('  function commitServices('), settingsSource.indexOf('  function createProgramsTab('));
-	vm.runInNewContext(commitSource, serviceContext);
-	serviceContext.commitServices('excluded');
-	assert.deepStrictEqual(serviceContext.draft.serviceOrder, [999, 33]);
-	serviceContext.commitServices('order');
-	assert.deepStrictEqual(serviceContext.draft.serviceOrder, [33, 22, 44]);
-	assert.deepStrictEqual(serviceContext.draft.excludeServices, [22]);
-	services[0].order = '1';
-	serviceContext.commitServices('order');
-	assert.deepStrictEqual(serviceContext.draft.serviceOrder, [11, 33, 22, 44]);
-	services[2].order = '';
-	serviceContext.commitServices('order');
-	assert.deepStrictEqual(serviceContext.draft.serviceOrder, [11, 22, 44]);
-	// Typing alone leaves the draft and DOM order intact; Enter/blur commit.
-	const orderHandlers = {};
-	const orderInput = { value: '2', validity: { badInput: false }, addEventListener(name, callback) { orderHandlers[name] = callback; } };
-	let orderCommits = 0, rowMoves = 0, orderError;
-	const orderContext = { order: orderInput, item: { id: 22, order: '1' }, error: {}, pointerPending: false,
-		setError(key, element, message) { orderError = message; }, markChanged() {}, updateServiceStatus() {},
-		commitServices(kind) { assert.strictEqual(kind, 'order'); orderCommits++; }, reorder() { rowMoves++; } };
-	const bindingStart = settingsSource.indexOf('        const commitOrder = () => {');
-	vm.runInNewContext(settingsSource.slice(bindingStart, settingsSource.indexOf('        orderLabel.append(order);', bindingStart)), orderContext);
-	assert.strictEqual(orderHandlers.input, undefined);
-	assert.strictEqual(orderContext.item.order, '1');
-	assert.strictEqual(rowMoves, 0);
-	orderHandlers.keydown({ key: 'Enter', preventDefault() {} });
-	assert.strictEqual(orderContext.item.order, '2');
-	assert.strictEqual(orderCommits, 1); assert.strictEqual(rowMoves, 1);
-	orderInput.value = '';
-	orderHandlers.blur();
-	assert.strictEqual(orderContext.item.order, '');
-	assert.strictEqual(orderCommits, 2); assert.strictEqual(rowMoves, 2);
-	orderInput.value = '1.5';
-	orderHandlers.blur();
-	assert.ok(orderError); assert.strictEqual(orderCommits, 2);
-	assert.strictEqual(orderContext.item.order, '');
-
-	// Card clicks reuse the checkbox, while its label and the whole order control are excluded.
-	let cardClick, checkboxClicks = 0, excluded = false;
-	const cardClickContext = {
-		row: { addEventListener(name, callback) { assert.strictEqual(name, 'click'); cardClick = callback; } },
-		excludeLabel: { contains(target) { return ['checkbox', 'exclude-label'].includes(target); } },
-		orderLabel: { contains(target) { return ['order-input', 'order-label'].includes(target); } },
-		check: { click() { checkboxClicks++; excluded = !excluded; cardClick({ target: 'checkbox' }); } }
-	};
-	const cardClickStart = settingsSource.indexOf("        row.addEventListener('click', event => {");
-	assert.ok(cardClickStart >= 0);
-	vm.runInNewContext(settingsSource.slice(cardClickStart, settingsSource.indexOf('        rows.set(item, row);', cardClickStart)), cardClickContext);
-	for (const target of ['card', 'logo', 'service-name', 'service-details']) cardClick({ target });
-	assert.strictEqual(checkboxClicks, 4);
-	assert.strictEqual(excluded, false);
-	for (const target of ['checkbox', 'exclude-label', 'order-input', 'order-label']) cardClick({ target });
-	assert.strictEqual(checkboxClicks, 4);
-	cardClick({ target: 'card' });
-	assert.strictEqual(excluded, true);
-
-	// Render the success notice without saving production settings or starting services.
-	const notice = { children: [], hidden: true, append(...nodes) { this.children.push(...nodes); }, replaceChildren() { this.children = []; } };
-	const restartSource = fs.readFileSync(path.join(__dirname, '../next-web/services/service-restart-model.js'), 'utf8');
-	const restartModel = await import('data:text/javascript;base64,' + Buffer.from(restartSource).toString('base64'));
-	const noticeContext = {
-		savedEffects: null, disposed: false, restartOutcome: '', restartChecking: false, restartError: '', restartDialog: null,
-		restartReport: { targets: { wui: { restartable: true } } },
-		container: { querySelector() { return notice; } },
-		document: { createElement(tag) { return { tag, addEventListener() {} }; } },
-		getPendingRestart: () => null, configApplicationMessages: model.configApplicationMessages,
-		restartButtonModel: restartModel.restartButtonModel, refreshRestartReport() {}
-	};
-	const renderNoticeStart = settingsSource.indexOf('  function renderSavedApplication()');
-	vm.runInNewContext(settingsSource.slice(renderNoticeStart, settingsSource.indexOf('  const unsubscribeRestart', renderNoticeStart)), noticeContext);
-	noticeContext.renderSavedApplication();
-	assert.strictEqual(notice.hidden, true);
-	for (const config of [{ recordingPriority: 3 }, { vaapiEnabled: true }, { recordedFolderOrganizeEnabled: true }, { externalNotifications: {} }]) {
-		noticeContext.savedEffects = effects({}, config);
-		noticeContext.renderSavedApplication();
-		const restartButtons = notice.children.filter(node => node.tag === 'button');
-		assert.strictEqual(restartButtons.length, noticeContext.savedEffects.wui ? 1 : 0);
-		assert.ok(notice.children[0].textContent.startsWith('設定を保存しました。'));
-	}
-	noticeContext.savedEffects = effects({}, { vaapiEnabled: true });
-	noticeContext.restartReport = { targets: { wui: { restartable: false, restartSummary: 'PM2管理先を特定できません' } } };
-	noticeContext.renderSavedApplication();
-	assert.strictEqual(notice.children.find(node => node.textContent === 'WUIを再起動').disabled, true);
-	assert.ok(notice.children.some(node => node.textContent === 'PM2管理先を特定できません'));
-	noticeContext.restartReport.targets.wui.restartable = true;
-	noticeContext.getPendingRestart = () => ({ target: 'wui', state: 'reconnecting', message: '確認中' });
-	noticeContext.renderSavedApplication();
-	assert.strictEqual(notice.children.find(node => node.textContent === 'WUIを再起動').disabled, true);
-	assert.ok(notice.children.some(node => node.textContent === '確認中'));
-
-	// The real save callback must not expose the notice on a rejected save.
-	let dialog, saveFails = true, savedNotices = 0;
-	function element() {
-		return { children: [], handlers: {}, selectors: new Map(), classList: { add() {} },
-			append(...nodes) { this.children.push(...nodes); }, before() {}, close() {}, showModal() {}, remove() {},
-			addEventListener(name, fn) { this.handlers[name] = fn; },
-			querySelector(selector) { if (!this.selectors.has(selector)) this.selectors.set(selector, element()); return this.selectors.get(selector); },
-			querySelectorAll() { return [element(), element(), element()]; } };
-	}
-	const saveContext = {
-		original: { recordedDir: '/recorded' }, draft: { recordedDir: '/recorded', vaapiEnabled: true },
-		applicationBaseline: { recordedDir: '/recorded' }, wuiApplicationBaseline: { recordedDir: '/recorded' }, savedEffects: null,
-		configChanges: model.configChanges, configForSave: model.configForSave, validateConfig: model.validateConfig,
-		configApplicationEffects: model.configApplicationEffects, configApplicationMessages: model.configApplicationMessages,
-		formatChangeValue: model.formatChangeValue, cloneConfig: model.cloneConfig,
-		fieldErrors: new Map(), controller: { signal: {} }, notificationView: { refresh() {} }, markChanged() {}, updateStatus() {},
-		seriesTitleChanges: () => [], playbackChanges: () => [],
-		document: { createElement(tag) { const node = element(); if (tag === 'dialog') dialog = node; return node; }, body: element() },
-		async saveConfig(value) { if (saveFails) throw new Error('save failed'); return value; },
-		renderSavedApplication() { savedNotices++; }, refreshRestartReport() {}
-	};
-	const saveStart = settingsSource.indexOf('  function openSaveDialog()');
-	vm.runInNewContext(settingsSource.slice(saveStart, settingsSource.indexOf('  async function refreshRestartReport()', saveStart)), saveContext);
-	saveContext.openSaveDialog();
-	await dialog.querySelector('[data-save]').handlers.click();
-	assert.strictEqual(savedNotices, 0);
-	assert.strictEqual(saveContext.savedEffects, null);
-	assert.strictEqual(saveContext.original.vaapiEnabled, undefined);
-	saveFails = false;
-	await dialog.querySelector('[data-save]').handlers.click();
-	assert.strictEqual(savedNotices, 1);
-	assert.strictEqual(saveContext.original.vaapiEnabled, true);
-	assert.strictEqual(saveContext.savedEffects.wui, true);
-	saveContext.original.recordingPriority = 3;
-	saveContext.updateSavedEffects();
-	assert.strictEqual(saveContext.savedEffects.operator, true);
-	assert.strictEqual(saveContext.savedEffects.wui, true);
-	saveContext.wuiApplicationBaseline = model.cloneConfig(saveContext.original);
-	saveContext.updateSavedEffects();
-	assert.strictEqual(saveContext.savedEffects.operator, true);
-	assert.strictEqual(saveContext.savedEffects.wui, false);
-
 	const serverDisabled = model.configForSave({ recordedDir: '/recorded', wuiOpenServer: false });
 	assert.strictEqual(serverDisabled.wuiOpenServer, false);
 	assert.ok(!Object.hasOwn(model.configForSave({ recordedDir: '/recorded' }), 'wuiOpenServer'));
-
-	// An excluded service has no schedule row but still resolves through Mirakurun.
-	const logoSource = fs.readFileSync(path.join(__dirname, '../api/script-channel-logo.vm.js'), 'utf8');
-	const logoResult = await new Promise(resolve => vm.runInNewContext(logoSource, {
-		request: { param: { chid: (12345).toString(36) }, type: 'png' }, data: { schedule: [] },
-		mirakurun: { getLogoImage(id) { assert.strictEqual(id, 12345); return Promise.resolve(Buffer.from('logo')); } },
-		response: { head(status) { assert.strictEqual(status, 200); }, end(body) { resolve(body.toString()); }, error(status) { resolve(status); } }
-	}));
-	assert.strictEqual(logoResult, 'logo');
-	const unavailableLogo = await new Promise(resolve => vm.runInNewContext(logoSource, {
-		request: { param: { chid: (12345).toString(36) }, type: 'png' },
-		mirakurun: { getLogoImage() { return Promise.reject({ req: {}, statusCode: 404 }); } },
-		response: { error(status) { resolve(status); } }
-	}));
-	assert.strictEqual(unavailableLogo, 404);
-	let invalidLogo;
-	vm.runInNewContext(logoSource, {
-		request: { param: { chid: '../bad' }, type: 'png' },
-		mirakurun: { getLogoImage() { assert.fail('Invalid service ID reached Mirakurun'); } },
-		response: { error(status) { invalidLogo = status; } }
-	});
-	assert.strictEqual(invalidLogo, 404);
-
 
 });

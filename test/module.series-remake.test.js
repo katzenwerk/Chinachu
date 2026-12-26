@@ -27,7 +27,7 @@ function writeDictionary(file) {
 	db.close();
 }
 
-const csA = { id: 'CS333', name: '局A', type: 'CS', nid: 7, sid: 333 };
+const csA = { id: 'CS999', name: '局A', type: 'CS', nid: 7, sid: 999 };
 const animax = { id: 'BS236', name: '局B', type: 'BS', nid: 4, sid: 236 };
 function program(fields) {
 	const start = fields.start;

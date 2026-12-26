@@ -19,49 +19,52 @@ const TIZEN = { userAgent: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit
 const KINDLE_FIRE = { userAgent: 'Mozilla/5.0 (Linux; Android 11; KFTRWI) AppleWebKit/537.36 (KHTML, like Gecko) Silk/120.1 like Chrome/120.0 Safari/537.36', vendor: 'Google Inc.', platform: 'Linux', maxTouchPoints: 10 };
 
 describe('next-web player device rules', () => {
-	it('classifies PC, iPhone/iPad, Android and TV browsers', async () => {
-		const { detectDeviceClass } = await load();
-		assert.equal(detectDeviceClass(WINDOWS_CHROME), 'pc');
-		assert.equal(detectDeviceClass(MAC_SAFARI), 'pc');
-		assert.equal(detectDeviceClass(IPHONE), 'ios');
-		assert.equal(detectDeviceClass(IPAD_CHROME), 'ios');
-		assert.equal(detectDeviceClass(ANDROID), 'android');
-		assert.equal(detectDeviceClass(KINDLE_FIRE), 'android');
-		assert.equal(detectDeviceClass(FIRE_TV), 'tv');
-		assert.equal(detectDeviceClass(FIRE_TV_SILK), 'tv');
-		assert.equal(detectDeviceClass(TIZEN), 'tv');
-		assert.equal(detectDeviceClass(null), 'pc');
-	});
-
-	it('tries the configured engine first, then the others in a fixed order', async () => {
-		const { choosePlaybackEngines } = await load();
-		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: IPHONE }), ['lotsumi', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: FIRE_TV }), ['transcode', 'lotsumi']);
-		// An engine no longer offered (mpeg2toh264) or unknown reads as the device default.
-		const preferences = { pc: 'mpeg2toh264', android: 'transcode', tv: 'unknown' };
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME, preferences }), ['lotsumi', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, preferences }), ['transcode', 'lotsumi']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: FIRE_TV, preferences }), ['transcode', 'lotsumi']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, transcode: false }), ['lotsumi']);
-	});
-
-	it('plays chase recordings with the configured engine first, like recordings', async () => {
-		const { choosePlaybackEngines } = await load();
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: IPHONE, preferences: { ios: 'transcode' } }), ['transcode', 'lotsumi']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
-		assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: FIRE_TV, transcode: false }), ['lotsumi']);
-	});
-
-	it('offers transcoding and asks Chromium-based browsers for MPEG-TS HLS segments', async () => {
-		const { isTranscodeAvailable, transcodeHlsSegment } = await load();
-		assert.equal(isTranscodeAvailable(WINDOWS_CHROME), true);
-		assert.equal(isTranscodeAvailable(null), false);
-		assert.equal(transcodeHlsSegment(IPHONE), 'fmp4');
-		assert.equal(transcodeHlsSegment(MAC_SAFARI), 'fmp4');
-		assert.equal(transcodeHlsSegment(WINDOWS_CHROME), 'ts');
-		assert.equal(transcodeHlsSegment(ANDROID), 'ts');
-		assert.equal(transcodeHlsSegment(FIRE_TV_SILK), 'ts');
+	it('chooses the engine order for each kind of device', async () => {
+		// Classifies PC, iPhone/iPad, Android and TV browsers.
+		{
+			const { detectDeviceClass } = await load();
+			assert.equal(detectDeviceClass(WINDOWS_CHROME), 'pc');
+			assert.equal(detectDeviceClass(MAC_SAFARI), 'pc');
+			assert.equal(detectDeviceClass(IPHONE), 'ios');
+			assert.equal(detectDeviceClass(IPAD_CHROME), 'ios');
+			assert.equal(detectDeviceClass(ANDROID), 'android');
+			assert.equal(detectDeviceClass(KINDLE_FIRE), 'android');
+			assert.equal(detectDeviceClass(FIRE_TV), 'tv');
+			assert.equal(detectDeviceClass(FIRE_TV_SILK), 'tv');
+			assert.equal(detectDeviceClass(TIZEN), 'tv');
+			assert.equal(detectDeviceClass(null), 'pc');
+		}
+		// Tries the configured engine first, then the others in a fixed order.
+		{
+			const { choosePlaybackEngines } = await load();
+			assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: IPHONE }), ['lotsumi', 'transcode']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'live', nav: FIRE_TV }), ['transcode', 'lotsumi']);
+			// An engine no longer offered (mpeg2toh264) or unknown reads as the device default.
+			const preferences = { pc: 'mpeg2toh264', android: 'transcode', tv: 'unknown' };
+			assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: WINDOWS_CHROME, preferences }), ['lotsumi', 'transcode']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, preferences }), ['transcode', 'lotsumi']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: FIRE_TV, preferences }), ['transcode', 'lotsumi']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'recorded', nav: ANDROID, transcode: false }), ['lotsumi']);
+		}
+		// Plays chase recordings with the configured engine first, like recordings.
+		{
+			const { choosePlaybackEngines } = await load();
+			assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: IPHONE, preferences: { ios: 'transcode' } }), ['transcode', 'lotsumi']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: WINDOWS_CHROME }), ['lotsumi', 'transcode']);
+			assert.deepEqual(choosePlaybackEngines({ kind: 'chase', nav: FIRE_TV, transcode: false }), ['lotsumi']);
+		}
+		// Offers transcoding and asks Chromium-based browsers for MPEG-TS HLS segments.
+		{
+			const { isTranscodeAvailable, transcodeHlsSegment } = await load();
+			assert.equal(isTranscodeAvailable(WINDOWS_CHROME), true);
+			assert.equal(isTranscodeAvailable(null), false);
+			assert.equal(transcodeHlsSegment(IPHONE), 'fmp4');
+			assert.equal(transcodeHlsSegment(MAC_SAFARI), 'fmp4');
+			assert.equal(transcodeHlsSegment(WINDOWS_CHROME), 'ts');
+			assert.equal(transcodeHlsSegment(ANDROID), 'ts');
+			assert.equal(transcodeHlsSegment(FIRE_TV_SILK), 'ts');
+		}
 	});
 
 	it('hints film for anime and cinema programmes and leaves the others to the standard rules', async () => {
