@@ -98,6 +98,8 @@ export function classifyStorageState(storage, thresholds = {}) {
       observedPhase: warning ? 'warning' : 'low'
     };
   }
+  // Not low yet, but expected to be within the days to warn before.
+  if (storage?.shortageSoon === true) return { key: 'warning', label: 'Warning', stale, observedPhase: 'soon' };
   if (storage.status === 'ok') return { key: 'normal', label: 'Normal' };
   if (stale) return { key: 'stale', label: '参考値', stale: true, observedPhase: 'normal' };
   if (storage.status === 'unobserved') return { key: 'unobserved', label: '未取得' };
@@ -126,6 +128,9 @@ function noteFor(storage, state, thresholds, now) {
   }
   if (state.key === 'safety-error') {
     return ['録画先のファイルシステムを安全に確認できないため、録画を禁止しています。', '録画禁止中'];
+  }
+  if (state.observedPhase === 'soon') {
+    return [...forecastLines(storage), ...(state.stale ? [referenceCheckedText(storage, state, now)] : [])];
   }
   if (state.stale && state.key === 'warning') {
     return ['空き容量に注意してください。', ...forecastLines(storage), referenceCheckedText(storage, state, now)];
@@ -205,7 +210,7 @@ function issueForStorage(storage, thresholds, now = Date.now()) {
       ...base,
       level: 'warning',
       priority: 2,
-      message: state.stale
+      message: state.observedPhase === 'soon' ? forecastLines(storage)[0] || 'まもなく容量不足になる見込みです。' : state.stale
         ? '空き容量が警告閾値を下回っている可能性があります。'
         : '空き容量が少なくなっています。',
       detail: state.stale ? referenceCheckedText(storage, state, now) : `最終確認：${base.checkedAgo}`

@@ -21,7 +21,7 @@ test('settings model preserves unknown and untouched values while validating exp
 		vaapiEnabled: false, vaapiDevice: '/dev/dri/renderD128', wuiOpenPort: 20772,
 		recordedFolderOrganizeEnabled: false, recordedFolderOrganizeOrder: 'filename', epgTitleHalfWidthEnabled: false,
 		recordedSeriesTitleEnabled: false,
-		storageLowSpaceThresholdGB: 3, storageLowSpaceAction: 'stop',
+		storageLowSpaceThresholdGB: 10, storageLowSpaceAction: 'stop',
 		storageLowSpaceWarningThresholdGB: 0, storageLowSpaceWarningIntervalMinutes: 180,
 		storageLowSpaceCriticalNotifyIntervalMinutes: 180, handoffPrepSeconds: 10,
 		matchRetentionDays: 365, reserves2RetentionDays: 365, recordedHistoryRetentionDays: 365,
@@ -254,6 +254,8 @@ test('settings model preserves unknown and untouched values while validating exp
 	const outlookData = { ...capacityData, storages: [{ ...capacityData.storages[0], shortageForecast: outlook }] };
 	assert.strictEqual(storage.buildHomeStorageWarning(outlookData).entries[0].forecast, outlook);
 	assert.ok(storage.buildStorageViewModels({ storage: outlookData, rules: [], reserves: [] })[0].notes.includes(outlook));
+	const soonData = { ...capacityData, storages: [{ ...storageSample, shortageSoon: true, shortageForecast: outlook }] };
+	assert.deepStrictEqual([storage.buildHomeStorageWarning(soonData).level, storage.buildHomeStorageWarning(soonData).entries[0].forecast], ['warning', outlook]);
 	const low = { ...storageSample, id: 'two', name: 'Two', status: 'low-space', lowSpacePhase: 'cleanup', available: GiB };
 	capacityData.storages.push(low, { ...low, id: 'three', name: 'Three' });
 	const homeLow = storage.buildHomeStorageWarning(capacityData);

@@ -29,7 +29,7 @@ async function assertHandoffBehavior(source) {
 		prepTime: 20000, recording: rows, reservationStore: require('../lib/reservation-store'),
 		shutdownStarted: false, handoffEndLackUsed: new Set(), reserves: [next],
 		recordingAttempt: require('../lib/recording-attempt'), recordingPriority: 2,
-		ensureRecordingDestinationHealthy: () => true, getResumableInterruptedRecording: () => null,
+		ensureRecordingDestinationHealthy: () => true, hasStorageRoom: () => true, getResumableInterruptedRecording: () => null,
 		isRecordedForReserve: () => false, isRecording: row => context.recording.includes(row),
 		operatorLog() {}, printProgram: row => row.id, writeRecordingData() {}, stopAutoIfRecordingLimitExceeded() {},
 		scheduleMatchLedgerUpdate() { assert.fail('A future handoff reservation must not request a MATCH rebuild'); },
@@ -453,7 +453,7 @@ describe('Operator low-storage handling', function() {
 		const context = {
 			storageLoggedPhases: new Map(), storageCleanupState: {}, storageLow,
 			storageLowSpaceThresholdMB: 3000, storageLowSpaceWarningThresholdMB: 10000,
-			storageLowSpaceWarningIntervalTime: 180 * 60 * 1000,
+			storageLowSpaceWarningIntervalTime: 180 * 60 * 1000, storageShortageWarningDays: 0,
 			storageLowSpaceAction: 'stop', operatorLog: line => logs.push(line),
 			externalNotifier: { storage() {} },
 			notifyStorageGroup: () => { notifications += 1; }, persistStorageRuntimeState() {},
@@ -996,11 +996,12 @@ describe('Operator low-storage handling', function() {
 
 	it('enables Warning only above the effective Low threshold while preserving Low handling', function() {
 		[
-			{ config: {}, enabled: false, warning: null, cleanup: 3072 },
+			{ config: {}, enabled: false, warning: null, cleanup: 10240 },
+			{ config: { storageLowSpaceAction: 'remove' }, enabled: false, warning: null, cleanup: 3072 },
 			{ config: { storageLowSpaceThresholdGB: 3, storageLowSpaceWarningThresholdGB: 9.8 }, enabled: true, warning: 9.8 * 1024, cleanup: 3072 },
 			{ config: { storageLowSpaceThresholdMB: 3000, storageLowSpaceWarningThresholdMB: 10000,
 				storageLowSpaceThresholdGB: 3, storageLowSpaceWarningThresholdGB: 0 }, enabled: false, warning: null, cleanup: 3072 },
-			{ config: { storageLowSpaceThresholdGB: 2.95, storageLowSpaceThresholdMB: 1000 }, enabled: false, warning: null, cleanup: 3072 },
+			{ config: { storageLowSpaceThresholdGB: 2.95, storageLowSpaceThresholdMB: 1000 }, enabled: false, warning: null, cleanup: 10240 },
 			{ config: { storageLowSpaceWarningThresholdMB: 0 }, enabled: false, warning: null },
 			{ config: { storageLowSpaceThresholdMB: 3000, storageLowSpaceWarningThresholdMB: 3000 }, enabled: false, warning: 3000 },
 			{ config: { storageLowSpaceThresholdMB: 4000, storageLowSpaceWarningThresholdMB: 3000 }, enabled: false, warning: 3000 },
@@ -1010,7 +1011,7 @@ describe('Operator low-storage handling', function() {
 			const thresholds = storageLow.resolveStorageThresholds(fixture.config);
 			assert.strictEqual(thresholds.warningEnabled, fixture.enabled);
 			assert.strictEqual(thresholds.warningThresholdMB, fixture.warning);
-			assert.strictEqual(thresholds.cleanupThresholdMB, fixture.cleanup ?? fixture.config.storageLowSpaceThresholdMB ?? 3072);
+			assert.strictEqual(thresholds.cleanupThresholdMB, fixture.cleanup ?? fixture.config.storageLowSpaceThresholdMB ?? 10240);
 			assert.strictEqual(storageLow.getPhase(2000, thresholds.cleanupThresholdMB, thresholds.warningThresholdMB, thresholds.warningEnabled), 'cleanup');
 		});
 

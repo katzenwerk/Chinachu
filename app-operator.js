@@ -148,6 +148,7 @@ const storageThresholds = storageLow.resolveStorageThresholds(config);
 const storageLowSpaceThresholdMB = storageThresholds.cleanupThresholdMB;
 const storageLowSpaceWarningThresholdMB = storageThresholds.warningThresholdMB;
 const storageLowSpaceWarningEnabled = storageThresholds.warningEnabled;
+const storageShortageWarningDays = storageLow.resolveShortageWarningDays(config);
 const storageLowSpaceWarningIntervalMinutes = storageLow.resolvePositiveNumber(
 	config.storageLowSpaceWarningIntervalMinutes,
 	180
@@ -432,6 +433,11 @@ let recordingChecked = 0;
 const handoffEndLackUsed = new Set();
 // チューナーの引き継ぎ（arrangeHandoff）を待っている予約のID
 const handoffHeld = new Set();
+// Programmes not started because they would not fit: ID -> the capacity last seen, what was missing, and what was freed since.
+const storageRefused = new Map();
+let storageRefusals = [];
+const storageShortages = new Map();
+const readStorageRates = storageForecast.createRateReader(() => bitrateStats.readState(fs, BITRATE_STATS_FILE).channels);
 // 最後に取れたチューナーの一覧。次の切り替わりで一覧が取れないときに使う。
 let handoffSurvey = null;
 let handoffSurveyTriedAt = 0;
@@ -849,7 +855,7 @@ const HANDOFF_YIELD_MS = 5000;
 
 function findHandoffPrograms(limitMs) {
 	return reserves.filter(program => program && !program.isSkip && !program._operatorNg && !program._operatorAbort &&
-		program.start > clock && program.start - clock < limitMs && !isRecordedForReserve(program));
+		program.start > clock && program.start - clock < limitMs && !storageRefused.has(program.id) && !isRecordedForReserve(program));
 }
 
 function planTunerHandoff(tuners, limitMs, closed) {
@@ -871,7 +877,8 @@ async function getHandoffTuners() {
 function checkHandoff() {
 	if (prepTime <= 0) return;
 	const programs = findHandoffPrograms(prepTime + HANDOFF_SURVEY_MS).filter(program => !isRecording(program) && !handoffHeld.has(program.id));
-	const due = programs.filter(program => program.start - clock < prepTime);
+	// Decided before a tuner is freed, so that no recording is cut for one that will not start.
+	const due = programs.filter(program => program.start - clock < prepTime && hasStorageRoom(program));
 	if (due.length) {
 		due.forEach(program => handoffHeld.add(program.id));
 		arrangeHandoff(due.map(program => program.id)).catch(error => {
@@ -951,6 +958,7 @@ async function arrangeHandoff(ids) {
 		waiting.filter(item => item.channel.type === program.channel.type && item.start <= program.start) : [];
 	const yielding = findHandoffPrograms(prepTime).filter(program => ids.includes(program.id) && yieldsTo(program).length);
 
+	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
 	for (const programs of plan.order) {
 		if (shutdownStarted) return;
 		clock = Date.now();
@@ -958,7 +966,6 @@ async function arrangeHandoff(ids) {
 		requested.forEach(program => startHandoffProgram(program.id));
 		if (!requested.length || !plan.tight || programs === plan.order.at(-1)) continue;
 		while (Date.now() < deadline && !shutdownStarted) {
-	// 空いているチューナーは要求した順に割り当てられるので、取り合いになるときは1件ずつ確かめる。
 			await wait(50);
 			const latest = await getHandoffTuners();
 			if (!latest || programs.some(program => tunerHandoff.findTuner(latest, program))) break;
@@ -3717,7 +3724,7 @@ function prepRecord(program) {
 	if (program._operatorNg || program._operatorAbort || clock > program.end) {
 		return;
 	}
-	if (!ensureRecordingDestinationHealthy(program, true)) {
+	if (!ensureRecordingDestinationHealthy(program, true) || !hasStorageRoom(program)) {
 		return;
 	}
 
@@ -4571,7 +4578,10 @@ function notifyStorageGroup(group) {
 	};
 	if (!notification.shouldSendStorageLowPhaseNotification(notificationSettings.source, phase, clock, notified, intervalTime)) return;
 
-	const thresholdMB = phase === 'cleanup' ? storageLowSpaceThresholdMB : storageLowSpaceWarningThresholdMB;
+	const thresholdMB = phase === 'cleanup' || group.shortage ? storageLowSpaceThresholdMB : storageLowSpaceWarningThresholdMB;
+	let forecast = '';
+	try { if (phase === 'warning') forecast = group.shortage || describeStorageForecast(group); }
+	catch (error) { operatorLog('WARNING: Storage forecast failed: ' + error.message); }
 	const payload = notification.createStorageLowNotification({
 		availableBytes: group.availableBytes,
 		availableMB: group.availableBytes / 1024 / 1024,
@@ -4582,7 +4592,9 @@ function notifyStorageGroup(group) {
 		phase: phase,
 		filesystemKey: group.filesystemKey,
 		recordedDirIds: group.recordedDirIds,
-		destinations: group.destinations
+		destinations: group.destinations,
+		forecast,
+		shortage: group.shortage
 	});
 	storageNotificationPending[group.filesystemKey] = true;
 	sendNotification(payload).then(result => {
@@ -4611,14 +4623,109 @@ function logStorageGroup(group, recordingEvent) {
 	}
 }
 
-// Runs only when a warning is about to be sent.
-function describeStorageForecast(group) {
-	return storageForecast.describeForecast(storageForecast.forecastShortage({
+// Whether a programme can be recorded to its end without the disk falling below the threshold.
+// Of the programmes waiting to start, the protected ones take their share first, then the others in
+// order as far as they fit. Not used where old files are deleted to make room.
+function hasStorageRoom(program) {
+	if (storageLowSpaceAction === 'remove' || getResumableInterruptedRecording(program)) return true;
+	const destination = storageHealth.findDestination(config, program);
+	const group = destination && storageMonitor.check(destination, { now: Date.now() });
+	if (!group || !group.capacityCheckedAt) return true; // Left to ensureRecordingDestinationHealthy().
+	const refused = storageRefused.get(program.id);
+	const waitsForRoom = item => storageRefused.has(item.id) && storageRefused.get(item.id).freed < storageRefused.get(item.id).short;
+	if (refused) {
+		if (refused.checkedAt === group.capacityCheckedAt) return false;
+		refused.freed += Math.max(0, group.availableBytes - refused.available);
+		refused.checkedAt = group.capacityCheckedAt;
+		refused.available = group.availableBytes;
+		// Room that only appears because the others take less than estimated would start it half way through.
+		if (waitsForRoom(program)) return false;
+	}
+
+	const waiting = reserves.filter(item => item && item.id !== program.id && !item.isSkip && !item._operatorNg && !item._operatorAbort &&
+		item.start - clock < prepTime && clock <= item.end && !waitsForRoom(item) && !isRecording(item) && !isRecordedForReserve(item));
+	const rank = item => boundaryOverride(item) ? 0 : item.isConflict ? 2 : 1;
+	let room;
+	try {
+		room = storageForecast.planRoom({
+			group, config, recording,
+			programs: waiting.concat(program).sort((a, b) => rank(a) - rank(b) || a.start - b.start || (a.id < b.id ? -1 : 1)),
+			refused: item => storageRefused.has(item.id),
+			limitBytes: storageLowSpaceThresholdMB * 1024 * 1024,
+			rateOf: readStorageRates(recorded, Date.now())
+		}).get(program.id);
+	} catch (error) {
+		operatorLog('WARNING: Storage forecast failed: ' + error.message);
+	}
+	if (!room || !room.short) {
+		if (refused) operatorLog('STORAGE ROOM: enough space now: ' + printProgram(program));
+		storageRefused.delete(program.id);
+		return true;
+	}
+	if (!refused) {
+		storageRefused.set(program.id, { checkedAt: group.capacityCheckedAt, available: group.availableBytes, short: room.short, freed: 0 });
+		operatorLog(`STORAGE ROOM: not started, needs up to ${storageLow.formatStorageGB(room.bytes / 1024 / 1024, 1)}, free ` +
+			`${storageLow.formatStorageGB(group.availableBytes / 1024 / 1024, 1)}, keep ${storageLow.formatStorageGB(storageLowSpaceThresholdMB)}: ` + printProgram(program));
+		for (const id of storageRefused.keys()) {
+			if (id !== program.id && !reserves.some(item => item.id === id && clock <= item.end)) storageRefused.delete(id);
+		}
+		// Those refused together are told together.
+		if (storageRefusals.push({ program, group, bytes: room.bytes }) === 1) setImmediate(notifyStorageRefusals);
+	}
+	return false;
+}
+
+function notifyStorageRefusals() {
+	const refusals = storageRefusals;
+	storageRefusals = [];
+	for (const group of new Set(refusals.map(item => item.group))) {
+		const details = { group, thresholdMB: storageLowSpaceThresholdMB, items: refusals.filter(item => item.group === group) };
+		externalNotifier.storageRefused(details);
+		if (notificationSettings.command && notificationSettings.source === 'notificationCommand') {
+			sendNotification(notification.createStorageRefusedNotification(details));
+		}
+	}
+}
+
+function forecastStorage(group) {
+	return storageForecast.forecastShortage({
 		group, config, reserves, recording, recorded,
-		bitrateChannels: bitrateStats.readState(fs, BITRATE_STATS_FILE).channels,
+		rateOf: readStorageRates(recorded, Date.now()),
 		limitBytes: storageLowSpaceThresholdMB * 1024 * 1024,
 		now: Date.now()
-	}));
+	});
+}
+
+function describeStorageForecast(group) {
+	return storageForecast.describeForecast(forecastStorage(group), Date.now());
+}
+
+// The outlook of a disk that is not low yet but is expected to be within the days to warn before.
+// Capacity is checked every 20 seconds while recording, so the answer is kept for a while.
+function getStorageShortage(group) {
+	if (group.phase || !storageShortageWarningDays) return '';
+	const now = Date.now();
+	const last = storageShortages.get(group.filesystemKey);
+	if (last && now - last.at < 10 * 60 * 1000) return last.text;
+	let text = '';
+	try {
+		const forecast = forecastStorage(group);
+		if (storageForecast.isSoon(forecast, storageShortageWarningDays, now)) text = storageForecast.describeForecast(forecast, now);
+	} catch (error) {
+		operatorLog('WARNING: Storage forecast failed: ' + error.message);
+	}
+	storageShortages.set(group.filesystemKey, { at: now, text });
+	return text;
+}
+
+// The other disk with the most free space when last checked, to move recordings or rules to.
+function describeRoomiestStorage(group) {
+	const roomiest = storageHealth.getDestinations(config)
+		.map(destination => storageDisplaySnapshots.get(storageRuntimeState.destinationToken(destination)))
+		.filter(storage => storage && storage.capacityReliable === true && storage.filesystemId !== group.filesystemId &&
+			storage.available > group.availableBytes)
+		.sort((a, b) => b.available - a.available)[0];
+	return roomiest ? `${roomiest.name}（空き ${storageLow.formatStorageGB(roomiest.available / 1024 / 1024, 0)}）` : '';
 }
 
 function handleStorageGroup(group, recordingEvent) {
@@ -4634,13 +4741,17 @@ function handleStorageGroup(group, recordingEvent) {
 		writable: true,
 		value: group.capacityCheckedAt
 	});
-	externalNotifier.storage(group, {
+	const shortage = getStorageShortage(group);
+	const warned = shortage ? Object.assign({}, group, { phase: 'warning', shortage }) : group;
+	externalNotifier.storage(warned, {
 		warningIntervalMs: storageLowSpaceWarningIntervalTime,
 		warningThresholdMB: storageLowSpaceWarningThresholdMB,
 		cleanupThresholdMB: storageLowSpaceThresholdMB,
-		forecast: () => describeStorageForecast(group)
+		shortageDays: storageShortageWarningDays,
+		forecast: () => describeStorageForecast(group),
+		roomiest: () => describeRoomiestStorage(group)
 	});
-	notifyStorageGroup(group);
+	notifyStorageGroup(warned);
 	if (group.phase !== 'cleanup') {
 		const previous = storageCleanupState[group.filesystemKey];
 		if (previous && previous.mountFingerprint === group.mountFingerprint) {

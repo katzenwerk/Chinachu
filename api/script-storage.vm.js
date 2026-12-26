@@ -84,19 +84,24 @@
 				return storage;
 			});
 
-			// The same outlook the Operator adds to its low space warning (lib/storage-forecast.js).
+			// The same outlook the Operator warns with (lib/storage-forecast.js).
+			var shortageDays = storageLow.resolveShortageWarningDays ? storageLow.resolveShortageWarningDays(config) : 0;
 			storageUsage.forEach(function (storage) {
 				storage.shortageForecast = null;
-				if (typeof storageForecast === 'undefined' || storage.capacityReliable !== true || !storage.filesystemId ||
-					storageLow.getPhase(storage.available / 1024 / 1024, cleanupThresholdMB, warningThresholdMB, warningEnabled) !== 'warning') return;
+				storage.shortageSoon = false;
+				if (typeof storageOutlook === 'undefined' || storage.capacityReliable !== true || !storage.filesystemId) return;
+				var phase = storageLow.getPhase(storage.available / 1024 / 1024, cleanupThresholdMB, warningThresholdMB, warningEnabled);
+				if (phase === 'cleanup' || (phase !== 'warning' && !shortageDays)) return;
 				// Destinations on one disk may have been checked at different times.
 				var latest = storageUsage.filter(function (other) {
 					return other.filesystemId === storage.filesystemId && other.capacityReliable === true;
 				}).sort(function (a, b) { return b.capacityCheckedAt - a.capacityCheckedAt; })[0];
 				try {
-					storage.shortageForecast = storageForecast({
+					var outlook = storageOutlook({
 						filesystemId: latest.filesystemId, roots: latest.roots, availableBytes: latest.available
-					}, cleanupThresholdMB * 1024 * 1024) || null;
+					}, cleanupThresholdMB * 1024 * 1024);
+					storage.shortageSoon = phase !== 'warning' && outlook.soon(shortageDays);
+					if (phase === 'warning' || storage.shortageSoon) storage.shortageForecast = outlook.text || null;
 				} catch (e) {
 					util.log('WARNING: Storage forecast failed: ' + e.message);
 				}

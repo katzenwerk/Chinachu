@@ -88,8 +88,10 @@ describe('notification behavior contracts', function() {
 			recordedDir: '/recorded',
 			action: 'remove',
 			severity: 'warning',
-			phase: 'warning'
+			phase: 'warning',
+			forecast: '1月3日ごろに容量不足になる見込みです。'
 		});
+		assert.strictEqual(warning.metadata.forecast, '1月3日ごろに容量不足になる見込みです。');
 		assert.strictEqual(warning.event, 'storage-low');
 		assert.strictEqual(warning.severity, 'warning');
 		assert.strictEqual(warning.message, 'Current Free Space is 0.00 GB.\nThreshold is 9.765625 GB.');
@@ -391,6 +393,16 @@ describe('notification behavior contracts', function() {
 		notifier.storage(warning, { ...warningOptions, forecast: () => { throw new Error('fixture forecast'); } }); await drain();
 		assert.deepStrictEqual(forecastLogs, ['WARNING: Storage forecast failed: fixture forecast']);
 		assert.strictEqual(delivered.length, 12);
+		// A shortage expected within days is told at the same interval, even if the outlook comes and goes.
+		const expected = { ...warning, filesystemKey: 'fs-days', shortage: 'あと約5日で容量不足になる見込みです。' };
+		const daysOptions = { ...warningOptions, shortageDays: 7, roomiest: () => '別の録画先（空き 5000 GB）' };
+		notifier.storage(expected, daysOptions); notifier.storage({ ...expected, phase: null }); notifier.storage(expected, daysOptions); await drain();
+		assert.strictEqual(delivered.length, 13);
+		assert.match(delivered.at(-1), /あと約5日で.*\n空き容量: 284\.52 GB\n警告の条件: 7日以内に.*\n録画先: .*\n空きの多い録画先: 別の録画先/);
+		// Falling below the free space limit is news of its own.
+		notifier.storage({ ...expected, shortage: undefined }, daysOptions); await drain();
+		assert.strictEqual(delivered.length, 14);
+		delivered.splice(12);
 		external.update(temporaryDir, { events: { storageWarning: false } });
 		warningNow += 60000;
 		notifier.storage(warning, warningOptions); await drain();

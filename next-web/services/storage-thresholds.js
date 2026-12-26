@@ -26,7 +26,10 @@ function resolveThreshold(config, key, fallback) {
 export function resolveStorageThresholds(config) {
   config ||= {};
   // Keep legacy values in MB at their original precision until settings are saved.
-  const cleanup = resolveThreshold(config, CLEANUP_KEY, 3 * MB_PER_GB);
+  // Recordings that would not fit are not started, so this only has to cover estimates that fall short
+  // (1 GB at most in some 5000 recordings), a programme running over and other files. Where reaching it deletes
+  // old files, the default stays as it was.
+  const cleanup = resolveThreshold(config, CLEANUP_KEY, (config.storageLowSpaceAction === 'remove' ? 3 : 10) * MB_PER_GB);
   const warning = resolveThreshold(config, WARNING_KEY, null);
   const legacyWarningDisabled = config.storageLowSpaceWarningEnabled === false;
   return {
@@ -37,6 +40,16 @@ export function resolveStorageThresholds(config) {
     invalidCleanupKey: cleanup.invalidKey,
     invalidWarningKey: warning.invalidKey
   };
+}
+
+// Warn when a disk is expected to run short within this many days; 0 turns that warning off.
+export function resolveShortageWarningDays(config) {
+  const days = config?.storageShortageWarningDays;
+  return isShortageWarningDays(days) ? days : 7;
+}
+
+export function isShortageWarningDays(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 60;
 }
 
 export function migrateStorageThresholds(config) {

@@ -1290,7 +1290,7 @@ function httpServerMain(req, res, query) {
 				storageLow   : storageLow,
 				storageRuntimeState: storageRuntimeState,
 				storageRefreshIpc: storageRefreshIpc,
-				storageForecast: (group, limitBytes) => readStorageForecast({
+				storageOutlook: (group, limitBytes) => readStorageForecast({
 					group, limitBytes, config, reserves, recording, recorded, now: Date.now(),
 					bitrateChannels: bitrateStats.readState(fs, BITRATE_STATS_FILE).channels
 				}),

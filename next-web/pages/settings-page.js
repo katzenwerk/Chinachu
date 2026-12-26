@@ -83,9 +83,10 @@ const FIELD = {
   dropDetectionMode: { label: 'DROP検出方式', type: 'text', select: DROP_DETECTION_MODES },
   autoTsMaxRecordings: { label: '解析を許可する同時録画数', type: 'number', integer: true, min: 0 },
   recordedStorageWakeupBeforeSec: { label: '録画先HDDの事前起動', type: 'number', integer: true, min: 0 },
-  storageLowSpaceWarningThresholdGB: { label: '警告する空き容量（GB）', type: 'number', min: 0, step: 0.1 },
+  storageLowSpaceWarningThresholdGB: { label: '空き容量で警告（GB）', type: 'number', min: 0, step: 0.1 },
+  storageShortageWarningDays: { label: '残り日数で警告（日）', type: 'number', min: 0, max: 60, step: 1 },
   storageLowSpaceWarningIntervalMinutes: { label: '再通知間隔', type: 'number', exclusiveMin: 0 },
-  storageLowSpaceThresholdGB: { label: '容量不足と判定する空き容量（GB）', type: 'number', min: 0.1, step: 0.1 },
+  storageLowSpaceThresholdGB: { label: '残しておく空き容量（GB）', type: 'number', min: 0.1, step: 0.1 },
   storageLowSpaceCriticalNotifyIntervalMinutes: { label: '再通知間隔', type: 'number', exclusiveMin: 0 },
   storageLowSpaceAction: { label: '容量不足時の動作', type: 'text', select: [
     { value: 'stop-new', label: '新規録画のみ停止' },
@@ -793,10 +794,11 @@ export function renderSettingsPage(container) {
     warningHeading.textContent = '容量警告';
     const warningNote = document.createElement('p');
     warningNote.className = 'settings-muted is-wide';
-    warningNote.textContent = '警告する空き容量は、「容量不足と判定する空き容量」より大きくしてください。同じか小さいと、警告は出ません。';
+    warningNote.textContent = '警告の方法は2つあり、それぞれ独立しています。片方だけでも、両方でも使えます。両方使うと、先に当てはまったほうで知らせます。';
     warningGroup.append(warningHeading, warningNote,
-      bindValueField('storageLowSpaceWarningThresholdGB', '空き容量がこの値を下回ると警告します。空欄か0なら警告しません。', { compact: true }).wrap,
-      bindValueField('storageLowSpaceWarningIntervalMinutes', '空きが少ないままのとき、何分ごとに知らせ直すかです。1440なら24時間ごとです。', { compact: true }).wrap
+      bindValueField('storageLowSpaceWarningThresholdGB', '空き容量がこの値を下回ると警告します。下の「残しておく空き容量」より大きくしてください。空欄か0なら、この方法では警告しません。', { compact: true }).wrap,
+      bindValueField('storageShortageWarningDays', '「残しておく空き容量」を下回るまで、あと何日になったら警告するかです。残り日数は、今の予約と録画のペースによる概算です。空欄なら7日、最大60日です。0なら、この方法では警告しません。', { compact: true }).wrap,
+      bindValueField('storageLowSpaceWarningIntervalMinutes', 'どちらの方法でも、警告が続いているときに何分ごとに知らせ直すかです。1440なら24時間ごとです。', { compact: true }).wrap
     );
     capacity.body.append(warningGroup);
 
@@ -806,7 +808,7 @@ export function renderSettingsPage(container) {
     lowHeading.className = 'settings-subsection-title';
     lowHeading.textContent = '容量不足';
     lowGroup.append(lowHeading,
-      bindValueField('storageLowSpaceThresholdGB', '空き容量がこの値を下回ると、下で選んだ動作をします。空欄なら3 GBです。', { compact: true }).wrap,
+      bindValueField('storageLowSpaceThresholdGB', '空き容量がこの値を下回らないように録画します。録り終えると下回る見込み（概算）の番組は、始めずに見送って知らせます。実際に下回ったときは、下で選んだ動作をします。空欄なら10 GBです。「古い録画ファイルを削除」では見送りをせず、空欄なら3 GBです。', { compact: true }).wrap,
       bindValueField('storageLowSpaceCriticalNotifyIntervalMinutes', '容量不足のままのとき、何分ごとに知らせ直すかです。', { compact: true }).wrap
     );
     const action = bindValueField('storageLowSpaceAction', [

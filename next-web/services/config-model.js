@@ -1,4 +1,4 @@
-import { STORAGE_THRESHOLD_LEGACY_KEYS, formatStorageGB, isStorageThresholdGB, migrateStorageThresholds, resolveStorageThresholds } from './storage-thresholds.js';
+import { STORAGE_THRESHOLD_LEGACY_KEYS, formatStorageGB, isShortageWarningDays, isStorageThresholdGB, migrateStorageThresholds, resolveShortageWarningDays, resolveStorageThresholds } from './storage-thresholds.js';
 
 export const DROP_DETECTION_MODES = [
   { value: 'mirakurun', label: 'Mirakurun監視（標準）', description: 'Mirakurunが受信中に見つけた欠けを使います。' },
@@ -18,7 +18,7 @@ const KNOWN_KEYS = new Set([
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
   'vaapiEnabled', 'vaapiDevice', 'transcodeProfile', 'recordingBoundaryPolicy', 'recordingPriority', 'handoffPrepSeconds', 'dropDetectionMode', 'autoTsMaxRecordings',
   'recordedStorageWakeupBeforeSec', ...STORAGE_THRESHOLD_KEYS,
-  'storageLowSpaceWarningIntervalMinutes', 'storageLowSpaceAction',
+  'storageLowSpaceWarningIntervalMinutes', 'storageShortageWarningDays', 'storageLowSpaceAction',
   'storageLowSpaceCriticalNotifyIntervalMinutes', 'notificationCommand', 'matchRetentionDays',
   'reserves2RetentionDays', 'recordedHistoryRetentionDays', 'recordingResultCsvEnabled',
   'excludeServices', 'serviceOrder',
@@ -117,6 +117,7 @@ const CONFIG_APPLICATION = {
   autoTsMaxRecordings: application(['operator'], value => Number.isInteger(value) && value >= 0 ? value : 0),
   recordedStorageWakeupBeforeSec: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.floor(Number(value)) : 0),
   storageLowSpaceWarningIntervalMinutes: application(['operator', 'wui'], positive(180)),
+  storageShortageWarningDays: application(['operator', 'wui'], value => resolveShortageWarningDays({ storageShortageWarningDays: value })),
   storageLowSpaceCriticalNotifyIntervalMinutes: application(['operator', 'wui'], positive(180)),
   storageLowSpaceAction: application(['operator', 'wui'], value => ['remove', 'stop-new'].includes(value) ? value : 'stop'),
   notificationCommand: application(['operator'], value => value || null),
@@ -343,6 +344,9 @@ export function validateConfig(config) {
   ['storageLowSpaceWarningIntervalMinutes', 'storageLowSpaceCriticalNotifyIntervalMinutes'].forEach(key => {
     if (config[key] !== undefined && (!Number.isFinite(config[key]) || config[key] <= 0)) errors.push(`${key}は0より大きい数値で指定してください。`);
   });
+  if (config.storageShortageWarningDays !== undefined && !isShortageWarningDays(config.storageShortageWarningDays)) {
+    errors.push('storageShortageWarningDaysは0〜60の整数で指定してください。');
+  }
   STORAGE_THRESHOLD_GB_KEYS.forEach(key => {
     if (config[key] === undefined || isStorageThresholdGB(key, config[key])) return;
     const minimum = key === 'storageLowSpaceWarningThresholdGB' ? '0以上' : '0より大きい';
