@@ -3,6 +3,7 @@
 ## Recording
 
 - Start priority and priority protection did not always work as intended, so tuner handoff between back-to-back recordings has been redesigned from the ground up, along with how conflicts are judged.
+- When a recording is ended early to free its tuner, the next recording now asks for that tuner sooner, before the finished recording's result is saved.
 - The separate priority setting for conflicting recordings has been removed, because using it could cause another problem: one recording could stop another midway. They now use the normal recording priority.
 - A recording whose file is cut off in its last packet is no longer shown as a failed TS analysis; the details note the few bytes left over. For recordings already shown as failed, run the TS analysis again from maintenance. When an analysis does stop or fail, the reason is now shown in plain words.
 
