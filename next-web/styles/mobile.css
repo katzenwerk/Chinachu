@@ -303,14 +303,15 @@
   .storage-card-ident p { display: none; }
   .storage-card-tools { flex: 0 0 auto; }
   .storage-refresh { width: 34px; height: 34px; min-height: 34px !important; }
-  .storage-primary-metric { align-items: center; gap: 10px; margin: 4px 0; }
+  .storage-primary-metric { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 4px 0; }
+  .storage-primary-metric > div:first-child { margin-right: auto; }
   .storage-primary-metric > div { display: flex; align-items: baseline; gap: 5px; }
-  .storage-primary-metric strong { margin-top: 0; font-size: 16px; white-space: nowrap; }
+  .storage-primary-metric strong { margin-top: 0; font-size: 15px; white-space: nowrap; }
   /* Same as the wide card: the value alone, its label kept for screen readers, so nothing wraps. */
   .storage-primary-metric span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .storage-usage-bar { height: 7px; }
   .storage-card-footer { padding-top: 5px; }
-  .storage-note { margin: 0; padding: 4px 7px; font-size: 11px !important; line-height: 1.25; }
+  .storage-note { margin: 0 0 4px; line-height: 1.35; }
   .storage-card .storage-links { display: flex; gap: 6px; padding-top: 6px; }
   .storage-card .storage-card-footer { padding-top: 4px; }
   .storage-card .storage-links :is(a,button) { flex: 1 1 auto; text-align: center; }

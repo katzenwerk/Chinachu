@@ -117,8 +117,20 @@ function forecastLines(storage) {
   return storage.shortageForecast ? [storage.shortageForecast] : [];
 }
 
+// The card shows the days left as a figure; below it stands when that is and what it is based on.
+function basisLines(storage) {
+  return storage.shortageLeft && storage.shortageBasis ? [storage.shortageBasis] : [];
+}
+
+// Destinations on one disk share its free space, so the outlook is also that of the others.
+function sharedDiskLines(storage, storages) {
+  const names = storage.shortageLeft && storage.filesystemId
+    ? storages.filter(other => other !== storage && other.filesystemId === storage.filesystemId).map(other => other.name || other.id || 'Default') : [];
+  return names.length ? [`${names.join('・')} と同じディスクです。`] : [];
+}
+
 function noteFor(storage, state, thresholds, now) {
-  if (state.key === 'normal') return [];
+  if (state.key === 'normal' || state.key === 'stale') return basisLines(storage);
   if (state.key === 'safety-error' && state.safetyCode === 'system-filesystem') {
     return [
       'システム領域への誤録画を検出しました。録画先がrootファイルシステムと同じため、録画を禁止しています。',
@@ -130,15 +142,15 @@ function noteFor(storage, state, thresholds, now) {
     return ['録画先のファイルシステムを安全に確認できないため、録画を禁止しています。', '録画禁止中'];
   }
   if (state.observedPhase === 'soon') {
-    return [...forecastLines(storage), ...(state.stale ? [referenceCheckedText(storage, state, now)] : [])];
+    return [...basisLines(storage), ...(state.stale ? [referenceCheckedText(storage, state, now)] : [])];
   }
   if (state.stale && state.key === 'warning') {
-    return ['空き容量に注意してください。', ...forecastLines(storage), referenceCheckedText(storage, state, now)];
+    return ['空き容量に注意してください。', ...basisLines(storage), referenceCheckedText(storage, state, now)];
   }
   if (state.stale && state.key === 'low') {
     return ['空き容量に注意してください。', referenceCheckedText(storage, state, now)];
   }
-  if (state.key === 'warning') return ['空き容量に注意してください。', ...forecastLines(storage)];
+  if (state.key === 'warning') return ['空き容量に注意してください。', ...basisLines(storage)];
   if (state.key === 'low') {
     const notes = ['空き容量に注意してください。'];
     notes.push(thresholds.action === 'remove'
@@ -153,8 +165,7 @@ function noteFor(storage, state, thresholds, now) {
     }
     return notes;
   }
-  if (state.key === 'stale') return [];
-  if (state.key === 'unobserved') return ['容量情報はまだ取得されていません。'];
+  if (state.key === 'unobserved') return ['容量情報はまだ取得されていません。', '右上の更新ボタンで空き容量を確認すると、あと何日もつかを表示します。'];
   if (state.key === 'unavailable') return [`録画先を利用できません（${state.label}）。`];
   return ['Storage情報を取得できません。'];
 }
@@ -499,6 +510,7 @@ export function buildStorageViewModels(resources, now = Date.now()) {
       free: reliable ? formatCapacity(available, storage.total) : '未取得',
       total: reliable ? formatCapacity(storage.total, storage.total) : '未取得',
       usagePercent: percent === null ? null : percent.toFixed(1),
+      left: storage.shortageLeft || '',
       usage: reliable ? formatCapacityPair(used, storage.total) : '未取得',
       warningThreshold: warningThresholdValid ? formatThreshold(thresholds.warningMB) : null,
       lowThreshold: storage.lowStorageManaged === false ? '対象外' : formatThreshold(thresholds.cleanupMB),
@@ -507,7 +519,7 @@ export function buildStorageViewModels(resources, now = Date.now()) {
       thresholdMarkersClose: warningMarker !== null && lowMarker !== null && Math.abs(warningMarker - lowMarker) < 1.5,
       checkedAt: formatCheckedAt(storageCheckedAt(storage)),
       checkedAgo: formatCheckedAgo(storageCheckedAt(storage), now),
-      notes: noteFor(storage, state, thresholds, now),
+      notes: [...sharedDiskLines(storage, resources.storage.storages), ...noteFor(storage, state, thresholds, now)],
       ruleCount: rules.length,
       reserveCount: reserves.length,
       recordedCount: recordedCounts.get(storage) || 0,

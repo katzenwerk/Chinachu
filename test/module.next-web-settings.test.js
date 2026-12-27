@@ -253,7 +253,11 @@ test('settings model preserves unknown and untouched values while validating exp
 	const outlook = '1月3日ごろに容量不足になる見込みです。';
 	const outlookData = { ...capacityData, storages: [{ ...capacityData.storages[0], shortageForecast: outlook }] };
 	assert.strictEqual(storage.buildHomeStorageWarning(outlookData).entries[0].forecast, outlook);
-	assert.ok(storage.buildStorageViewModels({ storage: outlookData, rules: [], reserves: [] })[0].notes.includes(outlook));
+	const normalView = storage.buildStorageViewModels({ storage: { ...capacityData, storages: [{ ...storageSample, shortageLeft: 'あと約9日', shortageBasis: '1月3日ごろ' }] }, rules: [], reserves: [] })[0];
+	assert.deepStrictEqual([normalView.state.key, normalView.left, normalView.notes], ['normal', 'あと約9日', ['1月3日ごろ']], 'the outlook is shown before a warning too');
+	const sharedNotes = storage.buildStorageViewModels({ storage: { ...capacityData, storages: ['One', 'Two', 'Three'].map((name, index) => ({
+		...storageSample, id: name, name, filesystemId: index < 2 ? '8:1' : '8:2', shortageLeft: 'あと約9日', shortageBasis: '1月3日ごろ' })) }, rules: [], reserves: [] }).map(view => view.notes.length > 1 ? view.notes[0] : '');
+	assert.deepStrictEqual(sharedNotes, ['Two と同じディスクです。', 'One と同じディスクです。', '']);
 	const soonData = { ...capacityData, storages: [{ ...storageSample, shortageSoon: true, shortageForecast: outlook }] };
 	assert.deepStrictEqual([storage.buildHomeStorageWarning(soonData).level, storage.buildHomeStorageWarning(soonData).entries[0].forecast], ['warning', outlook]);
 	const low = { ...storageSample, id: 'two', name: 'Two', status: 'low-space', lowSpacePhase: 'cleanup', available: GiB };
