@@ -48,6 +48,12 @@
 		var selectedIds = Array.isArray(input.selectedIds) ? input.selectedIds.filter(function(id) {
 			return typeof id === 'string' && id !== '';
 		}) : null;
+		if (booleanValue(input.tidy)) {
+			var tidyJob = ledgerCleanerJobs.tidy({ removeSkipped: booleanValue(input.removeSkipped),
+				removeMissing: booleanValue(input.removeMissing), rename: booleanValue(input.rename) });
+			response.head(202);
+			return response.end(JSON.stringify(tidyJob));
+		}
 		var job = ledgerCleanerJobs.start(ledgerCleaner.normalizeOptions({
 			checkLocations: input.checkLocations !== false && input.checkLocations !== 'false' && input.checkLocations !== '0',
 			normalizeLocations: booleanValue(input.normalizeLocations),

@@ -867,12 +867,18 @@ test('bulk series rename previews the whole library and applies only current eli
 	const after = reservationStore.readArray(fixture.files.recorded);
 	assert.deepStrictEqual([after[1].recorded, after[2].recorded], renamed.results.map(row => row.newPath));
 	assert.strictEqual(after.at(-1).id, added.id);
+
+	// The cleanup registers the same renames without showing them.
+	assert.deepStrictEqual(await service.renameAll(), { count: 2 });
+	assert.strictEqual(operator.get().status, 'queued');
+	await assert.rejects(service.renameAll(), /登録済み/);
 });
 
 test('worker jobs keep cleanup and one-click folder organization single-flight across a closed modal', async function () {
 	const fixture = createFixture();
 	try {
-		const jobs = cleanerJobs.createLedgerCleanerJobs({ rootDir: fixture.root });
+		let renames = 0;
+		const jobs = cleanerJobs.createLedgerCleanerJobs({ rootDir: fixture.root, rename: async () => ({ count: ++renames }) });
 		const scan = jobs.start({ normalizeLocations: true, missingPolicy: 'remove-history', selectedIds: null });
 		assert.strictEqual(scan.type, 'scan');
 		assert.throws(() => jobs.start({}), error => error.statusCode === 409);
@@ -885,6 +891,28 @@ test('worker jobs keep cleanup and one-click folder organization single-flight a
 		const completed = await waitForJob(jobs, 5000);
 		assert.strictEqual(completed.status, 'complete');
 		assert.strictEqual(completed.result.counts.recordedRemoved, 1);
+		// One request does the whole cleanup: history is removed, and files renamed, only when asked for.
+		const reset = () => {
+			const skipped = Object.assign(match(program('skipped', null)), { status: 'SKIPPED_ONLY', recording: null });
+			writeJson(fixture.files.recorded, fixture.programs);
+			writeJson(fixture.files.match, [...fixture.programs.map(match), skipped]);
+		};
+		const tidy = async options => {
+			reset();
+			jobs.tidy(options);
+			const job = await waitForJob(jobs, 5000);
+			assert.strictEqual(job.status, 'complete', job.error?.message);
+			assert.strictEqual(job.tidy.done, true);
+			const rows = reservationStore.readArray(fixture.files.recorded);
+			assert.strictEqual(rows.find(row => row.id === 'relocated').recorded, fixture.paths.relocatedNew);
+			return { marked: job.tidy.counts.fileMissing, missing: rows.some(row => row.id === 'missing'), skipped: job.tidy.counts.skippedHistoryRemoved };
+		};
+		assert.deepStrictEqual(await tidy({}), { marked: 1, missing: true, skipped: 0 });
+		assert.deepStrictEqual(await tidy({ removeSkipped: true }), { marked: 1, missing: true, skipped: 1 });
+		assert.strictEqual(renames, 0);
+		assert.deepStrictEqual(await tidy({ removeMissing: true, rename: true }), { marked: 0, missing: false, skipped: 0 });
+		await new Promise(setImmediate);
+		assert.deepStrictEqual(jobs.get().tidy.rename, { status: 'registered', count: 1 });
 
 		const folders = createFixture();
 		try {

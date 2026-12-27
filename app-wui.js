@@ -416,7 +416,7 @@ function noteMissingRecording(id) {
 		.finally(() => missingRecordingChecks.delete(id));
 }
 
-const ledgerCleanerJobs = ledgerCleanerJobsModule.createLedgerCleanerJobs({ rootDir: __dirname });
+const ledgerCleanerJobs = ledgerCleanerJobsModule.createLedgerCleanerJobs({ rootDir: __dirname, rename: () => recordedFolderJobs.renameAll() });
 const recordedFolderJobs = require('./lib/recorded-folder-service').createService({
 	root: __dirname,
 	operatorRequest: message => storageRefreshIpc.request({ socketPath: RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, message),

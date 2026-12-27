@@ -373,8 +373,7 @@
   .cleaner-dialog { overflow: hidden; }
   .cleaner-dialog-body { padding: 12px; }
   .cleaner-dialog-header,.cleaner-dialog-footer { flex-wrap: wrap; padding: 12px; }
-  .cleaner-dialog-options { min-width: 0; padding: 8px; }
-  .cleaner-dialog-options label.cleaner-dialog-suboption { margin-left: 12px; }
+  .cleaner-dialog-options { min-width: 0; }
   .cleaner-dialog :is(small,p,code) { font-size: 13px; overflow-wrap: anywhere; }
   .settings-save-dialog form { max-height: 100%; }
   .rules-context-menu,.recorded-context-menu,.recorded-context-submenu { inset: auto 8px calc(var(--mobile-nav-height) + 8px) !important; width: auto; min-width: 0; max-height: calc(var(--wui-viewport-dynamic-height) - var(--header-height) - var(--mobile-nav-height) - 24px); border-radius: 12px; }
