@@ -1131,6 +1131,35 @@ upgrade_read_chinachu_version () {
   ' 2>/dev/null
 }
 
+# The commit the running services were started from. After a manual "git pull" they still run the
+# older one, although nothing is left to fetch. HEAD's own history tells what it was at that time.
+upgrade_running_commit () {
+  local since
+  since=$(printf '%s' "$manager_active" | "$BOOTSTRAP_NODE_COMMAND" -e '
+    const list = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const since = list.filter(item => process.argv[1].split(" ").includes(item.name)).map(item => Number(item.pm2_env?.pm_uptime));
+    if (!since.length || !since.every(time => time > 0)) process.exit(1);
+    console.log(Math.floor(Math.min(...since) / 1000));
+  ' "$online_names" 2>/dev/null) &&
+    upgrade_git rev-parse --verify "HEAD@{$since +0000}" 2>/dev/null
+}
+
+upgrade_show_version () {
+  local running="$1" target="$2" from to label='' commits count
+  to=$(set -o pipefail; upgrade_git show "$target:package.json" | upgrade_read_chinachu_version) || to='確認できません'
+  commits=$(upgrade_git rev-parse --short "$target") || return 1
+  if [ "$running" = "$target" ]; then printf 'Chinachu　%s（最新です、%s）\n' "$to" "$commits"; return 0; fi
+  from=$(set -o pipefail; upgrade_git show "$running:package.json" | upgrade_read_chinachu_version) || from='確認できません'
+  commits="$(upgrade_git rev-parse --short "$running") → $commits"
+  if [ -n "$online_names" ]; then label='（稼働中）'; fi
+  if [ "$from" = "$to" ]; then
+    count=$(upgrade_git rev-list --count "$running..$target") || return 1
+    printf 'Chinachu　%s（新しい変更 %s件、%s）\n' "$to" "$count" "$commits"
+  else
+    printf 'Chinachu　%s%s → %s（%s）\n' "$from" "$label" "$to" "$commits"
+  fi
+}
+
 # An upgrade needs root only to reach another account's PM2 or repair old units. When every running
 # Chinachu belongs to the caller's own PM2 and nothing old is left there, it can run without sudo.
 upgrade_local_ready () (
@@ -1146,7 +1175,7 @@ chinachu_upgrade () (
   local branch upstream remote changed_files upstream_launcher target head file
   local node_needed=false dependencies_needed=false restart_needed=false upgrade_services_stopped=false
   local snapshot='' stage='' activity recording_count next_reservation
-  local before_stop='' observed_head
+  local before_stop='' observed_head running running_files
   local upgrade_git_state='未適用' upgrade_runtime_state='実行環境は切り替え前'
   local manager_prefix='' manager_user='' manager_active='[]' manager_saved='[]'
   local online_names=''
@@ -1174,7 +1203,7 @@ chinachu_upgrade () (
   }
   remote=$(upgrade_git config --get "branch.${branch}.remote") || return 1
   [ -n "$remote" ] && [ "$remote" != . ] || { upgrade_error "リモートの追跡ブランチを設定してください。"; return 1; }
-  upgrade_git fetch -- "$remote" || return 1
+  upgrade_git fetch --quiet -- "$remote" || return 1
   head=$(upgrade_git rev-parse --verify HEAD) && target=$(upgrade_git rev-parse --verify "$upstream") || return 1
   if [ "$head" = "$target" ]; then upgrade_git_state="変更なし（$head）"; fi
   upgrade_git merge-base --is-ancestor "$head" "$target" || {
@@ -1229,12 +1258,13 @@ chinachu_upgrade () (
     return 1
   fi
   printf '\nChinachu の更新\n────────────────────────────────\n'
-  if [ "$head" = "$target" ]; then
-    printf 'Git コミットの更新なし（%s）\n' "$head"
+  running=$(upgrade_running_commit) || running="$head"
+  upgrade_show_version "$running" "$target" || return 1
+  if [ "$current_version" = "$NODE_VER" ]; then
+    printf '指定の Node.js　v%s（変更なし）\n' "$NODE_VER"
   else
-    printf 'Git コミット　%s → %s（%s）\n' "$head" "$target" "$upstream"
+    printf '指定の Node.js　v%s → v%s\n' "$current_version" "$NODE_VER"
   fi
-  printf '指定の Node.js　v%s → v%s\n' "$current_version" "$NODE_VER"
   if [ "$node_needed" = true ]; then
     printf 'Node.js・npm の切り替えが必要です。\n'
   else
@@ -1261,14 +1291,7 @@ chinachu_upgrade () (
   fi
 
   resolve_bootstrap_node && service_setup_select_manager || return 1
-  local current_chinachu target_chinachu manager_label
-  current_chinachu=$(upgrade_read_chinachu_version < package.json) || current_chinachu='確認できません'
-  target_chinachu="$current_chinachu"
-  if [ "$head" != "$target" ]; then
-    target_chinachu=$(set -o pipefail; upgrade_git show "$target:package.json" | upgrade_read_chinachu_version) ||
-      target_chinachu='確認できません'
-  fi
-  printf 'Chinachu バージョン　%s → %s\n' "$current_chinachu" "$target_chinachu"
+  local manager_label
   manager_label="${manager_prefix,,}"
   if [ -n "$manager_label" ]; then manager_label="${manager_label^} PM2"; fi
   printf 'PM2 管理方式　%s　管理ユーザー　%s\n' "${manager_label:-未登録}" "${manager_user:-なし}"
@@ -1277,6 +1300,13 @@ chinachu_upgrade () (
   if [ "$manager_user" = root ]; then
     local configured_run_user configured_run_group
     service_setup_config_identity || return 1
+  fi
+  running=$(upgrade_running_commit) || running="$head"
+  if [ "$running" != "$head" ]; then
+    running_files=$(upgrade_git diff --name-only "$running" "$target") || return 1
+    while IFS= read -r file; do
+      if [ -n "$file" ] && upgrade_file_requires_restart "$file"; then restart_needed=true; break; fi
+    done <<< "$running_files"
   fi
   if [ -n "$online_names" ] && ! upgrade_pm2_runtime_valid "$manager_active" "$online_names" "$NODE_VER"; then
     restart_needed=true

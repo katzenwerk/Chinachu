@@ -25,7 +25,7 @@ test('Upgrade validates the target before restoration and only recovers an uncha
 	fs.writeFileSync(path.join(root, 'lib/service-setup.sh'), '');
 	fs.writeFileSync(path.join(root, 'package.json'), '{"version":"1.0.0"}');
 	fs.writeFileSync(path.join(root, 'package-lock.json'), '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}');
-	for (const scenario of ['runtime', 'docs', 'same', 'same-activation-failure', 'prepare-failure', 'stop-failure', 'merge-unapplied',
+	for (const scenario of ['runtime', 'docs', 'same', 'same-pulled', 'same-activation-failure', 'prepare-failure', 'stop-failure', 'merge-unapplied',
 		'merge-dirty', 'merge-applied', 'merge-wrong-head', 'activate-failure', 'bootstrap-failure', 'verify-failure', 'busy']) {
 		const result = shell(root, String.raw`
 scenario="$3"; : > calls; echo head > current-head; : > tracked-diff
@@ -39,6 +39,7 @@ resolve_bootstrap_node() { return 0; }
 service_setup_legacy_needed() { return 1; }
 service_setup_select_manager() {
  if [ "$scenario" != same ]; then manager_prefix=LOCAL; manager_user=fixture; online_names='chinachu-operator'; fi
+ if [ "$scenario" = same-pulled ]; then manager_active='[{"name":"chinachu-operator","pm2_env":{"pm_uptime":1700000000999}}]'; fi
 }
 chinachu_installer_node_ready() { [ "$NODE_VER" = 25.0.0 ] && [ "$scenario" != same-activation-failure ]; }
 chinachu_installer_dependencies_ready() { return 0; }
@@ -48,17 +49,19 @@ upgrade_git() {
  if [ "$1" = -c ]; then shift 2; fi
  case "$1" in
  branch) echo thorn;;
- rev-parse) case "$*" in *HEAD) cat current-head;; *verify*) [[ "$scenario" == same* ]] && echo head || echo target;; *) echo origin/thorn;; esac;;
+ rev-parse) case "$*" in *--short*) echo "$3";; *'HEAD@{1700000000 +0000}') echo old;; *HEAD) cat current-head;; *verify*) [[ "$scenario" == same* ]] && echo head || echo target;; *) echo origin/thorn;; esac;;
  config) echo origin;;
  fetch|read-tree|merge-base) return 0;;
  show)
   case "$2" in
+   head:package.json | old:package.json) echo '{"version":"1.0.0"}';;
    *:package.json) echo '{"version":"1.0.1"}';;
    *:package-lock.json) echo '{"version":"1.0.1","packages":{"":{"version":"1.0.1"}}}';;
    *:chinachu) case "$scenario" in docs) echo NODE_VER=25.0.0;; *) echo NODE_VER=27.12.0;; esac;;
    *) return 81;;
   esac;;
- diff) if [ "$2" = --name-only ]; then
+ rev-list) echo 3;;
+ diff) if [ "$2" = --name-only ] && [ "$3" = old ]; then echo app-operator.js; elif [ "$2" = --name-only ]; then
   case "$scenario" in same*) :;; docs) printf 'README.md\npackage.json\npackage-lock.json\n';; *) echo README.md;; esac
  elif [ "$2" = --binary ]; then cat tracked-diff; fi;;
  status) return 0;;
@@ -129,24 +132,30 @@ printf '%s\n' "$scenario" > scenario
 chinachu_upgrade --allow-source-build
 `, [scenario, path.join(__dirname, '../lib/service-setup.sh')]);
 		const events = fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-		assert.equal(result.status, ['runtime', 'docs', 'same', 'busy'].includes(scenario) ? 0 : 1,
+		assert.equal(result.status, ['runtime', 'docs', 'same', 'same-pulled', 'busy'].includes(scenario) ? 0 : 1,
 			scenario + ': ' + result.stdout + result.stderr);
 		assert.doesNotMatch(result.stdout, /intermediate PM2 table/);
-		assert.equal((result.stdout.match(/final PM2 table/g) || []).length, ['runtime', 'busy'].includes(scenario) ? 1 : 0);
+		assert.equal((result.stdout.match(/final PM2 table/g) || []).length, ['runtime', 'same-pulled', 'busy'].includes(scenario) ? 1 : 0);
 		if (scenario === 'runtime') {
-			assert.match(result.stdout, /Chinachu バージョン　1\.0\.0 → 1\.0\.1/);
+			assert.match(result.stdout, /Chinachu　1\.0\.0（稼働中） → 1\.0\.1（head → target）/);
 			assert.match(result.stdout, /指定の Node\.js　v25\.0\.0 → v27\.12\.0/);
 			assert.match(result.stdout, /PM2 管理方式　Local PM2　管理ユーザー　fixture/);
 			assert.match(result.stdout, /サービスの一時停止と再起動が必要です/);
 		}
 		if (scenario === 'same') {
-			assert.match(result.stdout, /Chinachu バージョン　1\.0\.0 → 1\.0\.0/);
+			assert.match(result.stdout, /Chinachu　1\.0\.0（最新です、head）/);
 			assert.match(result.stdout, /PM2 管理方式　未登録　管理ユーザー　なし/);
 			assert.match(result.stdout, /サービスの停止・再起動は不要です/);
 		}
 		if (scenario === 'same') assert.deepEqual(events, [
 			'node-prepare:25.0.0', 'bootstrap:LOCAL', 'verify:LOCAL'
 		]);
+		else if (scenario === 'same-pulled') {
+			// Files pulled by hand: the services still run the commit they were started from.
+			assert.match(result.stdout, /Chinachu　1\.0\.0（新しい変更 3件、old → head）/);
+			assert.deepEqual(events, ['node-prepare:25.0.0', 'confirm', 'stop:chinachu-operator', 'bootstrap:LOCAL', 'verify:LOCAL',
+				'restart:25.0.0:chinachu-operator', 'status']);
+		}
 		else if (scenario === 'same-activation-failure') {
 			assert.deepEqual(events, [
 				'node-prepare:25.0.0', 'confirm', 'stop:chinachu-operator', 'node:25.0.0',
