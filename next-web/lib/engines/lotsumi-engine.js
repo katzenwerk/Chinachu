@@ -40,7 +40,9 @@ export class LotsumiEngine extends PlaybackEngine {
 		// Throws where WebAssembly, workers, WebGL2 or Web Audio are unavailable.
 		// Inverse telecine runs for every programme; the hint ('film' for anime and films) lets a
 		// LoTSumi that knows it lock with less evidence, and is ignored by one that does not.
-		const playback = new DirectPlayback(canvas, { inverseTelecine: true, telecineHint });
+		// 'adaptive' keeps still parts (captions, thin lines) at full detail, where bob makes them
+		// shimmer. LoTSumi returns to bob by itself on a device that cannot keep up.
+		const playback = new DirectPlayback(canvas, { inverseTelecine: true, telecineHint, deinterlace: 'adaptive' });
 		// Speed changes need LoTSumi 0.5.0 or later (setPlaybackRate); an older one keeps the speed menu hidden.
 		const rate = !live && typeof playback.setPlaybackRate === 'function';
 		super(ENGINE_LOTSUMI, canvas, { seek: !live, rate, captions: Boolean(captions), audioTracks: !live, dualMono: true, live });

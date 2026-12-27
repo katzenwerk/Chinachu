@@ -25,6 +25,7 @@
 
 ## Web UI
 
+- LoTSumi now keeps still parts of interlaced video, such as captions and on-screen text, at full detail and interpolates only what moves, so they no longer flicker. It returns to the lighter method (bob) by itself on devices that cannot keep up.
 - Playback converted by the server is now called "transcode" (トランスコード) everywhere, instead of "FFmpeg compatible playback".
 - Fix an empty search page that could open by itself after leaving the guide's search field, and tooltip errors in older browsers.
 
