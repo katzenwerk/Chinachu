@@ -3,16 +3,17 @@
 ## Recording
 
 - Back-to-back recordings hand over tuners more reliably when there are not enough of them.
+- Programmes on the same channel now share one tuner when conflicts are worked out.
 - Removed the separate priority for conflicting recordings, which could stop another recording midway. The normal recording priority is used instead.
 - A recording cut off at the very end no longer counts as a failed TS analysis. If one is already marked as failed, run the analysis again.
 - When a TS analysis fails, the reason is shown in plain words.
 
 ## Storage
 
-- See when a disk is expected to run low, on Home, on the Storage page and in notifications.
-- Get a warning a set number of days before that (7 by default, 0 to turn it off).
-- Recordings that would not fit are skipped, and you are notified. Protected programmes go first.
-- The default free space to keep is now 10 GB (was 3 GB). This and the skipping above do not apply when old recordings are deleted to make room.
+- The Storage page shows about how many days each disk will last. Home and notifications also tell you when one is expected to run low.
+- Get a warning a set number of days before that (7 by default). You can change the number of days in the settings, or set it to 0 to turn it off.
+- Recording now stops at 10 GB of free space by default (was 3 GB). This also goes by the forecast: a recording that would go below that is not started, and you are notified. Protected programmes go first. You can change the level in the settings.
+- If Chinachu is set to delete old recordings to make room, that stays at 3 GB by default and does not use the forecast.
 - Fixed false alarms for NVMe drives, and disks that failed to mount at startup going unnoticed.
 
 ## Ledger Cleanup and Library
