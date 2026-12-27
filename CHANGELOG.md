@@ -2,36 +2,43 @@
 
 ## Recording
 
-- Start priority and priority protection did not always work as intended, so tuner handoff between back-to-back recordings has been redesigned from the ground up, along with how conflicts are judged.
-- When a recording is ended early to free its tuner, the next recording now asks for that tuner sooner, before the finished recording's result is saved.
-- The separate priority setting for conflicting recordings has been removed, because using it could cause another problem: one recording could stop another midway. They now use the normal recording priority.
-- A recording whose file is cut off in its last packet is no longer shown as a failed TS analysis; the details note the few bytes left over. For recordings already shown as failed, run the TS analysis again from maintenance. When an analysis does stop or fail, the reason is now shown in plain words.
+- Back-to-back recordings hand over tuners more reliably when there are not enough of them.
+- Removed the separate priority for conflicting recordings, which could stop another recording midway. The normal recording priority is used instead.
+- A recording cut off at the very end no longer counts as a failed TS analysis. If one is already marked as failed, run the analysis again.
+- When a TS analysis fails, the reason is shown in plain words.
 
-## Storage and Notifications
+## Storage
 
-- Low-space warnings can now also be based on the estimated days left: you are warned when a disk is estimated to run low within a set number of days (7 by default, 0 to turn it off). This works independently of the free space warning; use either or both. The notification also names the recording destination with the most free space.
-- Low-space warnings now say when the disk is expected to run low, in the repeated notification, on Home and on the Storage page. The date comes from your reservations and each channel's bitrate; beyond the last reservation it is a rough date based on the last 28 days. Recordings you later move or delete are not taken into account. Notification commands receive the same text as `metadata.forecast`.
-- Recordings that would not fit are no longer started. If a programme could take the disk below the free space to keep (`storageLowSpaceThresholdGB`), judged by the largest recent recordings of its channel, it is skipped and you are notified. Protected programmes go first, then the others as far as they fit; a skipped programme starts if enough space is freed while it is on air. This does not apply when old recordings are deleted to make room.
-- The default free space to keep is now 10 GB instead of 3 GB, except when old recordings are deleted to make room.
-- Recording destination checks: NVMe drives are no longer reported as not responding, and a destination that fails to mount at startup is noticed even after the low-space settings were changed.
+- See when a disk is expected to run low, on Home, on the Storage page and in notifications.
+- Get a warning a set number of days before that (7 by default, 0 to turn it off).
+- Recordings that would not fit are skipped, and you are notified. Protected programmes go first.
+- The default free space to keep is now 10 GB (was 3 GB). This and the skipping above do not apply when old recordings are deleted to make room.
+- Fixed false alarms for NVMe drives, and disks that failed to mount at startup going unnoticed.
+
+## Ledger Cleanup and Library
+
+- Ledger cleanup now takes one button. It finds moved recordings and marks missing ones; removing old records and renaming files are optional.
+- Remove a missing recording or a Library MP4 from the list, one at a time. Files are not deleted.
+- A recording is marked as missing when you try to play or download it and the file is gone.
+- Importing MP4 files also updates the ones that were moved or deleted. MP4s on disconnected disks are kept.
+- MP4s keep their programme details after the TS is deleted.
+- Renaming many files is faster.
 
 ## Series
 
-- New tabs list series that need attention or are complete:
-  - Missing: series with episodes that have no good recording. Recordings with TS findings or a cut-off head do not count as good. You can choose whether to count from episode 1, and whether recordings that are too short count as missing.
-  - Duplicates: series with more recordings than needed. Each is marked as suggested to keep or as spare; nothing is deleted automatically.
-  - Complete: series with every known episode recorded. Those whose final episode is not confirmed yet are listed separately.
-- The series search also looks in subtitles, cast, staff, channels and years.
+- New lists show series with missing episodes, duplicate recordings, or every episode recorded.
+- Search also covers subtitles, cast, staff, channels and years.
 
-## Web UI
+## Playback and Web UI
 
-- LoTSumi now keeps still parts of interlaced video, such as captions and on-screen text, at full detail and interpolates only what moves, so they no longer flicker. It returns to the lighter method (bob) by itself on devices that cannot keep up.
-- Playback converted by the server is now called "transcode" (トランスコード) everywhere, instead of "FFmpeg compatible playback".
-- Fix an empty search page that could open by itself after leaving the guide's search field, and tooltip errors in older browsers.
+- Captions and on-screen text no longer flicker with LoTSumi.
+- "FFmpeg compatible playback" is now called "transcode" (トランスコード).
+- Fixed an empty search page opening by itself, and tooltip errors in older browsers.
 
 ## Miscellaneous
 
-- DLNA thumbnails: one link that cannot be made no longer stops the others, and links are updated at most every 30 seconds, which is lighter with many recordings.
+- DLNA thumbnails: one failure no longer stops the rest, and updates are lighter with many recordings.
+- API: added `GET`/`DELETE recorded/:id/ledger` and `DELETE library/:id/ledger`. Notification commands also receive `metadata.forecast`.
 
 # Chinachu 0.10.7-thorn.54
 
