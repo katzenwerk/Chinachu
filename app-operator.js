@@ -440,6 +440,8 @@ const storageShortages = new Map();
 const readStorageRates = storageForecast.createRateReader(() => bitrateStats.readState(fs, BITRATE_STATS_FILE).channels);
 // 最後に取れたチューナーの一覧。次の切り替わりで一覧が取れないときに使う。
 let handoffSurvey = null;
+// 録画先が使えず、まだ録画を始められない予約のID。この番組のためには前の番組を終えない。
+let handoffBlocked = new Set();
 let handoffSurveyTriedAt = 0;
 let handoffSurveying = false;
 let recordedStorageWakeupHistory = {};
@@ -844,8 +846,10 @@ function reservesChecker(program) {
 
 // これから始まる番組のチューナーが足りるかを見て、足りなければ前の番組を終える。
 // 準備時間（prepTime）に入ったときに決める。決めるときにチューナーの一覧が取れなければ、
-// 録画の開始・終了のあとと、準備時間の少し前に取っておいた一覧のうち、新しいほうで判断する。
+// 少し前に取っておいた一覧で判断する。それも古ければ、Mirakurunが不足と返してから判断する。
 const HANDOFF_SURVEY_MS = 5000;
+// 取っておいた一覧で判断してよい古さの上限。これより古いと、視聴などの利用状況が変わっていることがある。
+const HANDOFF_SURVEY_MAX_AGE_MS = 15000;
 // 切り替わりでは終了と開始が続くので、落ち着いてからまとめて1回取る。取れなければ同じ間隔で取り直す。
 const HANDOFF_SETTLE_MS = 10000;
 // 空いたことや割り当てを確かめる時間の上限。過ぎたら残りの番組をそのまま要求する。
@@ -865,7 +869,7 @@ function findHandoffPrograms(limitMs) {
 function planTunerHandoff(tuners, limitMs, closed) {
 	return tunerHandoff.planHandoff({
 		// チューナーを取れた要求は、もう数えない。
-		programs: findHandoffPrograms(limitMs).filter(program => !tunerHandoff.findTuner(tuners, program)),
+		programs: findHandoffPrograms(limitMs).filter(program => !handoffBlocked.has(program.id) && !tunerHandoff.findTuner(tuners, program)),
 		recording, reserves, tuners, closed, now: clock, prepTime: limitMs,
 		priorityOf: getRecordingPriority,
 		isProtected: boundaryOverride, mayEnd: mayHandoffEndEarly
@@ -926,7 +930,9 @@ function checkHandoff() {
 	if (prepTime <= 0) return;
 	const programs = findHandoffPrograms(prepTime + HANDOFF_SURVEY_MS).filter(program => !isRecording(program) && !handoffHeld.has(program.id));
 	// Decided before a tuner is freed, so that no recording is cut for one that will not start.
-	const due = programs.filter(program => program.start - clock < prepTime && hasStorageRoom(program));
+	const near = programs.filter(program => program.start - clock < prepTime);
+	handoffBlocked = new Set(near.filter(program => !ensureRecordingDestinationHealthy(program, true)).map(program => program.id));
+	const due = near.filter(program => !handoffBlocked.has(program.id) && hasStorageRoom(program));
 	if (due.length) {
 		due.forEach(program => { handoffHeld.add(program.id); handoffRequesting.add(program.id); });
 		arrangeHandoff(due.map(program => program.id)).catch(error => {
@@ -970,11 +976,11 @@ function startHandoffProgram(id) {
 async function arrangeHandoff(ids) {
 	const deadline = Date.now() + HANDOFF_ARRANGE_MS;
 	let tuners = await getHandoffTuners();
-	if (!tuners && handoffSurvey) {
+	if (!tuners && handoffSurvey && Date.now() - handoffSurvey.at <= HANDOFF_SURVEY_MAX_AGE_MS) {
 		tuners = handoffSurvey.tuners;
 		operatorLog('HANDOFF: tuner list unavailable, use the list from ' + Math.round((Date.now() - handoffSurvey.at) / 1000) + ' seconds ago');
 	}
-	// 一覧が一度も取れなければ、Mirakurunが不足と返してから判断する（prepRecord）。
+	// 使える一覧がなければ、Mirakurunが不足と返してから判断する（prepRecord）。
 	if (!tuners || shutdownStarted) return;
 
 	// 1件終えるごとに、まだ足りないかを確かめる。
