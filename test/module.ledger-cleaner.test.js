@@ -853,6 +853,20 @@ test('bulk series rename previews the whole library and applies only current eli
 	assert.deepStrictEqual(recorded[1].savedTsAnalysis.file, { ...savedTsAnalysis.file, path: expected });
 	assert.deepStrictEqual(updatedMatch.savedTsAnalysis, recorded[1].savedTsAnalysis);
 	assert.deepStrictEqual(updatedMatch.recording, { recordedId: eligible.id });
+
+	// The job keeps the ledgers it has read. A recording saved by the Operator between two renames must survive.
+	const folders = require('../lib/recorded-folder-maintenance');
+	const plan = await folders.evaluateRename(fixture.root, [entry(eligible, '改'), entry(changed, '改')]);
+	const added = program('added', path.join(fixture.recordings, 'added.m2ts'));
+	let turn = 0;
+	const renamed = await folders.applyRename(fixture.root, plan, () => {}, () => {
+		if (++turn === 2) reservationStore.updateArrayAtomic(fixture.files.recorded, rows => { rows.push(added); });
+		return true;
+	});
+	assert.deepStrictEqual(renamed.results.map(row => row.status), ['complete', 'complete']);
+	const after = reservationStore.readArray(fixture.files.recorded);
+	assert.deepStrictEqual([after[1].recorded, after[2].recorded], renamed.results.map(row => row.newPath));
+	assert.strictEqual(after.at(-1).id, added.id);
 });
 
 test('worker jobs keep cleanup and one-click folder organization single-flight across a closed modal', async function () {
