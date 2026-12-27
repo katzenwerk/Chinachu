@@ -40,6 +40,11 @@
     "methods": ["get"],
     "types": ["json"]
   },
+  "/:id/ledger": {
+    "script": "library",
+    "methods": ["delete"],
+    "types": ["json"]
+  },
   "/:id/file": {
     "script": "library",
     "methods": [

@@ -1367,7 +1367,8 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (request !== detailRequest || signal.aborted) return;
       const libraryFile = data.files.find(item => item.kind === 'mp4' && item.id === file.id);
       if (!libraryFile) throw new Error('ライブラリにこのMP4が見つかりません。');
-      openProgramDetailDialog({ libraryFile, mp4Context: item, onMp4SeriesAction: mp4Actions.handle });
+      openProgramDetailDialog({ libraryFile, mp4Context: item, onMp4SeriesAction: mp4Actions.handle,
+        onChanged: () => scheduleRefresh(0) });
     } catch (error) {
       if (!signal.aborted && request === detailRequest) showMenuError(error);
     }
@@ -1389,7 +1390,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (action === 'detail') return void openMp4Detail(mp4);
       if (action === 'play') return void playLibraryFile(file, mp4.title).catch(showMenuError);
       if (action === 'download') return downloadLibraryFile(file);
-      runProgramAction(action, item, { onMp4SeriesAction: mp4Actions.handle, onError: showMenuError });
+      runProgramAction(action, item, { onChanged: () => scheduleRefresh(0), onMp4SeriesAction: mp4Actions.handle, onError: showMenuError });
     }
   });
   // A recorded event: what its detail dialog offers. Series corrections use this page's own flow.
@@ -1419,7 +1420,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     const event = context?.event;
     const recordings = event?.recordings || [];
     if (kind === 'recording' && recordings.length === 1 &&
-        recordings[0].recordedId && !recordings[0].deleted) {
+        recordings[0].recordedId) {
       return { menu: recordedContextMenu, item: { ...recordings[0], key: event.key,
         recordedId: recordings[0].recordedId, title: event.title, fullTitle: event.fullTitle,
         channel: event.channel, seriesContext: context, hideFilter: true } };

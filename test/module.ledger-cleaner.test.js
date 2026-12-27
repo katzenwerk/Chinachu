@@ -769,15 +769,19 @@ test('bulk series rename previews the whole library and applies only current eli
 	const mp4Path = name => path.join(fixture.recordings, name);
 	fs.writeFileSync(mp4Path('short.mp4'), 'sibling mp4');
 	fs.writeFileSync(mp4Path('other.mp4'), 'own mp4');
+	// The TS it was named after is gone, so it is named on its own as well.
+	fs.writeFileSync(mp4Path('absent.mp4'), 'mp4 of a removed TS');
 	const libraryRow = (id, name, extra) => {
 		const real = fs.realpathSync(mp4Path(name)), stat = fs.statSync(real);
 		return { id, path: mp4Path(name), fingerprint: { path: real, dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs },
 			name: { base: path.basename(name, '.mp4') }, ...extra };
 	};
 	writeJson(path.join(fixture.data, 'library-mp4.json'), [libraryRow('mp4-a', 'short.mp4'),
-		libraryRow('mp4-b', 'other.mp4', { program: { id: 'own' } })]);
+		libraryRow('mp4-b', 'other.mp4', { program: { id: 'own' } }),
+		libraryRow('mp4-c', 'absent.mp4', { program: { id: 'left' } })]);
 	const mp4Candidates = [{ id: 'mp4-a', kind: 'mp4', key: 'ep:2', title: '作品', epgSubtitle: null, episodes: [{ number: 2, subtitle: '副題' }] },
-		{ id: 'mp4-b', kind: 'mp4', key: 'ep:3', title: '作品', epgSubtitle: null, episodes: [{ number: 3, subtitle: '三' }] }];
+		{ id: 'mp4-b', kind: 'mp4', key: 'ep:3', title: '作品', epgSubtitle: null, episodes: [{ number: 3, subtitle: '三' }] },
+		{ id: 'mp4-c', kind: 'mp4', key: 'ep:4', title: '作品', epgSubtitle: null, episodes: [{ number: 4, subtitle: '四' }] }];
 	let cleanerBusy = true;
 	const operator = createJobs({ root: fixture.root, compact: true });
 	const service = createService({
@@ -795,13 +799,15 @@ test('bulk series rename previews the whole library and applies only current eli
 	const blocked = await service.request({ action: 'rename-preview', scope: 'all' });
 	assert.match(blocked.blocked, /台帳整理の処理中/);
 	await assert.rejects(service.request({ action: 'rename-run', scope: 'all', token: blocked.token }), /台帳整理の処理中/);
+	const missingMark = () => reservationStore.readArray(fixture.files.match)[4].fileMissing?.recordedId;
+	assert.strictEqual(missingMark(), undefined, 'the ledger is left alone while the cleaner uses it');
 	cleanerBusy = false;
 	const single = await service.request({ action: 'rename-preview', seriesId: 'syobocal:1' });
 	assert.deepStrictEqual(single.rows.map(row => row.before), ['short.m2ts']);
 	const preview = await service.request({ action: 'rename-preview', scope: 'all' });
-	assert.strictEqual(preview.count, 4);
+	assert.strictEqual(preview.count, 5);
 	assert.deepStrictEqual(preview.rows.slice(5).map(row => [row.kind, row.after]),
-		[['mp4', '作品 #02「副題」 short.mp4'], ['mp4', '作品 #03「三」 own.mp4']]);
+		[['mp4', '作品 #02「副題」 short.mp4'], ['mp4', '作品 #03「三」 own.mp4'], ['mp4', '作品 #04「四」 left.mp4']]);
 	assert.strictEqual(preview.rows[0].status, 'excluded');
 	assert.match(preview.rows[0].reason, /255バイト/);
 	assert.strictEqual(preview.rows[0].after, undefined);
@@ -810,8 +816,9 @@ test('bulk series rename previews the whole library and applies only current eli
 	assert.strictEqual(preview.rows[1].after, path.basename(expected));
 	assert.strictEqual(preview.rows[3].status, 'unchanged');
 	assert.deepStrictEqual(preview.rows[4], {
-		before: path.basename(missingUnchanged.recorded), after: undefined, status: 'excluded', reason: '録画ファイルが見つかりません。'
+		before: path.basename(missingUnchanged.recorded), after: undefined, status: 'missing', reason: '録画ファイルが見つからないため、行方不明にしました。'
 	});
+	assert.strictEqual(missingMark(), missingUnchanged.id);
 	assert.strictEqual(fs.existsSync(expected), false);
 
 	candidates[2] = entry(changed, '新副題');
@@ -828,9 +835,10 @@ test('bulk series rename previews the whole library and applies only current eli
 	const completed = await waitForJob(operator, 5000);
 	assert.strictEqual(completed.status, 'complete', completed.error?.message);
 	const state = await service.request({ action: 'rename-state', jobId: started.job.id });
-	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed', 'unchanged', 'excluded', 'complete', 'complete']);
+	assert.deepStrictEqual(state.result.map(row => row.status), ['excluded', 'complete', 'failed', 'unchanged', 'missing', 'complete', 'complete', 'complete']);
 	assert.deepStrictEqual(reservationStore.readArray(path.join(fixture.data, 'library-mp4.json')).map(row => [row.id, path.basename(row.path), path.basename(row.fingerprint.path)]),
-		[['mp4-a', '作品 #02「副題」 short.mp4', '作品 #02「副題」 short.mp4'], ['mp4-b', '作品 #03「三」 own.mp4', '作品 #03「三」 own.mp4']]);
+		[['mp4-a', '作品 #02「副題」 short.mp4', '作品 #02「副題」 short.mp4'], ['mp4-b', '作品 #03「三」 own.mp4', '作品 #03「三」 own.mp4'],
+			['mp4-c', '作品 #04「四」 left.mp4', '作品 #04「四」 left.mp4']]);
 	assert.strictEqual(fs.readFileSync(mp4Path('作品 #02「副題」 short.mp4'), 'utf8'), 'sibling mp4');
 	assert.strictEqual(fs.existsSync(mp4Path('short.mp4')), false);
 	assert.strictEqual(fs.readFileSync(oversized.recorded, 'utf8'), 'fixture');
@@ -922,6 +930,37 @@ test('worker jobs keep cleanup and one-click folder organization single-flight a
 			assert.strictEqual(progress.filter(value => value.phase === '所在確認').length, 6);
 		} finally { folders.close(); }
 
+	} finally {
+		fixture.close();
+	}
+});
+
+test('one record is removed with its history, but never while its file is there', async () => {
+	const fixture = createFixture();
+	try {
+		const ids = name => JSON.parse(fs.readFileSync(fixture.files[name], 'utf8'))
+			.map(item => item.recording ? item.recording.recordedId : item.id);
+		const refused = (target, code) => assert.rejects(cleaner.removeRecord(fixture.root, target), error => error.code === code);
+		assert.strictEqual(cleaner.inspectRecord(fixture.root, { id: 'missing' }).file, 'absent');
+		await refused({ id: 'normal', file: 'absent' }, 'recorded-file-present');
+		await refused({ id: 'active', file: 'absent' }, 'record-in-use');
+		await refused({ id: 'missing', file: 'unknown' }, 'record-changed');
+		await cleaner.removeRecord(fixture.root, { id: 'missing', file: 'absent' });
+		for (const name of ['recorded', 'reserves2', 'match']) {
+			assert.deepStrictEqual(ids(name), ['normal', 'relocated', 'ambiguous', 'active'], name);
+		}
+		// History left after the file was deleted.
+		writeJson(fixture.files.recorded, fixture.programs.filter(item => item.id !== 'normal'));
+		writeJson(fixture.files.match, fixture.programs.map(match).map(item => item.recording.recordedId === 'normal'
+			? { ...item, deletion: { deletedAt: 1, reason: 'manual' } } : item));
+		await cleaner.removeRecord(fixture.root, { id: 'normal', file: 'none' });
+		assert.ok(!ids('match').includes('normal') && !ids('reserves2').includes('normal'));
+		// A destination that cannot be read is told apart from a missing file, and can still be confirmed.
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: path.join(fixture.root, 'unplugged') });
+		assert.strictEqual(cleaner.inspectRecord(fixture.root, { id: 'relocated' }).file, 'unknown');
+		await cleaner.removeRecord(fixture.root, { id: 'relocated', file: 'unknown' });
+		assert.ok(!ids('recorded').includes('relocated'));
+		assert.ok(fs.existsSync(fixture.paths.normal) && fs.existsSync(fixture.paths.relocatedNew));
 	} finally {
 		fixture.close();
 	}

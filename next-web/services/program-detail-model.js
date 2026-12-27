@@ -233,7 +233,8 @@ export function buildMp4DetailModel(file, context = null) {
   return {
     title: validText(program.fullTitle) || file.title || file.name,
     seriesTitle, episodeLabel,
-    ...programDescription(program),
+    // Without details of its own, those of a TS of the same episode.
+    ...programDescription(validText(program.detail) || validText(program.description) ? program : context?.program || program),
     overlappingReservations: null,
     phase: { key: 'mp4', label: 'MP4' },
     channel: { name: file.channel || '放送局未取得', logoUrl: null, badge: 'MP4' },
@@ -244,10 +245,9 @@ export function buildMp4DetailModel(file, context = null) {
       ['ファイル名', file.name], ['保存先', [file.storageName, file.folder].filter(Boolean).join(' / ')],
       ['再生時間', formatRecordedCardDuration(file.duration)],
       ['容量', Number.isFinite(file.size) ? new Intl.NumberFormat('ja-JP').format(file.size) + ' バイト' : ''],
-      ['ファイル名の放送情報', [file.channelCode, stamp(start)].filter(Boolean).join(' · ')],
       ['作成日時', stamp(file.createdAt)], ['更新日時', stamp(file.modifiedAt)], ['取り込み日時', stamp(file.registeredAt)]
     ],
-    actions: { stopRecording: null },
+    actions: { stopRecording: null, removeRecord: { libraryId: file.id } },
     media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: file.thumbnailUrl,
       downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4', downloadName: file.name || '' }
   };
@@ -387,7 +387,10 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
       deleteRecording: playable && recordingPath?.copyValue ? {
         recordedId,
         path: recordingPath.copyValue
-      } : null
+      } : null,
+      // No file to delete, only the record of it.
+      removeRecord: recordedState && recordedId !== null && !(playable && recordingPath?.copyValue)
+        ? { recordedId, key: validText(match.key), missing: file.key === 'file-missing' } : null
     },
     programId,
     broadcast: { start, end },

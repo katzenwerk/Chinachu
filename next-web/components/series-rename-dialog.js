@@ -155,7 +155,9 @@ export function openSeriesRenameDialog(series, trigger) {
       if (closed) return;
       if (result.job) return void watch(result.job);
       preview = result;
-      status.textContent = preview.blocked || (preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できるファイルはありません。');
+      const missing = preview.rows.filter(row => row.status === 'missing').length;
+      status.textContent = preview.blocked || (preview.count ? `対象 ${preview.count}件。変更前後のファイル名を確認してください。` : '変更できるファイルはありません。') +
+        (missing ? `見つからないファイルが ${missing}件あります。` : '');
       if (preview.blocked) retry.hidden = false;
       display(preview.rows);
     } catch (error) {

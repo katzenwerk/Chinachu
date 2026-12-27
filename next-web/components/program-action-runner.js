@@ -1,7 +1,7 @@
 import { openProgramDetailDialog } from './program-detail-dialog.js';
 import { openRecordedMaintenanceDialog } from './recorded-maintenance-dialog.js';
 import { copyProgramTitle, downloadProgramFile, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
-import { deleteRecordedFromContext, isRecordedDeletionPending } from '../services/recorded-delete-action.js';
+import { deleteRecordedFromContext, isRecordedDeletionPending, removeProgramRecord } from '../services/recorded-delete-action.js';
 import { seriesEventHref } from '../services/series-event-model.js';
 
 // Runs the shared programme actions (services/program-actions.js) the same way the detail
@@ -38,6 +38,10 @@ export function runProgramAction(action, target, { onChanged = () => {}, onMp4Se
     // The same checks and confirmation as the recorded list; the result arrives as a notification.
     if (target.recordedId) void deleteRecordedFromContext({ key: target.key ?? null, recordedId: target.recordedId,
       fullTitle: model?.title }).catch(onError);
+    return true;
+  }
+  if (action === 'remove-record') {
+    void removeProgramRecord(model.actions.removeRecord, title).then(removed => { if (removed) onChanged(); });
     return true;
   }
   if (action === 'series-view') {

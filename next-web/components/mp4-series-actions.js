@@ -12,9 +12,9 @@ export function createMp4SeriesActions({ onChanged, refresh, onError }) {
       const response = await fetch('/api/library/' + encodeURIComponent(file.id) + '/series.json',
         { cache: 'no-store', signal: controller.signal });
       if (!response.ok) throw new Error('シリーズ情報を取得できませんでした。');
-      const { series, episode, subtitle, linkSource, manualGeneration } = await response.json();
+      const { series, episode, subtitle, linkSource, program, manualGeneration } = await response.json();
       if (!Number.isSafeInteger(manualGeneration)) throw new Error('シリーズ情報を取得できませんでした。');
-      return { file: { ...file, linkSource }, series, episode, subtitle, manualGeneration };
+      return { file: { ...file, linkSource }, series, episode, subtitle, program, manualGeneration };
     } catch (error) {
       // Playback and download remain available while the series worker is offline.
       if (!controller.signal.aborted) report(error);

@@ -28,7 +28,10 @@
 	if (program === null) return response.error(404);
 	if (program._recordedDeleted || program.fileMissing) return response.error(410);
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);
-	if (!program.recorded || !fs.existsSync(program.recorded)) return response.error(410);
+	if (!program.recorded || !fs.existsSync(program.recorded)) {
+		if (typeof noteMissingRecording === 'function') noteMissingRecording(program.id);
+		return response.error(410);
+	}
 
 	mediaDelivery.createRecordedHlsSession(request.param.id, program.recorded, { segmentType: segmentType }).then(function(session) {
 		var base = './watch-hls/' + encodeURIComponent(session.id) + '/';

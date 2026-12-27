@@ -204,7 +204,10 @@ async function deleteRecordedProgram(id) {
 	
 	switch (request.method) {
 		case 'GET':
-			if (!hasRecordedFile(program)) return response.error(410);
+			if (!hasRecordedFile(program)) {
+				if (typeof noteMissingRecording === 'function') noteMissingRecording(program.id);
+				return response.error(410);
+			}
 
 			var fstat = fs.statSync(program.recorded);
 			

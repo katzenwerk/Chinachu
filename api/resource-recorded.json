@@ -29,6 +29,12 @@
     "types": ["json"]
   },
 
+  "/:id/ledger": {
+    "script": "recorded-program-ledger",
+    "methods": ["get", "delete"],
+    "types": ["json"]
+  },
+
   "/:id/analysis": {
     "script": "recorded-program-analysis",
     "methods": ["post"],

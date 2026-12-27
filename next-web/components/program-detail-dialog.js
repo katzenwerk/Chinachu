@@ -1,7 +1,7 @@
 import { applyResultWarningTooltip } from './storage-warning.js';
 import { createChannelLogo } from './channel-logo.js';
 import { openRuleEditorDialog, programRuleSeed } from './rule-editor-dialog.js';
-import { deleteRecordingFromDetail, isRecordedDeletionPending, subscribeRecordedDeletions } from '../services/recorded-delete-action.js';
+import { deleteRecordingFromDetail, isRecordedDeletionPending, removeProgramRecord, subscribeRecordedDeletions } from '../services/recorded-delete-action.js';
 import { loadProgramDetail, ProgramDetailError, stopRecordingProgram } from '../services/program-detail-client.js';
 import { playLibraryFile } from '../services/library-playback.js';
 import { buildMp4DetailModel, buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from '../services/program-detail-model.js';
@@ -82,7 +82,10 @@ function createDescription(model) {
   const section = document.createElement('section');
   section.className = 'program-modal-description';
   const values = [];
-  if (model.summary) values.push(['概要', model.summary]);
+  // The detail often opens with the summary itself; show that text once.
+  const compact = value => String(value || '').replace(/\s+/g, '');
+  const repeated = model.detail !== model.summary && compact(model.detail).startsWith(compact(model.summary));
+  if (model.summary && !repeated) values.push(['概要', model.summary]);
   if (model.detail && model.detail !== model.summary) values.push(['詳細', model.detail]);
   if (!values.length && model.seriesTitle) values.push(['シリーズ', [model.seriesTitle, model.episodeLabel].filter(Boolean).join('\n')]);
   if (values.length === 0) values.push(['番組情報', '番組情報はありません。']);
@@ -600,6 +603,13 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     return loaded;
   }
 
+  // Nothing is left to show once the record itself is gone.
+  async function closeAfterRecordRemoval() {
+    if (disposed) return;
+    close();
+    await onChanged?.();
+  }
+
   function syncDeleteButton() {
     const button = dialog.querySelector('[data-delete-recording]');
     if (!button) return;
@@ -761,6 +771,8 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     const status = header.querySelector('.program-modal-status');
     status.textContent = model.phase.label;
     status.dataset.state = model.phase.key;
+    // The badge beside the title already says the same.
+    if (model.channel.badge === model.phase.label) status.remove();
     const reason = header.querySelector('.program-modal-status-reason');
     reason.hidden = !model.phase.reason;
     reason.textContent = model.phase.reason?.label || '';
@@ -941,7 +953,20 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       remove.textContent = '削除';
       remove.addEventListener('click', () => {
         if (busy || disposed) return;
-        void deleteRecordingFromDetail({ title: model.title, recordedId: model.actions.deleteRecording.recordedId });
+        void deleteRecordingFromDetail({ title: model.title, recordedId: model.actions.deleteRecording.recordedId })
+          .then(result => result === true ? closeAfterRecordRemoval() : null);
+      });
+      danger.append(remove);
+    }
+    const recordItem = programActionItems({ model }).find(item => item.action === 'remove-record');
+    if (recordItem) {
+      const remove = document.createElement('button');
+      remove.className = 'button is-danger';
+      remove.type = 'button';
+      remove.textContent = recordItem.label.replace('…', '');
+      remove.addEventListener('click', async () => {
+        if (busy || disposed || !await removeProgramRecord(model.actions.removeRecord, model.title)) return;
+        await closeAfterRecordRemoval();
       });
       danger.append(remove);
     }

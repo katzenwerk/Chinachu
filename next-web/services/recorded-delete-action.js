@@ -1,4 +1,5 @@
 import { deleteRecordedProgram, loadProgramDetail, ProgramDetailError } from './program-detail-client.js';
+import { invalidateResources } from './api-client.js';
 import { buildProgramDetailModel } from './program-detail-model.js';
 
 const deleting = new Map();
@@ -63,6 +64,15 @@ async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
   try {
     if (resolve) operation.title = await resolve();
     if (abandoned()) return null;
+    if (!confirmed) {
+      // Without a file there is only the record to delete: ask about that, once.
+      const ledger = await requestLedger(`/api/recorded/${encodeURIComponent(id)}/ledger.json`).catch(() => null);
+      if (abandoned()) return null;
+      if (ledger?.file === 'absent' || ledger?.file === 'unknown') {
+        release();
+        return removeProgramRecord({ recordedId: id }, operation.title);
+      }
+    }
     if (!confirmed && !window.confirm(`${operation.title}\n\n録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。`)) {
       return null;
     }
@@ -76,6 +86,10 @@ async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
     result = await deleteRecordedProgram(id, operation.token);
   } catch (error) {
     if (operation.phase === 'checking' && abandoned()) return null;
+    if (error?.code === 'recorded-file-missing') {
+      release();
+      return removeProgramRecord({ recordedId: id }, operation.title);
+    }
     const failure = error?.details?.result;
     notifyResult(operation, error?.message || '録画ファイルを削除できませんでした。',
       failure?.fileDeleted ? 'warning' : 'error', failure?.fileDeleted === true);
@@ -89,6 +103,48 @@ async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
     if (error) notifyResult(operation, `削除後の容量表示を更新できませんでした。 ${error}`, 'warning');
   });
   return result;
+}
+
+async function requestLedger(url, method = 'GET', body = undefined) {
+  const response = await fetch(url, { method, body: body && JSON.stringify(body),
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, cache: 'no-store', credentials: 'same-origin' });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw new Error(result?.error?.message || `台帳から削除できませんでした (HTTP ${response.status})`);
+  return result;
+}
+
+const RECORD_REMOVAL_NOTES = {
+  absent: '録画ファイルが見つかりません。録画結果と履歴を削除しますか？\n\nファイルを移動しただけの場合は、削除したあとに「ファイル取り込み」で登録し直せます（関連ルールの情報は戻りません）。',
+  unknown: '保存先を確認できないため、録画ファイルが残っている可能性があります。録画結果と履歴を削除しますか？\n\nファイルは削除しません。残っていれば、保存先がつながったあとに「ファイル取り込み」で登録し直せます（関連ルールの情報は戻りません）。',
+  none: '残っている録画の履歴を台帳から削除しますか？\n\n録画ファイルがなければ、履歴は元に戻せません。',
+  mp4: 'このMP4をライブラリの台帳から削除しますか？\n\nファイルは削除しません。残っていれば「ファイル取り込み」で登録し直せます（手動で直したシリーズの指定は戻りません）。'
+};
+
+/**
+ * Removes only the records: a recording without its file, or an MP4's library entry.
+ * target is the model's actions.removeRecord. Resolves to true when removed.
+ */
+export async function removeProgramRecord({ recordedId = null, key = null, libraryId = null }, title) {
+  const id = String(libraryId ?? recordedId ?? '').trim();
+  if (!id || deleting.has(id)) return false;
+  const operation = { recordedId: id, title: title || id, phase: 'checking', token: null };
+  deleting.set(id, operation);
+  try {
+    const url = `/api/${libraryId ? 'library' : 'recorded'}/${encodeURIComponent(id)}/ledger.json`;
+    const target = key ? { key } : {};
+    const state = libraryId ? 'mp4' : (await requestLedger(`${url}?${new URLSearchParams(target)}`)).file;
+    if (state === 'present') throw new Error('録画ファイルが残っています。「削除」でファイルを削除してください。');
+    if (!window.confirm(`${operation.title}\n\n${RECORD_REMOVAL_NOTES[state]}`)) return false;
+    await requestLedger(url, 'DELETE', libraryId ? undefined : { ...target, file: state });
+    invalidateResources(['recorded']);
+    notifyResult(operation, state === 'mp4' || state === 'none' ? '台帳から削除しました。' : '録画結果と履歴を削除しました。', 'activity');
+    return true;
+  } catch (error) {
+    notifyResult(operation, String(error?.message || error), 'error');
+    return false;
+  } finally {
+    deleting.delete(id);
+  }
 }
 
 export function deleteRecordedFromContext({ key = null, recordedId, fullTitle, title }, { signal } = {}) {

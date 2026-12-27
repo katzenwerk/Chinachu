@@ -1543,6 +1543,16 @@ test('the file import registers TS as recordings and MP4 only in the library', {
   assert.deepEqual(after.map(row => row.path).sort(), [settled, writing].sort());
   assert.equal(f.read('recorded').length, 1);
 
+  // What is gone from the disk leaves the library; what moved keeps its entry.
+  const moved = path.join(dir, '架空の魔法作品 第2話.mp4');
+  fs.renameSync(writing, moved);
+  fs.rmSync(settled);
+  await operation.maintenance.request({ action: 'folder-import-start-all', kinds: ['mp4'] });
+  await until(() => status().phase === 'complete');
+  assert.deepEqual(store.readArray(path.join(f.root, 'data', 'library-mp4.json')).map(row => [row.id, row.path]),
+    [[after.find(row => row.path === writing).id, moved]]);
+  assert.equal(status().libraryRemoved, 1);
+
   for (const kinds of [[], ['mkv'], 'mp4', ['ts', 'mp4', 'ts']]) {
     assert.equal((await postImport({ action: 'start-all', kinds }, () => assert.fail('rejected input reaches Operator'))).status, 400);
   }

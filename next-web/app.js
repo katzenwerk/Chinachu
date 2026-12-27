@@ -80,7 +80,8 @@ function announceFolderImport(monitor) {
   // The same job finishing, or a new one that started and finished between two reads.
   const finished = previous?.id === task.id ? !previous.done : Number(task.startedAt) >= taskMonitorSince;
   if (!finished) return;
-  const counts = [['TS', task.registered], ['MP4', task.libraryRegistered], ['未登録', task.held]]
+  const counts = [['TS', task.registered], ['MP4', task.libraryRegistered], ['ファイルのないMP4の登録を削除', task.libraryRemoved],
+    ['未登録', task.held]]
     .filter(([, count]) => Number(count) > 0).map(([label, count]) => `${label} ${count}件`).join('・');
   const name = postprocessTypeName('folder-import');
   const heading = task.error ? `${name}で完了できなかったものがあります` : task.ended ? `${name}を終了しました` : `${name}が完了しました`;

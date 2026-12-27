@@ -186,7 +186,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     detailDialog = file.kind === 'ts'
       ? openProgramDetailDialog({ id: file.id, onChanged: refresh })
       : openProgramDetailDialog({ libraryFile: file, mp4Context: item || mp4Actions.prepare(file),
-        onMp4SeriesAction: mp4Actions.handle });
+        onMp4SeriesAction: mp4Actions.handle, onChanged: refresh });
   };
   const mp4Actions = createMp4SeriesActions({
     onChanged: refresh, refresh, onError: error => { feedback.textContent = error.message; }

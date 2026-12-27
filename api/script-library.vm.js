@@ -1,6 +1,11 @@
 (async function () {
 	'use strict';
 	try {
+		if (request.method === 'DELETE' && request.param && request.param.id && /\/ledger\.json$/.test(request.url.split('?')[0])) {
+			var removal = await libraryMedia.unregister(request.param.id);
+			response.head(200);
+			return response.end(JSON.stringify(Object.assign({ schemaVersion: 1 }, removal)));
+		}
 		if (request.method !== 'GET') return response.error(405);
 		if (request.type === 'mp4') {
 			if (typeof libraryMedia === 'undefined') throw Object.assign(new Error('ライブラリ再生を利用するにはWUIの再起動が必要です。'), { statusCode: 503 });

@@ -267,6 +267,16 @@ function publishOrganizerIndex(generation, identities) {
 		await send();
 	}).catch(error => util.log('WARNING: recorded organizer series IPC: ' + error.message));
 }
+// Keeps in the MP4 ledger what only the TS recordings tell about an MP4, while they are there.
+async function saveLibraryEvidence() {
+	try {
+		const evidence = new Map(JSON.parse(await seriesService.request('libraryEvidence')));
+		const saved = await require('./lib/library-mp4-import').saveTsEvidence(libraryMp4File, evidence);
+		if (saved) util.log('LIBRARY: saved TS information to ' + saved + ' MP4');
+	} catch (error) {
+		util.log('WARNING: library TS information: ' + error.message);
+	}
+}
 const seriesService = seriesServiceModule.createSeriesService({
 	useSyobocal: seriesUseSyobocal,
 	dramaSources: { bangumi: dramaSettings.bangumiEnabled, wikipedia: dramaSettings.wikipediaEnabled },
@@ -292,6 +302,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 		}
 		if (!changed) return;
 		ios.emit('notify-series', { generation });
+		setImmediate(saveLibraryEvidence);
 		if (seriesUseSyobocal) {
 			recordedFolderSeries = { generation, entries: identities };
 			publishOrganizerIndex(generation, identities);
@@ -390,6 +401,21 @@ const serviceControl = serviceControlModule.createServiceControl({
 	isShuttingDown: () => shutdownStarted,
 	log: util.log
 });
+// Playback or a download found no file. The absence is confirmed on a mounted
+// destination and saved to match.json, whose watcher updates the views.
+const missingRecordingChecks = new Set();
+function noteMissingRecording(id) {
+	id = String(id);
+	if (missingRecordingChecks.has(id)) return;
+	missingRecordingChecks.add(id);
+	(async () => {
+		const files = recordedMaintenanceFiles.createFiles(__dirname, config);
+		const result = await files.inspect(files.target(id), { saveMissing: true });
+		util.log('RECORDED FILE CHECK: #' + id + ' ' + result.state + (result.message ? ' (' + result.message + ')' : ''));
+	})().catch(error => util.log('RECORDED FILE CHECK: #' + id + ' ' + (error && error.message || error)))
+		.finally(() => missingRecordingChecks.delete(id));
+}
+
 const ledgerCleanerJobs = ledgerCleanerJobsModule.createLedgerCleanerJobs({ rootDir: __dirname });
 const recordedFolderJobs = require('./lib/recorded-folder-service').createService({
 	root: __dirname,
@@ -1313,9 +1339,11 @@ function httpServerMain(req, res, query) {
 				},
 				recordedThumbnail: recordedThumbnail,
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
+				noteMissingRecording: noteMissingRecording,
 				scheduleResponse: getScheduleResponse,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
-					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get },
+					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get,
+					unregister: id => require('./lib/library-mp4-import').unregisterMp4(__dirname, id) },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
 				librarySummary: () => libraryCatalog.summary(recorded || [], matchCache.getItems(), schedule || []),
 					matchDetailResolver: matchDetailResolver,
@@ -1325,6 +1353,8 @@ function httpServerMain(req, res, query) {
 				logHistory    : logHistory,
 				recordingHistoryCsv: recordingHistoryCsv,
 				ledgerCleaner : ledgerCleaner,
+				ledgerRecords: { inspect: target => ledgerCleaner.inspectRecord(__dirname, target),
+					remove: target => ledgerCleaner.removeRecord(__dirname, target) },
 					ledgerCleanerJobs: ledgerCleanerJobs,
 					recordedFolderJobs: recordedFolderJobs,
 					wuiConfigStore: wuiConfigStore,

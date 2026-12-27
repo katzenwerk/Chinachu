@@ -116,7 +116,7 @@ const ACTION_LABELS = {
   'series-view': 'シリーズを見る', 'series-change': 'シリーズ・話数を修正', 'series-link': 'シリーズに紐づけ',
   'series-episode': '話数を修正', 'series-remove': '手動指定を解除',
   'copy-title': 'タイトルをコピー', 'copy-path': 'ファイルパスをコピー', 'search-google': 'Google検索',
-  stop: '録画中止', delete: '削除…'
+  stop: '録画中止', delete: '削除…', 'remove-record': '台帳から削除…'
 };
 
 export function programActionLabel(action) {
@@ -169,5 +169,7 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
 
   if (actions.stopRecording) add('stop', 'danger', { disabled: actions.stopRecording.requested === true });
   if (actions.deleteRecording) add('delete', 'danger');
+  // A recording whose file is gone is simply deleted, like any other.
+  if (actions.removeRecord) add('remove-record', 'danger', actions.removeRecord.missing ? { label: programActionLabel('delete') } : {});
   return items;
 }

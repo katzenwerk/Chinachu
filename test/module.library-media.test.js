@@ -10,6 +10,7 @@ const { text } = require('node:stream/consumers');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
 const { findMp4, serveMp4, createMp4Thumbnails } = require('../lib/library-media');
+const { unregisterMp4 } = require('../lib/library-mp4-import');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-library-media-'));
@@ -61,13 +62,22 @@ test('library MP4 is served only for a registered file inside a recording destin
   await reject('../../etc/passwd', 400, 'invalid-id');
   await reject('mp4-00000000-0000-4000-8000-000000000009', 404, 'not-registered');
   await reject('mp4-00000000-0000-4000-8000-000000000002', 409, 'file-unavailable');
-  // A file put in place of the registered one is not served.
+  // The device number may change when a disk is mounted again; the file is still the registered one.
+  const ledger = path.join(f.root, 'data', 'library-mp4.json');
+  const saved = JSON.parse(fs.readFileSync(ledger, 'utf8'));
+  saved.find(row => row.id === f.id).fingerprint.dev += 1;
+  fs.writeFileSync(ledger, JSON.stringify(saved));
+  assert.equal((await findMp4(f.root, f.config, f.id)).size, found.size);
+  // The path identifies the file: one encoded again under the same name is served.
   const replacement = f.file + '.new';
   fs.writeFileSync(replacement, 'another');
   fs.renameSync(replacement, f.file);
-  await reject(f.id, 409, 'file-replaced');
+  assert.equal((await findMp4(f.root, f.config, f.id)).size, 7);
   fs.rmSync(f.file);
   await reject(f.id, 404, 'file-missing');
+  // The entry of a file that is gone can be taken out of the library.
+  await unregisterMp4(f.root, f.id);
+  await reject(f.id, 404, 'not-registered');
 });
 
 test('library MP4 thumbnails share generation and reuse the saved image', async t => {
@@ -176,4 +186,50 @@ test('MP4 registration preserves display metadata after removing the TS without 
   assert.equal(item.channel, '架空CS');
   assert.equal(item.duration, 1380);
   assert.equal(buildCatalog(root, [], [], [row], [], [channel]).files[0].hasLogoData, true);
+});
+
+test('an import brings the library in line with the disk', async t => {
+  const { extractMp4, registerMp4Batch, reconcileLibrary, readLibrary, thumbnailKey } = require('../lib/library-mp4-import');
+  const { root, config } = fixture(t);
+  fs.writeFileSync(path.join(root, 'data', 'library-mp4.json'), '[]');
+  const later = { now: Date.now() + 720000, probe: async () => 1380 };
+  const add = async (name, content) => {
+    const file = path.join(config.recordedDir, name);
+    if (content) fs.writeFileSync(file, content);
+    const { results } = await registerMp4Batch(root, [await extractMp4(root, file, null, later)]);
+    assert.ok(results[0].libraryId, results[0].reason);
+    return { file, id: results[0].libraryId };
+  };
+  const row = id => readLibrary(root).find(item => item.id === id);
+  const moved = await add('作品 #01.mp4', 'first');
+  const lost = await add('作品 #02.mp4', 'second!');
+  const offline = await add('作品 #03.mp4', 'third file');
+  const again = await add('作品 #04.mp4', 'fourth file');
+  // What a TS told about it, which cannot be read from the file again.
+  const ledger = path.join(root, 'data', 'library-mp4.json');
+  const rows = readLibrary(root);
+  Object.assign(rows.find(item => item.id === moved.id), { episodeProgram: { detail: '詳細' } });
+  rows.find(item => item.id === offline.id).disk = 'a-disk-put-away';
+  delete rows.find(item => item.id === again.id).disk;
+  fs.writeFileSync(ledger, JSON.stringify(rows));
+
+  const target = path.join(config.recordedDir, 'series', '作品 第1話.mp4');
+  fs.renameSync(moved.file, target);
+  fs.rmSync(lost.file);
+  fs.rmSync(offline.file);
+  fs.writeFileSync(again.file, 'encoded again');
+  assert.equal((await add(path.join('series', '作品 第1話.mp4'))).id, moved.id, 'a moved file keeps its entry');
+  assert.deepEqual([row(moved.id).path, row(moved.id).episodeProgram.detail], [target, '詳細']);
+
+  const thumbnails = path.join(root, 'data', 'library-thumbnails');
+  fs.mkdirSync(thumbnails);
+  const unused = path.join(thumbnails, thumbnailKey(row(lost.id)) + '.jpg');
+  const kept = path.join(thumbnails, thumbnailKey(row(moved.id)) + '.jpg');
+  for (const file of [unused, kept]) fs.writeFileSync(file, 'jpeg');
+  assert.deepEqual(await reconcileLibrary(root, { ...later, probe: async () => 1400 }), { removed: 1, updated: 1 });
+  assert.equal(row(lost.id), undefined);
+  assert.ok(row(offline.id), 'a file on a disk replaced by another one stays');
+  assert.equal(row(again.id).disk, row(moved.id).disk, 'the disk of an earlier entry is noted');
+  assert.equal(row(again.id).durationSeconds, 1400);
+  assert.deepEqual([fs.existsSync(unused), fs.existsSync(kept)], [false, true]);
 });

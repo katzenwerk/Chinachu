@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const { buildLibrary, libraryPage, UNCLASSIFIED } = require('../lib/library-view');
+const { buildLibrary, libraryPage, tsEvidence, episodeProgram, UNCLASSIFIED } = require('../lib/library-view');
 
 const recording = (recordedId, fields = {}) => ({ recordedId, current: true, deleted: false, fileMissing: null, start: 1000,
   channel: { name: '局A' }, recordedDurationSeconds: 1440, ...fields });
@@ -120,4 +120,33 @@ test('library API accepts only its own query fields', async () => {
   const detail = await call('/api/library/files.json', { kind: 'mp4', id: 'mp4-a' });
   assert.deepEqual(detail.requests, [['files', { kind: 'mp4', id: 'mp4-a' }]]);
   assert.equal((await call('/api/library/files.json', { path: '/recorded' })).status, 400);
+});
+
+test('an MP4 keeps what a TS told about it after the TS is gone', () => {
+  const rows = [
+    mp4('paired', '/lib/架空の魔法作品 #01 GR99[2026-10-07 2330].mp4', { title: '架空の魔法作品', episode: 1 }),
+    mp4('other-airing', '/lib/作品/空想の転生作品 #03.mp4', { title: '空想の転生作品', episode: 3 })
+  ];
+  const input = { mp4Rows: rows, resolve: program => resolutions[program.title] || { classification: 'no-candidate' },
+    getTitle: () => ({ title: '空想の転生作品' }) };
+  const recorded = [{ id: 'r1', detail: '第一話の詳細' }, { id: 'r3', detail: '第三話の詳細', description: '概要' }];
+  const withTs = buildLibrary({ ...input, recordedPaths: new Map([['r1', '/rec/架空の魔法作品 #01 GR99[2026-10-07 2330].ts']]),
+    series: [...series, { id: 'syobocal:9103', tid: 9103, title: '空想の転生作品', episodes: [
+      { key: 'confirmed:3', number: 3, label: '第3話', confirmed: true, recordings: [recording('r3')] }] }] });
+  const evidence = tsEvidence(withTs, rows, recorded);
+  assert.deepEqual(evidence.get('paired').placement, { tid: 9101, episode: 1 });
+  // A place read from the file name can be worked out again, so it is not saved.
+  assert.equal(evidence.get('other-airing').placement, undefined);
+  assert.equal(evidence.get('other-airing').episodeProgram.detail, '第三話の詳細');
+  for (const row of rows) Object.assign(row, evidence.get(row.id));
+  assert.equal(tsEvidence(withTs, rows, recorded).size, 0);
+
+  const place = works => Object.fromEntries([...works.values()].flatMap(work => [...work.episodes.values()].flatMap(entry =>
+    entry.files.filter(file => file.kind === 'mp4').map(file => [file.id, [work.tid, entry.number, file.linkSource,
+      episodeProgram(rows.find(row => row.id === file.id), work, entry)?.detail]]))));
+  assert.deepEqual(place(buildLibrary(input)), { paired: [9101, 1, 'saved', '第一話の詳細'],
+    'other-airing': [9103, 3, 'filename', '第三話の詳細'] });
+  // Moved to another episode by hand: the details of the old one no longer apply.
+  const moved = place(buildLibrary({ ...input, mp4Overrides: { paired: { seriesId: 'syobocal:9101', episode: 2 } } }));
+  assert.deepEqual(moved.paired, [9101, 2, 'manual', undefined]);
 });

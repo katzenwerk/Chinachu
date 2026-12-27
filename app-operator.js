@@ -5121,7 +5121,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	if (auto.current) run({ type: 'ts', id: auto.current.id, title: auto.current.title || recordedTitleForId(auto.current.id) });
 	if (autoThumbnail.current) run({ type: 'thumbnail', ...autoThumbnail.current });
 
-	const importStages = { scan: '候補収集', inspect: '番組特定', review: '重複判定', register: '台帳登録', approval: '登録の承認待ち' };
+	const importStages = { scan: '候補収集', inspect: '番組特定', review: '重複判定', register: '台帳登録', library: 'ライブラリの確認', approval: '登録の承認待ち' };
 	const importing = importStages[importTask?.phase];
 	const importHeld = importTask?.held || 0;
 	// Files an import left unregistered wait for nothing: nothing resumes them, so a finished
@@ -5262,7 +5262,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 			paused: importTask.paused, scanFailures: importTask.scanFailures, reasons: importTask.reasons,
 			startedAt: importTask.startedAt || null,
 			ended: importTask.ended === true, error: importTask.error || null, registered: importTask.registered || 0,
-			libraryRegistered: importTask.libraryRegistered || 0, held: importTask.held || 0 } : null,
+			libraryRegistered: importTask.libraryRegistered || 0, libraryRemoved: importTask.libraryRemoved || 0, held: importTask.held || 0 } : null,
 		importProbeRetry: followUp.canRetryProbes === true
 	};
 }

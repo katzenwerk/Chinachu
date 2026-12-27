@@ -52,7 +52,7 @@ async function checkRecordedDeletion() {
 		}
 	};
 	const source = fs.readFileSync(path.join(__dirname, '../next-web/services/recorded-delete-action.js'), 'utf8')
-		.replace(/^import .*;\n/gm, '').replace(/export function /g, 'function ');
+		.replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
 	vm.runInNewContext(source, state);
 	state.subscribeRecordedDeletionResults(result => results.push(result));
 	let pendingPhases;

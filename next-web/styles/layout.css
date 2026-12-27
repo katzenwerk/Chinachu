@@ -410,3 +410,10 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
   letter-spacing: .06em;
   line-height: 1;
 }
+
+/* 局ロゴ（64×36 を高さ 24px に縮小）と同じ大きさにする */
+.channel-logo.is-thumbnail.is-badge .channel-logo-fallback {
+  width: calc(24px * 16 / 9);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}

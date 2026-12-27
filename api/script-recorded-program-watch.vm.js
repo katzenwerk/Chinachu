@@ -109,7 +109,10 @@ function init() {
 
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);
 
-	if (!hasRecordedFile(program)) return response.error(410);
+	if (!hasRecordedFile(program)) {
+		if (typeof noteMissingRecording === 'function') noteMissingRecording(program.id);
+		return response.error(410);
+	}
 	if (request.method === 'HEAD' && !(request.type === 'mp4' && request.query.profile === 'compat')) {
 		return response.error(405);
 	}
