@@ -73,6 +73,8 @@ The web interface needs a browser from 2022 or later: Safari 15.4 or later (incl
 
 Playback in the browser (LoTSumi) also uses WebAssembly, WebGL2 and Web Audio, which these browsers provide. Where LoTSumi cannot play, for example with WebGL2 turned off by disabled hardware acceleration, in some virtual machines or over remote desktop, playback switches to the server transcode. TVs such as Fire TV use the transcode by default.
 
+On iOS / iPadOS 27 or later, LoTSumi may not play smoothly; use the server transcode. See [Known issues](#lotsumi-on-ios--ipados-27-or-later).
+
 ## Installation
 
 ```sh
@@ -258,6 +260,20 @@ To disable login authentication:
 ```sh
 ./chinachu auth disable-auth
 ```
+
+## Known issues
+
+### LoTSumi on iOS / iPadOS 27 or later
+
+On iPhones and iPads running version 27 or later, LoTSumi can stutter or freeze while the sound continues. **Set the playback method for iPhone and iPad to the server transcode** (設定 → 再生 → 再生方式).
+
+If the server has an Intel or AMD GPU, including one built into the CPU, try setting the conversion method (設定 → 再生 → 動画処理 → トランスコードの変換方式) to VA-API. It greatly reduces the CPU load and usually gives a better picture. Use この方式を試す on the same page to check that it works. A driver may need to be installed first; for 5th-generation Intel Core or later, `intel-media-va-driver-non-free` is recommended.
+
+Safari turns off its fast code execution (JIT) on pages opened over plain `http://`, even on a home network, and Chinachu is served over HTTP. WebKit describes this as [intended behaviour](https://bugs.webkit.org/show_bug.cgi?id=324968), and it applies to other iOS browsers that use the same engine. LoTSumi on its own, tested outside Chinachu, played normally over HTTPS on an iPhone 16 Plus with iOS 27.3.1.
+
+WebKit has since [restored part of the JIT](https://github.com/WebKit/WebKit/pull/83654) for these pages. It is not yet known which iOS version will include the change, or whether it will be enough, so we are waiting to see how it turns out.
+
+There are currently no plans to add HTTPS to Chinachu: each user would have to prepare a certificate and keep it renewed, which is a lot of trouble for home use.
 
 ## External data sources and licenses
 
