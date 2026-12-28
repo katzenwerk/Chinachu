@@ -188,6 +188,14 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     return filtered.filter(row => itemMatchesStorage(row.rule, storage, false));
   }
 
+  function applyRuleStorage(item, row) {
+    const display = buildReservationStorageDisplay(storageData, row.rule);
+    const tag = item.querySelector('.rule-storage-tag');
+    tag.hidden = display.tag === null;
+    tag.textContent = display.tag?.label || '';
+    applyStorageWarning(item.querySelector('.rule-storage-warning'), row.enabled ? display.notice : null);
+  }
+
   function renderRows() {
     if (!active) return;
     const storage = resolveStorageFilter(storageData, storageToken);
@@ -218,8 +226,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
         const reserves = item.querySelector('.rule-reserves');
         if (reserves.textContent !== `${row.reservationCount}件`) reserves.textContent = `${row.reservationCount}件`;
         reserves.classList.toggle('is-zero', row.reservationCount === 0);
-        applyStorageWarning(item.querySelector('.rule-storage-warning'), row.enabled
-          ? buildReservationStorageDisplay(storageData, row.rule).notice : null);
+        applyRuleStorage(item, row);
       });
       updateSelectionControls(listHost.querySelector('.rule-table'), filtered);
       updateHash();
@@ -256,8 +263,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
         const reserves = retained.querySelector('.rule-reserves');
         if (reserves.textContent !== `${row.reservationCount}件`) reserves.textContent = `${row.reservationCount}件`;
         reserves.classList.toggle('is-zero', row.reservationCount === 0);
-        applyStorageWarning(retained.querySelector('.rule-storage-warning'), row.enabled
-          ? buildReservationStorageDisplay(storageData, row.rule).notice : null);
+        applyRuleStorage(retained, row);
         desired.push(retained); return;
       }
       const item = document.createElement('div');
@@ -270,7 +276,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
         <label class="rule-select-cell"><input class="rule-select" type="checkbox"></label>
         <span class="rule-order"></span><a class="rule-count rule-reserves"></a>
         <a class="rule-count rule-recorded"></a><span class="rule-state"></span>
-        <span class="rule-main"><strong></strong><span class="rule-main-meta"><small></small><span class="rule-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span></span></span>
+        <span class="rule-main"><strong></strong><span class="rule-main-meta"><small></small><span class="rule-storage-tag reservation-list-tag is-storage" hidden></span><span class="rule-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span></span></span>
         <span class="rule-channels"></span>`;
       const mobileMenu = appendMobileContextButton(item);
       mobileMenu.textContent = row.summary;
@@ -290,9 +296,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
       item.querySelector('.rule-state').textContent = row.enabled ? '有効' : '無効';
       item.querySelector('.rule-state').classList.add(row.enabled ? 'is-enabled' : 'is-disabled');
       item.querySelector('.rule-main strong').textContent = row.summary;
-      applyStorageWarning(item.querySelector('.rule-storage-warning'), row.enabled
-        ? buildReservationStorageDisplay(storageData, row.rule).notice
-        : null);
+      applyRuleStorage(item, row);
       const categories = list(row.rule.categories).map(categoryLabel);
       item.querySelector('.rule-main small').textContent = [list(row.rule.types).join('・'), categories.join('・')].filter(Boolean).join(' / ') || '放送波・ジャンル指定なし';
       const channelHost = item.querySelector('.rule-channels');
@@ -640,9 +644,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     if (storageData === null) return;
     listHost.querySelectorAll('.rule-row').forEach(item => {
       const row = rowByElement.get(item);
-      applyStorageWarning(item.querySelector('.rule-storage-warning'), row.enabled
-        ? buildReservationStorageDisplay(storageData, row.rule).notice
-        : null);
+      applyRuleStorage(item, row);
     });
   });
   const unsubscribeReserves = subscribeReservationNotifications(() => { void refresh(true, true); });

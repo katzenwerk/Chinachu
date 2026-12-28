@@ -271,6 +271,7 @@
   .rule-main strong { display: none; }
   .rule-main-meta { order: 5; flex-wrap: wrap; white-space: normal; }
   .rule-main small { font-size: 12px; white-space: normal; }
+  .rule-main-meta .rule-storage-tag { font-size: 12px; }
   .rule-channels { order: 6; font-size: 0; }
   .rule-channels > * { display: none; }
   .rule-channels::before { content: attr(data-mobile-label); font-size: 12px; }

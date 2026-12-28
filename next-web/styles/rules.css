@@ -37,6 +37,8 @@ html:has(.rules-page) { min-width: 0; }
 .rule-main { display: grid; min-width: 0; gap: 2px; }
 .rule-main-meta { display: flex; align-items: baseline; min-width: 0; gap: 8px; white-space: nowrap; }
 .rule-main-meta small { flex: 0 1 auto; min-width: 0; }
+.rule-main-meta .rule-storage-tag { flex: 0 0 auto; min-height: 0; padding: 0 7px; font-size: 10px; }
+.rule-main-meta .rule-storage-tag[hidden] { display: none; }
 .rule-storage-warning { display: inline-flex; align-items: baseline; gap: 4px; flex: 0 0 auto; max-width: 100%; color: var(--warning); font-size: 10px; }
 .rule-storage-warning[hidden] { display: none; }
 .rule-storage-warning.is-strong { color: var(--danger); }
