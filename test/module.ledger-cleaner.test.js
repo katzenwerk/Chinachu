@@ -884,7 +884,7 @@ test('bulk series rename previews the whole library and applies only current eli
 	await assert.rejects(service.renameAll(), /登録済み/);
 });
 
-test('organizing makes a folder per work only where it is turned on, and leaves the file when it cannot', async function () {
+test('organizing makes a folder per work only when turned on, and leaves the file when it cannot', async function () {
 	const fixture = createFixture();
 	try {
 		const folders = require('../lib/recorded-folder-maintenance');
@@ -902,7 +902,7 @@ test('organizing makes a folder per work only where it is turned on, and leaves 
 		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings });
 		await run();
 		assert.deepStrictEqual(places(), { one: '', again: '', sequel: '', blocked: '', unknown: '' });
-		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, recordedDirCreateSeriesFolders: true });
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, recordedFolderCreateEnabled: true });
 		await run();
 		assert.deepStrictEqual(places(), { one: '架空の旅', again: '架空の旅', sequel: '架空の旅 第2期', blocked: '', unknown: '' });
 		assert.strictEqual(folders.pendingId(fixture.root), null);

@@ -2,7 +2,7 @@
 
 ## Recording
 
-- (BETA) Organizing recordings can now create a folder named after the series when none fits. Off by default; turn it on for each recording destination.
+- (BETA) Organizing recordings can now create a folder named after the series when none fits. Off by default.
 
 # Chinachu 0.10.7-thorn.55
 

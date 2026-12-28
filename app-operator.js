@@ -2506,7 +2506,7 @@ function completedRecordedPath(program) {
 			recorded, series: recordedSeriesIndex.get(String(program.id)) || null,
 			seriesByRecordedId: recordedSeriesIndex,
 			order: config.recordedFolderOrganizeOrder || 'filename',
-			createFolders: recordedFolderOrganizer.createsFolders(config, root)
+			createFolders: config.recordedFolderCreateEnabled === true
 		});
 		// When the folder cannot be made, the catch below leaves the recording where it is.
 		if (selection?.create) {

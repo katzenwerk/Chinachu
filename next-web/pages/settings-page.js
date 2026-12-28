@@ -49,8 +49,6 @@ const TABS = [
 ];
 
 const SERIES_TITLE_SETTING_LABEL = 'シリーズに紐付いた番組情報を表示';
-const CREATE_FOLDERS_LABEL = 'シリーズ名のフォルダを作成';
-const CREATE_FOLDERS_HELP = '振り分けで合うフォルダがないとき、シリーズ名のフォルダを作って移します。作品が確定した録画だけが対象です。作れないときは移しません。';
 const PLAYBACK_SETTING_LABEL = '再生方式';
 const PLAYBACK_RESUME_LABEL = '続きから再生';
 const PLAYBACK_ENGINE_DESCRIPTIONS = {
@@ -576,7 +574,7 @@ export function renderSettingsPage(container) {
     add.textContent = '追加録画先を追加';
     let rows = Array.isArray(draft.recordedDirs) ? draft.recordedDirs.map(item => ({
       original: cloneConfig(item || {}), id: item?.id || '', name: item?.name || '', path: item?.path || '',
-      protectRootFilesystem: item?.storage?.protectRootFilesystem === true, createSeriesFolders: item?.createSeriesFolders === true
+      protectRootFilesystem: item?.storage?.protectRootFilesystem === true
     })) : [];
     const error = document.createElement('p');
     error.className = 'settings-field-error';
@@ -646,26 +644,12 @@ export function renderSettingsPage(container) {
           legacy.className = 'settings-legacy-protection';
           protectionHelp.append(legacy);
         }
-        const folders = document.createElement('div');
-        folders.className = 'settings-recorded-dir-protection';
-        const foldersLabel = document.createElement('span');
-        foldersLabel.className = 'settings-field-title';
-        foldersLabel.textContent = CREATE_FOLDERS_LABEL;
-        const foldersSwitch = switchControl(CREATE_FOLDERS_LABEL, row.createSeriesFolders);
-        foldersSwitch.input.addEventListener('change', () => {
-          row.createSeriesFolders = foldersSwitch.input.checked;
-          commit();
-        });
-        folders.append(foldersLabel, foldersSwitch.wrap);
-        const foldersHelp = document.createElement('div');
-        foldersHelp.className = 'settings-recorded-dir-help settings-muted';
-        foldersHelp.textContent = CREATE_FOLDERS_HELP;
-        grid.append(protection, protectionHelp, folders, foldersHelp);
+        grid.append(protection, protectionHelp);
         item.append(head, grid);
         list.append(item);
       });
     };
-    add.addEventListener('click', () => { rows.push({ original: {}, id: '', name: '', path: '', protectRootFilesystem: false, createSeriesFolders: false }); draw(); });
+    add.addEventListener('click', () => { rows.push({ original: {}, id: '', name: '', path: '', protectRootFilesystem: false }); draw(); });
     draw();
     wrap.append(list, add, error);
     return wrap;
@@ -686,10 +670,11 @@ export function renderSettingsPage(container) {
     naming.body.append(format.wrap, seriesTitle.wrap, seriesFormat.wrap, prefix.wrap, replace.wrap);
 
     const organizing = card('録画フォルダ振り分け', '録画が終わったファイルを、録画先の中にあるフォルダへ移します。');
-    const organizeEnabled = bindBoolean('recordedFolderOrganizeEnabled', '録画終了後に自動振り分け', '録画先のすぐ下にあるフォルダへ移します。別の録画先へは移しません。合うフォルダがないときに作るかどうかは、「ストレージ」で録画先ごとに選べます。');
+    const organizeEnabled = bindBoolean('recordedFolderOrganizeEnabled', '録画終了後に自動振り分け', '録画先のすぐ下にあるフォルダへ移します。別の録画先へは移しません。');
     const organizeOrder = bindValueField('recordedFolderOrganizeOrder', 'どのフォルダへ入れるかを決める手がかりの順番です。手動で振り分けるときにも使います。');
     if (draft.recordedFolderOrganizeOrder === undefined) organizeOrder.input.value = 'filename';
-    organizing.body.append(organizeEnabled.wrap, organizeOrder.wrap);
+    const createFolders = bindBoolean('recordedFolderCreateEnabled', 'シリーズ名のフォルダを作成（BETA）', '合うフォルダがないとき、シリーズ名のフォルダを作って移します。作品が確定した録画だけが対象で、作れないときは移しません。手動で振り分けるときにも使います。');
+    organizing.body.append(organizeEnabled.wrap, createFolders.wrap, organizeOrder.wrap);
 
     const drop = card('DROP検出・保存TS解析', '録画した映像に欠け（DROP）がないかを調べる方法を設定します。自動解析の一時停止・再開は、押すとすぐに反映されます。');
     const dropMode = bindValueField('dropDetectionMode', '録画の映像が欠けていないかを調べる方法です。');
@@ -794,8 +779,7 @@ export function renderSettingsPage(container) {
       legacy.textContent = 'マウント先の確認による保護も設定されています。この保護はスイッチをOFFにしても引き続き動作します。';
       rootProtection.control.append(legacy);
     }
-    destination.body.append(defaultDir.wrap, rootProtection.wrap,
-      bindBoolean('recordedDirCreateSeriesFolders', CREATE_FOLDERS_LABEL, CREATE_FOLDERS_HELP).wrap);
+    destination.body.append(defaultDir.wrap, rootProtection.wrap);
     const dirs = fieldShell('追加録画先', null, 'ルールごとに選べる録画先を追加します。', { wide: true });
     dirs.control.append(createRecordedDirsEditor());
     destination.body.append(dirs.wrap);
