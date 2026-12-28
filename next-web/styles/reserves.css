@@ -4,7 +4,7 @@ html:has(.reserves-page) { min-width: 0; }
 .reserves-toolbar { display: grid; grid-template-columns: minmax(280px,1fr) 38px 240px 132px; align-items: end; gap: var(--space-3); }
 .header-page-actions .reserves-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--header-control-gap); width: 100%; min-width: 0; }
 .header-page-actions .reserves-search { flex: 0 1 var(--header-search-width); width: var(--header-search-width); min-width: 120px; max-width: var(--header-search-width); }
-.header-page-actions .reserves-search input,.header-page-actions .reserves-filter-control,.header-page-actions .reserves-date-jump-button { border-color: rgba(255,255,255,.48); background: #fff; color: var(--brand-ink); }
+.header-page-actions .reserves-search input,.header-page-actions .reserves-filter-control,.header-page-actions .reserves-date-jump-button { border-color: rgba(255,255,255,.48); background: #fff; color: var(--header-field-ink); }
 .header-page-actions .reserves-target-filter { order: 2; flex: 0 1 150px; width: 150px; min-width: 108px; margin-left: auto; align-self: center; }
 /* Desktop toolbar: count + calendar on the left, target filter + search on the right. */
 .header-page-actions .reserves-header-toolbar.reserves-toolbar > .reserves-count { margin-right: 0; }
@@ -100,7 +100,7 @@ html:has(.reserves-page) { min-width: 0; }
 .recorded-view-switch button:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .recorded-view-switch button:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .recorded-view-switch button[aria-pressed="true"] { z-index: 1; border-color: var(--brand); background: var(--brand-soft); color: var(--brand-text); }
-:root[data-theme="dark"] .recorded-view-switch button[aria-pressed="true"] { color: var(--focus); }
+:root[data-theme="dark"] .mobile-page-toolbar .recorded-view-switch button[aria-pressed="true"] { color: var(--focus); }
 .recorded-view-switch .icon { width: 17px; height: 17px; }
 .reserves-target-filter { width: 240px; align-self: end; }
 .recorded-results-filter { flex: 0 0 auto; width: auto; min-width: 108px; align-self: end; color: var(--muted); font-size: 11px; }
@@ -109,7 +109,7 @@ html:has(.reserves-page) { min-width: 0; }
 .reserves-filter-control strong { min-width: 0; overflow: hidden; color: var(--text); font-size: 12px; font-weight: var(--font-body-weight); text-overflow: ellipsis; white-space: nowrap; }
 /* Align the reserves header filter label and value on the same text baseline. */
 .header-page-actions .reserves-target-filter .reserves-filter-control { justify-content: flex-start; gap: 5px; line-height: 1.25; }
-.header-page-actions .reserves-target-filter .reserves-filter-control strong { font-size: inherit; line-height: inherit; }
+.header-page-actions .reserves-target-filter .reserves-filter-control strong { color: inherit; font-size: inherit; line-height: inherit; }
 .header-page-actions .reserves-target-filter .reserves-filter-control::after { margin-left: auto; }
 .recorded-results-filter .reserves-filter-control,.recorded-results-filter .reserves-filter-control span { white-space: nowrap; }
 .reserves-target-menu,.recorded-results-filter-menu { right: 0; left: 0; display: grid; padding: 5px; }
@@ -134,10 +134,13 @@ html:has(.reserves-page) { min-width: 0; }
 .recorded-header-toolbar .reserves-search input { height: 34px; }
 .header-heading > .recorded-view-switch { grid-template-columns: repeat(2,34px); flex: 0 0 auto; gap: 0; align-self: center; }
 .header-heading > .recorded-view-switch button { width: 34px; height: 34px; border-color: color-mix(in srgb,var(--header-ink) 65%,transparent); }
-.recorded-header-toolbar .recorded-results-filter { min-width: 104px; align-self: center; color: var(--brand-ink); }
+/* On the header band, choices look like the tabs there: the chosen one white, the others see-through. */
+.app-header .recorded-view-switch button { background: color-mix(in srgb,var(--header-ink) 12%,transparent); color: var(--header-ink); }
+.app-header .recorded-view-switch button[aria-pressed="true"] { border-color: #fff; background: #fff; color: var(--header-field-ink); }
+.recorded-header-toolbar .recorded-results-filter { min-width: 104px; align-self: center; color: var(--header-field-ink); }
 .recorded-header-toolbar .reserves-filter-control { height: 34px; }
 .recorded-header-toolbar .reserves-filter-control strong { color: inherit; }
-.recorded-header-toolbar :is(.recorded-results-cleaner,.recorded-results-organize,.recorded-results-ts-import) { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; align-self: center; height: var(--header-control-height); min-height: var(--header-control-height); padding: 0 10px; border: 1px solid rgba(255,255,255,.72); border-radius: var(--radius-sm); background: rgba(255,255,255,.95); color: var(--brand-strong); font: inherit; font-size: var(--header-control-font-size); font-weight: var(--font-body-weight); line-height: 1.2; white-space: nowrap; }
+.recorded-header-toolbar :is(.recorded-results-cleaner,.recorded-results-organize,.recorded-results-ts-import) { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; align-self: center; height: var(--header-control-height); min-height: var(--header-control-height); padding: 0 10px; border: 1px solid rgba(255,255,255,.72); border-radius: var(--radius-sm); background: rgba(255,255,255,.95); color: var(--header-field-ink); font: inherit; font-size: var(--header-control-font-size); font-weight: var(--font-body-weight); line-height: 1.2; white-space: nowrap; }
 .recorded-header-toolbar :is(.recorded-results-cleaner,.recorded-results-organize,.recorded-results-ts-import):hover { border-color: #fff; background: #fff; color: var(--header-hover-ink); }
 .recorded-header-toolbar .reserves-count { flex: 0 0 auto; align-self: center; justify-content: flex-end; width: auto; min-width: 0; min-height: var(--header-control-height); font-size: var(--header-count-font-size); }
 .recorded-header-toolbar .recorded-results-filter.is-warning-only .reserves-filter-control { border-color: #dfb75c; background: #fff3cf; color: #8a5800; }
@@ -148,7 +151,7 @@ html:has(.reserves-page) { min-width: 0; }
 .recorded-results-view > .reserves-rule-filter { margin: 0; }
 
 @media (max-width:1300px) {
-  .recorded-header-controls > summary { display: flex; align-items: center; min-height: 34px; padding: 0 10px; border: 1px solid rgba(255,255,255,.74); border-radius: var(--radius-sm); background: rgba(255,255,255,.94); color: var(--brand-strong); font-size: 12px; cursor: pointer; list-style: none; white-space: nowrap; }
+  .recorded-header-controls > summary { display: flex; align-items: center; min-height: 34px; padding: 0 10px; border: 1px solid rgba(255,255,255,.74); border-radius: var(--radius-sm); background: rgba(255,255,255,.94); color: var(--header-field-ink); font-size: 12px; cursor: pointer; list-style: none; white-space: nowrap; }
   .recorded-header-controls > summary::-webkit-details-marker { display: none; }
   .recorded-header-controls[open] > summary { border-color: #fff; background: #fff; }
   .recorded-header-content { position: absolute; top: calc(100% + 8px); right: 0; z-index: 100; width: min(342px,calc(var(--wui-viewport-width) - 28px)); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); color: var(--text); }

@@ -345,10 +345,9 @@ function reservationStorageNotice(storage, thresholds, unresolved) {
   if (issue.state.key === 'safety-error') {
     label = '録画先：録画禁止';
   } else if (issue.state.key === 'warning') {
-    label = '録画先：警告';
-    message = issue.state.stale
-      ? '空き容量が警告閾値を下回っている可能性があります。'
-      : '録画先の空き容量が少なくなっています。';
+    label = '録画先：容量警告';
+    message = issue.state.observedPhase === 'soon' ? issue.message
+      : `空き容量が警告の設定値（${formatThreshold(thresholds.warningMB)}）を下回っています。`;
   } else if (issue.state.key === 'low') {
     label = '録画先：容量不足';
     message = issue.state.stale
@@ -359,22 +358,19 @@ function reservationStorageNotice(storage, thresholds, unresolved) {
           ? '録画先が容量不足のため、新規録画の開始を停止中です。'
           : '録画先が容量不足のため、録画停止・開始抑止の対象です。');
   }
-  const tooltip = issue.state.key === 'warning' ? [
-    '録画先の空き容量警告',
+  // The two kinds of warning, below the set value or short by the forecast, each say why.
+  const capacity = ['warning', 'low'].includes(issue.state.key);
+  const tooltip = capacity ? [
     `録画先：${issue.name}`,
-    `空き容量：${formatCapacity(storage.available, storage.total)} / 警告閾値：${formatThreshold(thresholds.warningMB)}`,
-    `確認日時：${formatCheckedAt(storage.capacityCheckedAt, {
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-    })}`
+    message,
+    ...forecastLines(storage).filter(line => line !== message),
+    `空き容量：${formatCapacity(storage.available, storage.total)}（確認：${issue.checkedAgo}）`
   ] : [
     `状態：${issue.state.label}`,
     `最終確認：${issue.checkedAgo}`,
     message
   ];
-  if (issue.state.stale) {
-    tooltip.push('※ 空き容量は前回の録画時、または手動更新時の参考値です。');
-  }
+  if (capacity && issue.state.stale) tooltip.push('※ 録画が始まるか、ストレージ画面で更新すると新しくなります。');
   return {
     strong: issue.priority >= 3,
     label,
@@ -385,13 +381,13 @@ function reservationStorageNotice(storage, thresholds, unresolved) {
 
 export function buildReservationStorageDisplay(storageData, reservation) {
   if (!storageData || !Array.isArray(storageData.storages)) {
-    return { tag: null, notice: null };
+    return { name: null, tag: null, notice: null };
   }
   const resolved = resolveReservationStorage(storageData, reservation);
+  const name = resolved.storage === null ? null : String(resolved.storage.name || resolved.storage.id || 'Default');
   return {
-    tag: storageData.storages.length > 1 && resolved.storage !== null
-      ? { key: 'storage', label: String(resolved.storage.name || resolved.storage.id || 'Default') }
-      : null,
+    name,
+    tag: storageData.storages.length > 1 && name !== null ? { key: 'storage', label: name } : null,
     notice: reservationStorageNotice(resolved.storage, storageData.thresholds || {}, resolved.unresolved)
   };
 }

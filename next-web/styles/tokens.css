@@ -171,7 +171,6 @@
   /* Ink on the base colour (header, primary buttons) and on the active nav item; two-colour themes override these. */
   --header-ink: #fff;
   --nav-ink: #fff;
-  --brand-ink: var(--text);
   --header-hover-ink: var(--base);
   --header-field-ink: var(--base);
   --header-search-ink: var(--base);
@@ -325,7 +324,6 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 :root[data-palette-style="duo"] {
   --brand-text: color-mix(in srgb,var(--accent) 40%,var(--text));
   --link-color: var(--brand-text);
-  --brand-ink: var(--duo-ink-dark);
   --header-hover-ink: var(--duo-ink-dark);
   --header-field-ink: var(--duo-ink-dark);
   --header-search-ink: var(--duo-ink-dark);

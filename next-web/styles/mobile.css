@@ -33,7 +33,7 @@
   .app-header:has(.header-program-search:not([hidden])) .mobile-header-actions { margin-right: -8px; }
   .mobile-page-action { position: relative; }
   .mobile-page-action.is-active,.mobile-page-action[aria-expanded="true"] { background: color-mix(in srgb,var(--header-ink) 24%,transparent); }
-  .mobile-action-date { position: absolute; right: 2px; bottom: 1px; min-width: 25px; padding: 0 2px; border-radius: 5px; background: #fff; color: var(--brand-strong); font-size: 9px; font-weight: 700; line-height: 13px; }
+  .mobile-action-date { position: absolute; right: 2px; bottom: 1px; min-width: 25px; padding: 0 2px; border-radius: 5px; background: #fff; color: var(--header-field-ink); font-size: 9px; font-weight: 700; line-height: 13px; }
   .app-shell,.app-shell[data-sidebar="compact"] { display: block; min-width: 0; }
   .page-scroll { scrollbar-gutter: auto; }
   .main-content,html:has(.guide-page) .main-content { width: 100%; max-width: none; padding: 12px max(12px,env(safe-area-inset-right)) 20px max(12px,env(safe-area-inset-left)); }
@@ -262,6 +262,8 @@
   .rule-row .rule-select-cell { flex: 0 0 32px; width: 32px; height: 28px; }
   .rule-order { order: 1; font-size: 13px; }
   .rule-state { order: 2; font-size: 12px; }
+  .rule-storage { order: 2; align-self: center; }
+  .rule-storage-tag { font-size: 12px; }
   .rule-count { display: inline-flex; min-height: 28px; align-items: center; gap: 3px; font-size: 12px; }
   .rule-reserves { order: 3; }
   .rule-reserves::before { content: '予約'; }
@@ -271,7 +273,6 @@
   .rule-main strong { display: none; }
   .rule-main-meta { order: 5; flex-wrap: wrap; white-space: normal; }
   .rule-main small { font-size: 12px; white-space: normal; }
-  .rule-main-meta .rule-storage-tag { font-size: 12px; }
   .rule-channels { order: 6; font-size: 0; }
   .rule-channels > * { display: none; }
   .rule-channels::before { content: attr(data-mobile-label); font-size: 12px; }

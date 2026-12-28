@@ -91,7 +91,7 @@ html:has(#app > .app-shell) { overflow: hidden; }
 .header-task-state { color: var(--muted); text-align: right; }
 .header-task-current { color: var(--muted); }
 .header-task-empty { color: var(--muted); }
-.header-task-link { color: var(--brand-strong); text-decoration: underline; justify-self: start; }
+.header-task-link { color: var(--link-color); text-decoration: underline; justify-self: start; }
 @keyframes header-task-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .header-task-icon.is-running .header-band-dot { animation: none; } }
 .header-auto-ts > summary:hover,.header-auto-ts[open] > summary { background: color-mix(in srgb,var(--header-ink) 16%,transparent); }
@@ -353,8 +353,8 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
 
 .result-warning-label:focus .storage-warning-tip { opacity: 1; transform: translateY(0); }
 .result-warning-label:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.result-warning-label > .storage-warning-tip[popover] { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(340px,calc(var(--wui-viewport-width) - 24px)); max-height: calc(var(--wui-viewport-dynamic-height) - 24px); overflow: auto; transform: none; white-space: pre-line; overflow-wrap: anywhere; }
-.result-warning-label > .storage-warning-tip:popover-open { opacity: 1; }
+:is(.result-warning-label,.storage-warning) > .storage-warning-tip[popover] { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(340px,calc(var(--wui-viewport-width) - 24px)); max-height: calc(var(--wui-viewport-dynamic-height) - 24px); overflow: auto; transform: none; white-space: pre-line; overflow-wrap: anywhere; }
+:is(.result-warning-label,.storage-warning) > .storage-warning-tip:popover-open { opacity: 1; }
 .series-identification-trigger > .storage-warning-tip { text-align: start; }
 
 /* Compact theme picker; the existing shell and program rows retain their sizing. */

@@ -2,6 +2,8 @@
 .conflicts-page > [hidden],.conflicts-content:empty { display: none; }
 .conflicts-mode-tabs { display: flex; gap: 4px; }
 .conflicts-mode-tabs [aria-selected="true"] { background: var(--brand-soft); color: var(--brand-text); }
+.app-header .conflicts-mode-tabs .button { border-color: color-mix(in srgb,var(--header-ink) 65%,transparent); background: color-mix(in srgb,var(--header-ink) 12%,transparent); color: var(--header-ink); }
+.app-header .conflicts-mode-tabs .button[aria-selected="true"] { border-color: #fff; background: #fff; color: var(--header-field-ink); }
 .conflicts-mode-notice { margin: 0; color: var(--text); font-size: 12px; line-height: 1.6; }
 .conflicts-mode-notice:empty { display: none; }
 .conflicts-count { color: var(--danger); font-size: 13px; }

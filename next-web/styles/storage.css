@@ -98,4 +98,6 @@
   .storage-grid .storage-links :is(a,button) { min-height: 24px; padding: 2px 8px; }
 }
 .storage-header-actions { display: flex; gap: 8px; }
+.app-header .storage-header-actions .button { border-color: rgba(255,255,255,.72); background: rgba(255,255,255,.95); color: var(--header-field-ink); }
+.app-header .storage-header-actions .button:hover { border-color: #fff; background: #fff; color: var(--header-hover-ink); }
 .storage-links [data-storage-import] { margin-left: auto; }

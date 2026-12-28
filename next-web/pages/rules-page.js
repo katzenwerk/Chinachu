@@ -2,7 +2,7 @@ import { createChannelLogo } from '../components/channel-logo.js';
 import { headerCompactMedia as createHeaderCompactMedia, appendMobileContextButton, MOBILE_QUERY } from '../components/mobile-layout.js';
 import { openRuleEditorDialog } from '../components/rule-editor-dialog.js';
 import { createRulesContextMenu } from '../components/rules-context-menu.js';
-import { applyStorageWarning } from '../components/storage-warning.js';
+import { applyResultWarningTooltip } from '../components/storage-warning.js';
 import { buildReservationStorageDisplay, itemMatchesStorage, resolveStorageFilter } from '../services/storage-model.js';
 import { retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { subscribeReservationNotifications } from '../services/realtime-client.js';
@@ -190,10 +190,26 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
 
   function applyRuleStorage(item, row) {
     const display = buildReservationStorageDisplay(storageData, row.rule);
-    const tag = item.querySelector('.rule-storage-tag');
-    tag.hidden = display.tag === null;
-    tag.textContent = display.tag?.label || '';
-    applyStorageWarning(item.querySelector('.rule-storage-warning'), row.enabled ? display.notice : null);
+    const notice = row.enabled ? display.notice : null;
+    const cell = item.querySelector('.rule-storage');
+    // Rebuild only on a change, so that a refresh does not close an open explanation.
+    const key = JSON.stringify([display.name, notice]);
+    if (cell.dataset.key === key) return;
+    cell.dataset.key = key;
+    cell.replaceChildren();
+    item.querySelector('.rule-storage-warning')?.remove();
+    const add = (host, className, text, label) => {
+      const element = document.createElement('span');
+      element.className = className;
+      element.textContent = `${notice ? '⚠ ' : ''}${text}`;
+      if (notice) {
+        element.classList.toggle('is-strong', notice.strong);
+        applyResultWarningTooltip(element, '')(notice.tooltip, label);
+      } else element.title = text;
+      host.append(element);
+    };
+    if (display.name !== null) add(cell, 'rule-storage-tag reservation-list-tag is-storage', display.name, `${display.name}。${notice?.label}`);
+    if (notice) add(item.querySelector('.rule-main-meta'), 'rule-storage-warning', notice.label, notice.label);
   }
 
   function renderRows() {
@@ -245,7 +261,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     const table = currentTable || document.createElement('div');
     table.className = 'rule-table';
     if (!currentTable) {
-      table.innerHTML = '<div class="rule-table-head"><label class="rule-select-cell"><input class="rule-select-all" type="checkbox" aria-label="表示中のルールをすべて選択"></label><span>#</span><span>予約</span><span>録画実績</span><span>状態</span><span>条件</span><span>対象局</span></div>';
+      table.innerHTML = '<div class="rule-table-head"><label class="rule-select-cell"><input class="rule-select-all" type="checkbox" aria-label="表示中のルールをすべて選択"></label><span>#</span><span>予約</span><span>録画実績</span><span>状態</span><span class="rule-storage">録画先</span><span>条件</span><span>対象局</span></div>';
       const selectAll = table.querySelector('.rule-select-all');
       selectAll.addEventListener('change', () => {
         const selectable = currentFilteredRows();
@@ -276,7 +292,8 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
         <label class="rule-select-cell"><input class="rule-select" type="checkbox"></label>
         <span class="rule-order"></span><a class="rule-count rule-reserves"></a>
         <a class="rule-count rule-recorded"></a><span class="rule-state"></span>
-        <span class="rule-main"><strong></strong><span class="rule-main-meta"><small></small><span class="rule-storage-tag reservation-list-tag is-storage" hidden></span><span class="rule-storage-warning storage-warning" hidden><span aria-hidden="true">⚠</span><span class="storage-warning-text"></span><span class="storage-warning-tip" role="tooltip"></span></span></span></span>
+        <span class="rule-storage"></span>
+        <span class="rule-main"><strong></strong><span class="rule-main-meta"><small></small></span></span>
         <span class="rule-channels"></span>`;
       const mobileMenu = appendMobileContextButton(item);
       mobileMenu.textContent = row.summary;

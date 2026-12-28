@@ -6,7 +6,7 @@
 .library-crumbs a { color: var(--link-color); }
 .library-crumbs [aria-current] { color: var(--text); font-weight: var(--font-title-weight); }
 .library-crumb-divider { user-select: none; }
-.header-page-actions .library-header-toolbar .series-tabs a[aria-current] { background: #fff; color: var(--brand-strong); font-weight: var(--font-title-weight); }
+.header-page-actions .library-header-toolbar .series-tabs a[aria-current] { background: #fff; color: var(--header-field-ink); font-weight: var(--font-title-weight); }
 .mobile-page-toolbar .library-header-toolbar .series-tabs a[aria-current] { background: var(--panel); color: var(--text); font-weight: var(--font-title-weight); }
 /* The library borrows the series header parts but not its folding panel: keep them on one line
    in the header and let the search box give way. */

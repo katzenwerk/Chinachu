@@ -12,7 +12,7 @@
 /* Home headings show titles only; status and errors remain in panel bodies. */
 .home-header-settings { position: relative; flex: 0 0 auto; color: var(--header-ink); }
 .header-page-actions > .home-header-settings { margin-right: auto; }
-.home-header-settings > summary { display: flex; align-items: center; box-sizing: border-box; height: var(--header-control-height,34px); padding: 0 12px; border: 1px solid rgba(255,255,255,.78); border-radius: 8px; background: rgba(255,255,255,.94); color: var(--brand-strong); cursor: pointer; font-size: var(--header-control-font-size,13px); list-style: none; white-space: nowrap; }
+.home-header-settings > summary { display: flex; align-items: center; box-sizing: border-box; height: var(--header-control-height,34px); padding: 0 12px; border: 1px solid rgba(255,255,255,.78); border-radius: 8px; background: rgba(255,255,255,.94); color: var(--header-field-ink); cursor: pointer; font-size: var(--header-control-font-size,13px); list-style: none; white-space: nowrap; }
 .home-header-settings > summary::-webkit-details-marker { display: none; }
 .home-header-settings > summary:hover { background: #fff; }
 .home-header-settings > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

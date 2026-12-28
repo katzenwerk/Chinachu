@@ -11,7 +11,7 @@
   width: max-content;
   padding-inline: 6px;
 }
-.guide-header-toolbar .button,.guide-header-toolbar .guide-display-settings > summary { min-height: var(--header-control-height); border-color: rgba(255,255,255,.78); background: rgba(255,255,255,.94); color: var(--brand-strong); }
+.guide-header-toolbar .button,.guide-header-toolbar .guide-display-settings > summary { min-height: var(--header-control-height); border-color: rgba(255,255,255,.78); background: rgba(255,255,255,.94); color: var(--header-field-ink); }
 .guide-header-toolbar .button:hover,.guide-header-toolbar .guide-display-settings > summary:hover { border-color: #fff; background: #fff; color: var(--header-hover-ink); }
 .guide-header-toolbar .button:focus-visible,.guide-header-toolbar .guide-display-settings > summary:focus-visible { outline-color: var(--header-focus); }
 .guide-header-toolbar .button:disabled { border-color: color-mix(in srgb,var(--header-ink) 20%,transparent); background: color-mix(in srgb,var(--header-ink) 16%,transparent); color: color-mix(in srgb,var(--header-ink) 58%,transparent); cursor: not-allowed; opacity: 1; }
@@ -24,6 +24,7 @@
 .guide-display-settings { position: relative; margin-left: auto; }
 .guide-display-settings > summary { min-height: 34px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; list-style: none; }
 .guide-display-settings[open] > summary { border-color: color-mix(in srgb,var(--header-ink) 80%,transparent); background: color-mix(in srgb,var(--header-ink) 14%,transparent); }
+.header-page-actions .guide-display-settings[open] > summary { background: color-mix(in srgb,var(--header-ink) 14%,transparent); color: var(--header-ink); }
 .guide-display-settings > div { position: absolute; top: calc(100% + 7px); right: 0; z-index: 90; display: grid; gap: 12px; width: min(430px,calc(var(--wui-viewport-width) - 28px)); padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); color: var(--text); white-space: normal; }
 .guide-display-settings label { display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; }
 .guide-display-settings input[type="range"] { grid-column: 1 / -1; width: 100%; }
