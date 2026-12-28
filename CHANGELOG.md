@@ -24,6 +24,7 @@
 
 - `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
 - `./chinachu upgrade` now stops and says why when it cannot read the recordings or reservations. Skipped reservations are no longer shown as the next recording.
+- The WUI and the Operator use less memory.
 
 # Chinachu 0.10.7-thorn.55
 

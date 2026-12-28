@@ -120,7 +120,7 @@ function createFixture(options) {
 		async cleanup() {
 			const worker = preflight.worker;
 			preflight.stop();
-			if (worker) await worker.terminate();
+			if (worker && worker.exitCode === null && worker.signalCode === null) await new Promise(resolve => worker.once('exit', resolve));
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
 	};
@@ -240,7 +240,7 @@ describe('Operator scheduler preflight', function() {
 				const checking = local.preflight.check();
 				assert.strictEqual(local.preflight.check(), checking);
 				await fetching;
-				assert.ok(local.preflight.worker, 'The actual check must execute in a Worker');
+				assert.ok(local.preflight.worker, 'The actual check must execute in its own process');
 				writeJson(local.paths.rules, [ { types: [ 'BS' ] } ]);
 				release();
 				const changedWhileChecking = await checking;
@@ -255,6 +255,9 @@ describe('Operator scheduler preflight', function() {
 				const recordedOnly = await local.preflight.check();
 				assert.strictEqual(recordedOnly.dirty, false);
 				assert.ok(recordedOnly.advisory.includes('recorded'));
+				// A valid schedule is not read again until it changes; an invalid one always is.
+				fs.writeFileSync(local.paths.schedule, '{broken');
+				for (let i = 0; i < 2; i++) assert.ok((await local.preflight.check()).reasons.includes('schedule'));
 			} finally {
 				await local.cleanup();
 			}
@@ -299,7 +302,7 @@ describe('Operator scheduler preflight', function() {
 				if (testCase.changedRules) writeJson(fixture.paths.rules, [{ types: ['BS'] }]);
 				if (testCase.workerFailure) {
 					fixture.preflight.fetchJobs = async () => {
-						await fixture.preflight.worker.terminate();
+						fixture.preflight.worker.kill('SIGKILL');
 						return jobsFixture();
 					};
 				}
