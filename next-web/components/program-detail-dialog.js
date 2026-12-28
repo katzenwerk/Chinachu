@@ -223,6 +223,7 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
   if (model.recordingInfo) {
     addFact(facts, '予定時間', model.recordingInfo.plannedDuration);
     addFact(facts, '録画時間', model.recordingInfo.actualDuration);
+    addFact(facts, '録画先', model.recordingInfo.storage);
     addPath(model.recordingInfo.path);
     addFact(facts, '関連ルール', model.relatedRule || 'なし');
   } else {
@@ -230,7 +231,7 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
     addFact(facts, '予約種別', model.reservation?.type);
     addFact(facts, 'スキップ・競合', model.reservation?.warnings?.join('・'));
     addFact(facts, '関連ルール', model.reservation?.rule || model.actions.rule.label || 'なし');
-    addFact(facts, '保存先', model.reservation?.destination);
+    addFact(facts, '録画先', model.reservation?.destination);
   }
   if (model.deletion) {
     addFact(facts, model.deletion.kind === 'unknown' ? '台帳情報' : '削除理由', model.deletion.reason);

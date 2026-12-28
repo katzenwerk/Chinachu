@@ -41,7 +41,8 @@ export function programHoverInfo(program, { channelLogoUrl = null, statuses = []
     description: hoverDescription(program),
     category: program.category || '',
     type: program.channelType || channel.type || '',
-    statuses: statuses.filter(value => typeof value === 'string' ? value : value?.label),
+    // A function is asked when the tooltip opens, for what may not be known yet when the list is built.
+    statuses: statuses.filter(value => typeof value === 'string' ? value : typeof value === 'function' || value?.label),
     statusTones
   };
 }
@@ -73,7 +74,8 @@ export function setProgramHover(target, info, { refresh = false } = {}) {
 
 export function programHoverTags(info) {
   const tags = new Map();
-  for (const value of [info.category, info.seriesLabel, ...info.statuses]) {
+  for (const entry of [info.category, info.seriesLabel, ...info.statuses]) {
+    const value = typeof entry === 'function' ? entry() : entry;
     const label = typeof value === 'string' ? value : value?.label;
     if (!label) continue;
     const tone = info.statusTones && ['warning', 'danger', 'muted'].includes(value?.tone) ? value.tone : null;

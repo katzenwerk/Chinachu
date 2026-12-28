@@ -1,6 +1,6 @@
 import { channelDetailText, channelIdentifier, channelLogoUrl } from './recording-model.js';
 import { programHoverInfo } from '../components/program-hover.js';
-import { buildReservationStorageDisplay } from './storage-model.js';
+import { buildReservationStorageDisplay, storageHoverTag } from './storage-model.js';
 import { programDetailUrl } from './program-detail-client.js';
 import { epgProgramTitle, canonicalProgramKey } from './program-title.js';
 import { showSeriesTitles } from './wui-config-client.js';
@@ -86,12 +86,6 @@ export function reservationTags(program) {
     ? { key: 'manual', label: '手動予約' }
     : { key: 'rule', label: 'ルール予約' });
   return tags;
-}
-
-// Same mark as the rules list: the name of the destination, colored when it is short of space.
-function storageHoverTag({ name, notice }) {
-  if (name === null) return null;
-  return { label: `録画先：${notice ? '⚠ ' : ''}${name}`, tone: notice ? (notice.strong ? 'danger' : 'warning') : null };
 }
 
 export function isReservationDisplayTarget(program, now = Date.now()) {

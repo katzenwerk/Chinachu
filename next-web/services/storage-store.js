@@ -61,6 +61,11 @@ export function subscribeStorageData(listener) {
   };
 }
 
+/** The data last read, without starting a read. The notifications keep it fresh on every page. */
+export function currentStorageData() {
+  return state.data;
+}
+
 export function retryStorageData() {
   return requestRefresh(true);
 }

@@ -3,6 +3,8 @@ import { programHoverInfo } from '../components/program-hover.js';
 import { recordedResultWarnings, recordedFileState } from './recorded-result-warnings.js';
 import { epgProgramTitle } from './program-title.js';
 import { showSeriesTitles } from './wui-config-client.js';
+import { recordedStorageName } from './storage-model.js';
+import { currentStorageData } from './storage-store.js';
 import { formatRecordedListDateTime, formatRecordedListDuration, recordedChannelLogoUrl } from './recorded-display.js';
 
 function validText(value) {
@@ -45,6 +47,14 @@ function channelTooltip(channel) {
   return values.join(' / ') || 'チャンネル情報未取得';
 }
 
+/** For a tooltip: read when it opens. A deleted recording is no longer there. */
+export function recordedStorageStatus(item) {
+  return () => {
+    const name = recordedFileState(item) === 'deleted' ? null : recordedStorageName(currentStorageData(), item);
+    return name === null ? null : `録画先：${name}`;
+  };
+}
+
 export function buildRecordedResultModels(items, options = {}) {
   if (!Array.isArray(items)) throw new Error('Match page items are invalid');
   return items.map((item, index) => {
@@ -64,7 +74,7 @@ export function buildRecordedResultModels(items, options = {}) {
       detailUrl: programDetailUrl({ key: validText(item?.key), id: validText(item?.recordedId) }),
       displayTitle: showSeriesTitles('recorded') && seriesTitle || fullTitle,
       fullTitle,
-      hover: programHoverInfo(item, { channelLogoUrl: logo, statuses: [primaryStatus(item), ...recordedResultWarnings(item)], seriesTitle }),
+      hover: programHoverInfo(item, { channelLogoUrl: logo, statuses: [primaryStatus(item), ...recordedResultWarnings(item), recordedStorageStatus(item)], seriesTitle }),
       detail: normalizeDisplayText(item?.detail, true),
       category: submeta.join(' · ') || '補足情報未取得',
       ...formatRecordedListDateTime(item?.start, item?.end),

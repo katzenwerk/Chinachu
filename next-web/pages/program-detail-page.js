@@ -126,7 +126,7 @@ function createFacts(model, recordingLayout = false) {
       const reservation = document.createElement('dl');
       reservation.className = 'program-detail-secondary-facts';
       addDefinition(reservation, '予約種別', model.reservation.type);
-      addDefinition(reservation, '保存先', model.reservation.destination);
+      addDefinition(reservation, '録画先', model.reservation.destination);
       facts.append(reservation);
     }
     const technical = document.createElement('details');
@@ -142,7 +142,7 @@ function createFacts(model, recordingLayout = false) {
     if (model.reservation !== null) {
       addDefinition(primary, '予約種別', model.reservation.type);
       addDefinition(primary, '関連ルール', model.reservation.rule || 'なし');
-      addDefinition(primary, '保存先', model.reservation.destination);
+      addDefinition(primary, '録画先', model.reservation.destination);
     }
     renderRecordingPath(facts, model.recordingPath);
   }

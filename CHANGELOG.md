@@ -2,7 +2,25 @@
 
 ## Recording
 
-- (BETA) Organizing recordings can now create a folder named after the series when none fits. Off by default.
+- (BETA) When no folder fits, organizing recordings can now create one named after the series and move the recording into it. Off by default. With automatic organizing also on, this happens after each recording.
+- The rule list shows where each rule records. The tooltips and details of reservations and recordings show it too.
+- Storage warnings now say why they appear, with the forecast and when the free space was last checked.
+
+## Library
+
+- Thumbnails for MP4s are now made automatically. You can also make one again from maintenance.
+- An MP4 whose file is gone is marked as missing when you play it, run maintenance or import files.
+- TS analysis skips missing recordings.
+- The details of an MP4 show its full path, with a copy button.
+
+## Web UI
+
+- Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
+- Tabs and buttons now look the same across pages.
+
+## Miscellaneous
+
+- `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
 
 # Chinachu 0.10.7-thorn.55
 

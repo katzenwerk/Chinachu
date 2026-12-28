@@ -392,6 +392,18 @@ export function buildReservationStorageDisplay(storageData, reservation) {
   };
 }
 
+// Same mark as the rules list: the name of the destination, colored when it is short of space.
+export function storageHoverTag({ name, notice }) {
+  if (name === null) return null;
+  return { label: `録画先：${notice ? '⚠ ' : ''}${name}`, tone: notice ? (notice.strong ? 'danger' : 'warning') : null };
+}
+
+// Where a finished recording is. Its warnings are about future recordings, so only the name.
+export function recordedStorageName(storageData, item) {
+  const storage = resolveRecordedStorage(storageData, item);
+  return storage === null ? null : String(storage.name || storage.id || 'Default');
+}
+
 export function buildRecordingStorageDisplay(storageData, recording) {
   if (!storageData || !Array.isArray(storageData.storages)) return { notice: null };
   const recordedPath = typeof recording?.recorded === 'string' ? normalizePath(recording.recorded) : '';

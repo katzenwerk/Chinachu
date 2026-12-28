@@ -1,4 +1,6 @@
 import { currentThumbnailUrl, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
+import { buildReservationStorageDisplay, recordedStorageName } from './storage-model.js';
+import { currentStorageData } from './storage-store.js';
 import { formatRecordedCardDuration, recordedChannelLogoUrl as channelLogoUrl } from './recorded-display.js';
 import {
   formatRecordingSeconds,
@@ -153,14 +155,18 @@ function ruleLabel(program, rules) {
 function reservationInfo(program, state, rules) {
   if (!['reserved', 'recording', 'skipped'].includes(state.key)) return null;
   const manual = program.isManualReserved === true;
-  const destination = validText(program.recordedDirId) || validText(program.recordedDir);
+  const storage = buildReservationStorageDisplay(currentStorageData(), program);
+  // Without a destination of its own, a reservation records to the default one.
+  const destination = storage.name === null
+    ? validText(program.recordedDirId) || validText(program.recordedDir) || 'デフォルト録画先'
+    : `${storage.notice ? '⚠ ' : ''}${storage.name}`;
   const warnings = [];
   if (program.isConflict === true) warnings.push('予約競合');
   if (program.isSkip === true) warnings.push('スキップ');
   return {
     type: manual ? '手動予約' : 'ルール予約',
     rule: manual ? null : ruleLabel(program, rules),
-    destination: destination || '保存先情報未取得',
+    destination,
     warnings
   };
 }
@@ -303,6 +309,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
   const recordingInfo = recordedState ? {
     plannedDuration: seconds === null ? '予定時間不明' : formatRecordingSeconds(seconds),
     actualDuration: actualDuration?.label || '録画時間不明',
+    storage: recordedStorageName(currentStorageData(), { recordingPath: recordingPath?.copyValue }),
     path: recordingPath?.value || 'パス不明'
   } : null;
   const recordingWarnings = recordingInfo === null ? [] : recordedResultWarnings(recordingItem);

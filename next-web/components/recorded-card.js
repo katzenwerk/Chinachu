@@ -11,6 +11,7 @@ import { epgProgramTitle } from '../services/program-title.js';
 import { showSeriesTitles } from '../services/wui-config-client.js';
 import { createProgramHover, programHoverInfo, setProgramHover } from './program-hover.js';
 import { recordedThumbnailImageUrl, subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
+import { recordedStorageStatus } from '../services/recorded-result-model.js';
 import { formatRecordedCardDateTime, formatRecordedCardDuration, recordedChannelLogoUrl } from '../services/recorded-display.js';
 
 function finitePositive(value) {
@@ -93,7 +94,7 @@ function toRecordedCardModel(item, index, { seriesTitleIndex, seriesIdentificati
     channelTooltip: channelDetailText(item?.channel),
     title: showSeriesTitles('recorded') && seriesTitle || epgProgramTitle(item),
     detail: text(item?.detail, text(item?.description)),
-    hover: programHoverInfo(item, { channelLogoUrl: logo, statuses: [state.label, ...recordedResultWarnings(item)], seriesTitle }),
+    hover: programHoverInfo(item, { channelLogoUrl: logo, statuses: [state.label, ...recordedResultWarnings(item), recordedStorageStatus(item)], seriesTitle }),
     channelName,
     channelLabel: [channelName, text(item?.channel?.type)].filter(Boolean).join(' / '),
     broadcastText: formatRecordedCardDateTime(item?.start, item?.end),
