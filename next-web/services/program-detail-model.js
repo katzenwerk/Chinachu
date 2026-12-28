@@ -242,11 +242,12 @@ export function buildMp4DetailModel(file, context = null) {
       : file.createdAt ? '作成 ' + stamp(file.createdAt) : file.modifiedAt ? '更新 ' + stamp(file.modifiedAt) : '日時未取得',
     fileFacts: [
       ['所属作品', seriesTitle], ['話数', episodeLabel],
-      ['ファイル名', file.name], ['保存先', [file.storageName, file.folder].filter(Boolean).join(' / ')],
+      ['ファイルパス', file.path || file.name],
       ['再生時間', formatRecordedCardDuration(file.duration)],
       ['容量', Number.isFinite(file.size) ? new Intl.NumberFormat('ja-JP').format(file.size) + ' バイト' : ''],
       ['作成日時', stamp(file.createdAt)], ['更新日時', stamp(file.modifiedAt)], ['取り込み日時', stamp(file.registeredAt)]
     ],
+    recordingPath: { copyValue: file.path || null },
     actions: { stopRecording: null, recordedMaintenance: { recordedId: file.id }, removeRecord: { libraryId: file.id } },
     media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: currentThumbnailUrl(file.id, file.thumbnailUrl),
       downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4', downloadName: file.name || '' }

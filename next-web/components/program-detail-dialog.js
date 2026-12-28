@@ -203,22 +203,27 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
   const heading = document.createElement('h3');
   heading.textContent = '管理情報';
   const facts = document.createElement('dl');
+  const addPath = value => {
+    addFact(facts, 'ファイルパス', value, 'program-modal-file-path');
+    // A path on the server, for work on a PC: the icon sits by the label, not in the long value.
+    const pathItem = programActionItems({ model }).find(item => item.action === 'copy-path');
+    if (!pathItem) return;
+    const term = facts.lastElementChild.previousElementSibling;
+    term.classList.add('program-modal-fact-with-copy');
+    term.append(copyButton(model.recordingPath.copyValue, pathItem.label, { className: 'program-modal-copy is-pc-only', ...copyFeedback }));
+  };
   if (model.fileFacts) {
-    for (const [label, value] of model.fileFacts) addFact(facts, label, value);
+    for (const [label, value] of model.fileFacts) {
+      if (label === 'ファイルパス') addPath(value);
+      else addFact(facts, label, value);
+    }
     aside.append(heading, facts);
     return aside;
   }
   if (model.recordingInfo) {
     addFact(facts, '予定時間', model.recordingInfo.plannedDuration);
     addFact(facts, '録画時間', model.recordingInfo.actualDuration);
-    addFact(facts, 'ファイルパス', model.recordingInfo.path, 'program-modal-file-path');
-    // A path on the server, for work on a PC: the icon sits by the label, not in the long value.
-    const pathItem = programActionItems({ model }).find(item => item.action === 'copy-path');
-    if (pathItem) {
-      const term = facts.lastElementChild.previousElementSibling;
-      term.classList.add('program-modal-fact-with-copy');
-      term.append(copyButton(model.recordingPath.copyValue, pathItem.label, { className: 'program-modal-copy is-pc-only', ...copyFeedback }));
-    }
+    addPath(model.recordingInfo.path);
     addFact(facts, '関連ルール', model.relatedRule || 'なし');
   } else {
     addFact(facts, '番組状態', model.phase.label);

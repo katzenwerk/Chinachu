@@ -34,7 +34,7 @@ test('library lists registered recordings and MP4 with their dates and logos', (
     assert.equal(ts.channelId, 'channel-a');
     assert.equal(ts.hasLogoData, true);
     assert.equal(catalog.files.find(file => file.id === 'mp4-1').thumbnailUrl, '/api/library/mp4-1/thumbnail.jpg');
-    assert.ok(!JSON.stringify(catalogPage(catalog, {})).includes(root));
+    assert.ok(!JSON.stringify(catalogPage(catalog, { kind: 'ts' })).includes(root));
 
     const roots = catalogPage(catalog, { view: 'folders' }).folders;
     assert.deepEqual(roots.map(folder => [folder.name, folder.count]), [['Default', 2], ['保管先', 2], ['保存先未割り当て', 1]]);
@@ -99,6 +99,7 @@ test('MP4 details show the exact file with its broadcast metadata', async () => 
     assert.equal(model.channel.badge, 'MP4');
     assert.equal(model.media.thumbnailUrl, '/api/library/mp4-a/thumbnail.jpg');
     assert.equal(model.media.downloadUrl, '/api/library/mp4-a/file.mp4');
+    assert.equal(model.recordingPath.copyValue, file.path);
     assert.ok(model.media.playable);
     assert.ok(!model.media.recordedId);
     // It can be maintained and its library entry removed; other recording actions never apply.
