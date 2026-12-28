@@ -12,7 +12,7 @@ const STORAGE_THRESHOLD_MB_KEYS = Object.values(STORAGE_THRESHOLD_LEGACY_KEYS);
 const STORAGE_THRESHOLD_KEYS = new Set([...STORAGE_THRESHOLD_GB_KEYS, ...STORAGE_THRESHOLD_MB_KEYS]);
 
 const KNOWN_KEYS = new Set([
-  'externalNotifications', 'uid', 'gid', 'mirakurunPath', 'recordedDir', 'recordedStorage', 'recordedDirs',
+  'externalNotifications', 'uid', 'gid', 'mirakurunPath', 'recordedDir', 'recordedDirCreateSeriesFolders', 'recordedStorage', 'recordedDirs',
   'recordedFormat', 'recordedSeriesTitleEnabled', 'seriesRenameFormat', 'recordedCommand', 'recordedCommandSerial', 'ffprobeCommand', 'recordedDurationProbeTimeoutMs',
   'recordedThumbnailAutoEnabled', 'dlnaThumbnailLinkEnabled', 'recordingFilenamePrefixEnabled', 'recordedFolderOrganizeEnabled', 'recordedFolderOrganizeOrder',
   'recordedNameReplaceEnclosingCharacters', 'recordedNameEnclosingCharacterMap', 'normalizationForm', 'epgTitleHalfWidthEnabled',
@@ -86,6 +86,7 @@ const CONFIG_APPLICATION = {
   uid: application(['operator', 'wui']), gid: application(['operator', 'wui']),
   mirakurunPath: application(['operator', 'wui', 'scheduler', 'history'], (value, config) => value || config.schedulerMirakurunPath || 'http+unix://%2Fvar%2Frun%2Fmirakurun.sock/'),
   recordedDir: application(['operator', 'wui', 'history']),
+  recordedDirCreateSeriesFolders: application(['operator'], enabled),
   recordedStorage: application(['operator', 'wui', 'history'], storageSettings),
   recordedDirs: application(['operator', 'wui', 'scheduler', 'history'], value => (value || []).map(item => ({ ...item, storage: storageSettings(item.storage) }))),
   recordedFormat: application(['operator', 'history']),
@@ -260,6 +261,7 @@ export function normalizeRecordedDirs(rows) {
     item.id = id;
     item.name = name;
     item.path = path;
+    if (row.createSeriesFolders === true) item.createSeriesFolders = true; else delete item.createSeriesFolders;
     const storage = item.storage && typeof item.storage === 'object' && !Array.isArray(item.storage) ? cloneConfig(item.storage) : {};
     if (protectRootFilesystem) storage.protectRootFilesystem = true;
     else if (Object.prototype.hasOwnProperty.call(storage, 'protectRootFilesystem')) storage.protectRootFilesystem = false;
@@ -327,6 +329,9 @@ export function validateConfig(config) {
   if (config.recordedFolderOrganizeEnabled !== undefined && typeof config.recordedFolderOrganizeEnabled !== 'boolean') {
     errors.push('recordedFolderOrganizeEnabledは真偽値で指定してください。');
   }
+  if (config.recordedDirCreateSeriesFolders !== undefined && typeof config.recordedDirCreateSeriesFolders !== 'boolean') {
+    errors.push('recordedDirCreateSeriesFoldersは真偽値で指定してください。');
+  }
   if (config.recordedFolderOrganizeOrder !== undefined && !['filename', 'title', 'history'].includes(config.recordedFolderOrganizeOrder)) {
     errors.push('録画フォルダ振り分けの優先順位が不正です。');
   }
@@ -354,7 +359,7 @@ export function validateConfig(config) {
   });
   if (Array.isArray(config.recordedDirs)) {
     const normalized = normalizeRecordedDirs(config.recordedDirs.map(item => ({
-      original: item, id: item?.id, name: item?.name, path: item?.path,
+      original: item, id: item?.id, name: item?.name, path: item?.path, createSeriesFolders: item?.createSeriesFolders === true,
       protectRootFilesystem: item?.storage?.protectRootFilesystem === true
     })));
     errors.push(...normalized.errors);

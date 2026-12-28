@@ -2505,8 +2505,14 @@ function completedRecordedPath(program) {
 			folderNames: recordedFolderOrganizer.listExistingFolders(root),
 			recorded, series: recordedSeriesIndex.get(String(program.id)) || null,
 			seriesByRecordedId: recordedSeriesIndex,
-			order: config.recordedFolderOrganizeOrder || 'filename'
+			order: config.recordedFolderOrganizeOrder || 'filename',
+			createFolders: recordedFolderOrganizer.createsFolders(config, root)
 		});
+		// When the folder cannot be made, the catch below leaves the recording where it is.
+		if (selection?.create) {
+			fs.mkdirSync(selection.directoryPath);
+			operatorLog('MKDIR: ' + selection.directoryPath);
+		}
 		if (selection) return path.join(selection.directoryPath, path.basename(withoutPrefix));
 	} catch (error) {
 		operatorLog('WARNING: recorded folder selection failed: ' + error.message);

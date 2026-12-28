@@ -884,6 +884,31 @@ test('bulk series rename previews the whole library and applies only current eli
 	await assert.rejects(service.renameAll(), /登録済み/);
 });
 
+test('organizing makes a folder per work only where it is turned on, and leaves the file when it cannot', async function () {
+	const fixture = createFixture();
+	try {
+		const folders = require('../lib/recorded-folder-maintenance');
+		const titles = { one: [1, '架空の旅'], again: [1, '架空の旅'], sequel: [2, '架空の旅 第2期'], blocked: [3, 'ふさがり'], unknown: null };
+		const rows = Object.keys(titles).map(id => program(id, path.join(fixture.recordings, (titles[id]?.[1] || '未確定') + ' ' + id + '.m2ts')));
+		rows.forEach(row => fs.writeFileSync(row.recorded, row.id));
+		fs.writeFileSync(path.join(fixture.recordings, 'ふさがり'), 'a file, not a folder');
+		writeJson(fixture.files.recorded, rows);
+		writeJson(fixture.files.match, rows.map(match));
+		const run = () => folders.run(fixture.root, { entries: Object.entries(titles).filter(([, work]) => work).map(([id, work]) => [id, ...work]) });
+		const places = () => Object.fromEntries(JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8')).map(row => {
+			assert.strictEqual(fs.readFileSync(row.recorded, 'utf8'), row.id);
+			return [row.id, path.relative(fixture.recordings, path.dirname(row.recorded))];
+		}));
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings });
+		await run();
+		assert.deepStrictEqual(places(), { one: '', again: '', sequel: '', blocked: '', unknown: '' });
+		writeJson(path.join(fixture.root, 'config.json'), { recordedDir: fixture.recordings, recordedDirCreateSeriesFolders: true });
+		await run();
+		assert.deepStrictEqual(places(), { one: '架空の旅', again: '架空の旅', sequel: '架空の旅 第2期', blocked: '', unknown: '' });
+		assert.strictEqual(folders.pendingId(fixture.root), null);
+	} finally { fs.rmSync(fixture.root, { recursive: true, force: true }); }
+});
+
 test('worker jobs keep cleanup and one-click folder organization single-flight across a closed modal', async function () {
 	const fixture = createFixture();
 	try {

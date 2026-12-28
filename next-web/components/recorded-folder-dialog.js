@@ -85,7 +85,7 @@ export function openRecordedFolderDialog() {
       busy ? `振り分け中… ${sending ? '後処理に登録しています' : job?.progress?.phase || '開始中'}。閉じても処理は続きます。` :
       preparing ? state ? 'シリーズ情報を準備しています。準備が完了すると実行できます。' : '実行条件を確認しています…' : '';
     dialog.innerHTML = `<header class="cleaner-dialog-header"><div><h2 id="recorded-folder-title">録画ファイルの振り分け</h2></div></header>
-      <div class="cleaner-dialog-body"><p>録画先に作品名などのサブフォルダをあらかじめ作成しておくと、フォルダ名に合う録画ファイルをまとめて振り分けられます。</p>
+      <div class="cleaner-dialog-body"><p>録画先に作品名などのサブフォルダをあらかじめ作成しておくと、フォルダ名に合う録画ファイルをまとめて振り分けられます。設定でフォルダの作成をONにした録画先では、合うフォルダがなければシリーズ名で作ります。</p>
       <p>あわせて録画履歴の保存先も全件確認し、実際のファイルの場所と異なる場合は、ファイルを特定できたものだけ登録パスを修正します。</p>
       <p class="cleaner-dialog-note">※ 移動対象は録画先の直下にあるファイルのみです。サブフォルダ内のファイルは移動しません。</p>
       ${state?.pending && !busy ? '<p class="cleaner-dialog-note">未完了の処理は、次の「振り分けを実行」で保存先と履歴を確認して復旧します。</p>' : ''}
