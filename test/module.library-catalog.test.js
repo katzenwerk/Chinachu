@@ -101,8 +101,8 @@ test('MP4 details show the exact file with its broadcast metadata', async () => 
     assert.equal(model.media.downloadUrl, '/api/library/mp4-a/file.mp4');
     assert.ok(model.media.playable);
     assert.ok(!model.media.recordedId);
-    // Only its library entry can be removed; recording actions never apply.
-    assert.deepEqual(Object.keys(model.actions).filter(name => model.actions[name]), ['removeRecord']);
+    // It can be maintained and its library entry removed; other recording actions never apply.
+    assert.deepEqual(Object.keys(model.actions).filter(name => model.actions[name]), ['recordedMaintenance', 'removeRecord']);
     assert.equal(catalog([], [{ start: start + 15000, fullTitle: '番組表' }]).program.fullTitle, '番組表');
     assert.equal(catalog([], [], [{ key: 'cs-a|' + start + '|1800', fullTitle: '履歴' }]).program.fullTitle, '履歴');
     assert.equal(catalog([recorded], [{ start: start + 15000 }]).program, undefined);

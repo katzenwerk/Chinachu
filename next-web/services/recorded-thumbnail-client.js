@@ -19,6 +19,12 @@ function thumbnailBaseUrl(recordedId) {
   return `/api/recorded/${encodeURIComponent(recordedId)}/thumbnail`;
 }
 
+// The address of a thumbnail made again while this page is open, for a URL that carries no version.
+export function currentThumbnailUrl(id, url) {
+  const version = latestVersions.get(String(id));
+  return url && version !== undefined ? `${url}?_n=${encodeURIComponent(version)}` : url;
+}
+
 function rememberVersion(recordedId, version) {
   const id = String(recordedId);
   const value = Number(version);

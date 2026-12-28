@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 const { text } = require('node:stream/consumers');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
-const { findMp4, serveMp4, createMp4Thumbnails } = require('../lib/library-media');
+const { findMp4, serveMp4, createMp4Thumbnails, createMp4Maintenance } = require('../lib/library-media');
 const { unregisterMp4 } = require('../lib/library-mp4-import');
 
 function fixture(t) {
@@ -102,6 +102,73 @@ test('library MP4 thumbnails share generation and reuse the saved image', async 
   assert.deepEqual(await thumbnails.get(f.id), first, 'the cached preview does not reopen the source');
   fs.writeFileSync(ledger, '[]');
   await assert.rejects(thumbnails.get(f.id), { statusCode: 404 });
+});
+
+test('thumbnails are filled in without opening the list, and one MP4 can be maintained', async t => {
+  const f = fixture(t);
+  const ledger = path.join(f.root, 'data', 'library-mp4.json');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=size=16x16:rate=2:duration=2', '-c:v', 'mpeg4', f.file]);
+  const broken = path.join(path.dirname(f.file), 'broken.mp4');
+  fs.writeFileSync(broken, 'not a video');
+  const entry = (id, file) => {
+    const { dev, ino, size, mtimeMs } = fs.statSync(file);
+    return { id, path: file, durationSeconds: 1, fingerprint: { path: file, dev, ino, size, mtimeMs } };
+  };
+  const rows = JSON.parse(fs.readFileSync(ledger, 'utf8'));
+  fs.writeFileSync(ledger, JSON.stringify([{ ...rows[0], ...entry(f.id, f.file) }, { ...rows[0], ...entry('mp4-00000000-0000-4000-8000-00000000000b', broken) }]));
+
+  const logs = [];
+  const thumbnails = createMp4Thumbnails(f.root, f.config, { log: line => logs.push(line) });
+  t.after(() => thumbnails.stop());
+  const ids = new Set();
+  assert.equal(thumbnails.missing(ids).remaining, 2);
+  assert.deepEqual([...ids].sort(), [f.id, 'mp4-00000000-0000-4000-8000-00000000000b'].sort());
+  assert.equal(thumbnails.missing().candidate.id, 'mp4-00000000-0000-4000-8000-00000000000b', 'the latest registered comes first');
+  assert.ok((await thumbnails.fill('mp4-00000000-0000-4000-8000-00000000000b')).reason);
+  assert.deepEqual([thumbnails.missing().remaining, thumbnails.missing().candidate.id], [1, f.id],
+    'one that failed is left alone for a while');
+  const interrupted = thumbnails.fill(f.id);
+  thumbnails.interrupt();
+  assert.deepEqual(await interrupted, { interrupted: true });
+  assert.equal(thumbnails.missing().remaining, 1, 'interrupted while the file is opened: nothing is made');
+  fs.renameSync(f.file, f.file + '.away');
+  assert.deepEqual(await thumbnails.fill(f.id), { absent: true });
+  fs.renameSync(f.file + '.away', f.file);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 60 * 60 * 1000);
+  assert.deepEqual([thumbnails.missing().remaining, thumbnails.missing().candidate.id], [1, 'mp4-00000000-0000-4000-8000-00000000000b'],
+    'a missing file is not looked for again');
+  t.mock.restoreAll();
+  assert.equal(await thumbnails.get(f.id), null);
+  assert.ok(JSON.parse(fs.readFileSync(ledger, 'utf8'))[0].fileMissing.checkedAt > 0);
+  await findMp4(f.root, f.config, f.id);
+  assert.equal(JSON.parse(fs.readFileSync(ledger, 'utf8'))[0].fileMissing, undefined, 'one that is back is no longer missing');
+  assert.deepEqual(await thumbnails.fill(f.id), { reason: null });
+  assert.deepEqual(thumbnails.missing(), { remaining: 0, candidate: null });
+
+  const maintenance = createMp4Maintenance(f.root, thumbnails);
+  const run = async (id, input) => {
+    let state = await maintenance.request(id, { action: 'run', ...input });
+    while (state.job.status === 'running') {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      state = await maintenance.state(id);
+    }
+    return state;
+  };
+  const done = await run(f.id, { redo: { ffprobe: true, thumbnail: true }, percent: 0 });
+  assert.equal(done.job.status, 'complete', JSON.stringify(done.job));
+  assert.equal(done.ffprobe.seconds, 2, 'the length is read again and saved');
+  assert.equal(done.thumbnail.available, true);
+  const failed = await run('mp4-00000000-0000-4000-8000-00000000000b', { tasks: { ffprobe: true } });
+  assert.equal(failed.job.stages.ffprobe.state, 'failed');
+  assert.equal(failed.ffprobe.seconds, 1, 'a failure leaves the saved length');
+  await assert.rejects(maintenance.request(f.id, { action: 'run', tasks: { ts: true } }), { statusCode: 400 });
+  await assert.rejects(maintenance.state('mp4-00000000-0000-4000-8000-00000000000c'), { statusCode: 404 });
+
+  fs.writeFileSync(ledger, '[{');
+  logs.length = 0;
+  for (let i = 0; i < 2; i++) assert.deepEqual(thumbnails.missing(), { remaining: 0, candidate: null });
+  assert.equal(logs.length, 1, 'an unreadable ledger is reported once and does not stop the recordings');
 });
 
 test('the library player plays MP4 natively and resumes inside the file', async () => {
@@ -211,6 +278,7 @@ test('an import brings the library in line with the disk', async t => {
   Object.assign(rows.find(item => item.id === moved.id), { episodeProgram: { detail: '詳細' } });
   rows.find(item => item.id === offline.id).disk = 'a-disk-put-away';
   delete rows.find(item => item.id === again.id).disk;
+  for (const id of [moved.id, again.id]) rows.find(item => item.id === id).fileMissing = { checkedAt: 1 };
   fs.writeFileSync(ledger, JSON.stringify(rows));
 
   const target = path.join(config.recordedDir, 'series', '作品 第1話.mp4');
@@ -231,5 +299,6 @@ test('an import brings the library in line with the disk', async t => {
   assert.ok(row(offline.id), 'a file on a disk replaced by another one stays');
   assert.equal(row(again.id).disk, row(moved.id).disk, 'the disk of an earlier entry is noted');
   assert.equal(row(again.id).durationSeconds, 1400);
+  assert.deepEqual([row(moved.id).fileMissing, row(again.id).fileMissing], [undefined, undefined]);
   assert.deepEqual([fs.existsSync(unused), fs.existsSync(kept)], [false, true]);
 });

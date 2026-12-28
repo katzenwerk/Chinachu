@@ -510,6 +510,7 @@ function recordedTitleForId(id) {
 function recordedForPath(filePath) {
 	return recorded.find(item => item && item.recorded === filePath) || null;
 }
+const libraryThumbnails = require('./lib/library-media').createMp4Thumbnails(__dirname, config, { log: operatorLog });
 const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 	outputDir: RECORDED_THUMBNAIL_DIR,
 	log: operatorLog,
@@ -549,18 +550,18 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 	}
 });
 recordedMaintenance = recordedMaintenanceModule.createMaintenance({
-	root: __dirname, config, thumbnail: recordedThumbnailGenerator,
+	root: __dirname, config, thumbnail: recordedThumbnailGenerator, libraryThumbnails,
 	autoEnabled: autoTsAnalysisEnabled,
 	getThumbnailSummary: getAutoThumbnailSummary,
 	thumbnailAllowed: () => postProcessingDelay() === 0,
-	getAutoSummary: remainingIds => recordedAutoAnalysis.summarize(recorded, Date.now(), undefined, remainingIds),
+	getAutoSummary: remainingIds => recordedAutoAnalysis.summarize(recorded, Date.now(), undefined, remainingIds, goneRecordings()),
 	autoAllowed: () => autoTsAnalysisEnabled && postProcessingDelay() === 0 &&
 		Math.max(activeRecordingOutputs.size,
 			recordedAutoAnalysis.peakRecordings(recording, reserves, isRecordedForReserve)) <= autoTsMaxRecordings,
 	autoWaitReason: () => {
 		if (postProcessingDelay() > 0) return 'recording-transition';
 		if (recordedAutoAnalysis.peakRecordings(recording, reserves, isRecordedForReserve) > autoTsMaxRecordings) return 'recording-limit';
-		return recordedAutoAnalysis.summarize(recorded).counts.remaining > 0 ? 'idle' : 'complete';
+		return recordedAutoAnalysis.summarize(recorded, Date.now(), undefined, undefined, goneRecordings()).counts.remaining > 0 ? 'idle' : 'complete';
 	},
 	log: operatorLog,
 	// One entry for a request covering many recordings; the WUI announces it as the user's own work.
@@ -1347,6 +1348,7 @@ function shutdownOperator(signal) {
 	stopScheduler();
 	recordedMaintenance.stop();
 	recordedThumbnailGenerator.stop();
+	libraryThumbnails.stop();
 	stopActiveDurationProbes();
 	recording.slice().forEach(program => {
 		if (typeof program._operatorFinalize === 'function') {
@@ -1931,27 +1933,46 @@ function importRecordingBlocked(delay = postProcessingDelay()) {
 function nextAutoTsCandidate() {
 	const openFiles = new Set(Array.from(activeRecordingOutputs, output => String(output.path || '')));
 	const pendingId = folderPendingId();
-	return recordedAutoAnalysis.summarize(recorded, Date.now(), entry => pendingId === '*' || String(entry.id) === pendingId || openFiles.has(path.resolve(__dirname, entry.recorded))).candidate;
+	return recordedAutoAnalysis.summarize(recorded, Date.now(), entry => pendingId === '*' || String(entry.id) === pendingId || openFiles.has(path.resolve(__dirname, entry.recorded)),
+		undefined, goneRecordings()).candidate;
+}
+
+// Tells the recordings whose file is deleted or missing, which are not analysed.
+function goneRecordings() {
+	const resolver = require('./lib/match-detail-resolver');
+	try {
+		const blocked = thumbnailBlockedEntries(resolver);
+		return entry => isBlockedRecording(resolver, blocked, entry);
+	} catch (error) {
+		// Without the match ledger they cannot be told apart: analysed like the others.
+		return () => false;
+	}
+}
+
+function isBlockedRecording(resolver, { blockedById, blockedKeys }, entry) {
+	const key = resolver.makeCanonicalKey(entry);
+	return blockedKeys.has(key) || (blockedById.get(String(entry.id)) || []).some(value => !value || !key || value === key);
 }
 
 function getAutoThumbnailSummary(remainingIds) {
 	const pendingId = folderPendingId();
 	if (config.recordedThumbnailAutoEnabled === false) return { remaining: 0, candidate: null };
 	const resolver = require('./lib/match-detail-resolver');
-	const { blockedById, blockedKeys } = thumbnailBlockedEntries(resolver);
+	const blocked = thumbnailBlockedEntries(resolver);
 	const recordingIds = new Set(recording.map(item => String(item.id)));
 	const openPaths = new Set(Array.from(activeRecordingOutputs, output => String(output.path || '')));
 	for (const item of recording) if (item.recorded) openPaths.add(path.resolve(__dirname, item.recorded));
-	return recordedThumbnail.summarizeMissing(recorded, RECORDED_THUMBNAIL_DIR, {
+	const summary = recordedThumbnail.summarizeMissing(recorded, RECORDED_THUMBNAIL_DIR, {
 		remainingIds,
 		taskStatus: id => recordedThumbnailGenerator.getTaskStatus(id),
 		excluded: entry => {
-			const key = resolver.makeCanonicalKey(entry);
 			return pendingId === '*' || String(entry.id) === pendingId || entry.deleted === true || entry.cleanupState === 'deleted' || recordingIds.has(String(entry.id)) ||
-				openPaths.has(path.resolve(__dirname, entry.recorded)) || blockedKeys.has(key) ||
-				(blockedById.get(String(entry.id)) || []).some(value => !value || !key || value === key);
+				openPaths.has(path.resolve(__dirname, entry.recorded)) || isBlockedRecording(resolver, blocked, entry);
 		}
 	});
+	// Not while a rename waits to be finished: it may be of an MP4.
+	const library = pendingId ? { remaining: 0, candidate: null } : libraryThumbnails.missing(remainingIds);
+	return { remaining: summary.remaining + library.remaining, candidate: summary.candidate, library: library.candidate };
 }
 
 // Recordings the match ledger marks deleted or missing. Read again only when match.json changes:
@@ -2098,7 +2119,7 @@ function runPostProcessing() {
 			// File organizing the user queued goes before automatic full-file reads (TS analysis, thumbnails, imports).
 			if (!importsBlocked && startQueuedFileOrganize()) return;
 			if (!importsBlocked && recordedMaintenance.runNextImportMatch?.()) return;
-			const thumbnail = recordedMaintenance.thumbnailSummary().candidate;
+			const { candidate: thumbnail, library: libraryThumbnail } = recordedMaintenance.thumbnailSummary();
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
 			const candidates = { thumbnail, ts };
 			const kinds = lastAutomaticPostProcessing === 'ts' ? ['thumbnail', 'ts'] : ['ts', 'thumbnail'];
@@ -2125,7 +2146,9 @@ function runPostProcessing() {
 				return;
 			}
 			if (!folderChecked && !recordedMaintenance.isBusy() && recordedMaintenance.runNextFolderImport()) return;
-			if (!recordedMaintenance.isBusy() && thumbnail && delay > 0) wakePostProcessing(delay);
+			// Library MP4s come last: nothing else waits for their thumbnails.
+			if (!recordedMaintenance.isBusy() && libraryThumbnail && recordedMaintenance.startLibraryThumbnail(libraryThumbnail)) return;
+			if (!recordedMaintenance.isBusy() && (thumbnail || libraryThumbnail) && delay > 0) wakePostProcessing(delay);
 		}
 	}
 }
@@ -5185,7 +5208,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	const thumbnailState = stateFor('thumbnail', !autoThumbnail.paused);
 	const tsState = stateFor('ts', auto.enabled && !auto.paused);
 	for (const [type, state, title, note] of [
-		['thumbnail', thumbnailState, '未生成の録画', autoThumbnail.paused ? '自動補完を停止中' : ''],
+		['thumbnail', thumbnailState, '未生成の録画・MP4', autoThumbnail.paused ? '自動補完を停止中' : ''],
 		['ts', tsState, '未解析の録画', auto.paused ? '自動解析を停止中' : !auto.enabled ? '自動解析が無効' :
 			auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '']
 	]) {

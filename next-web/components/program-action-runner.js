@@ -51,7 +51,7 @@ export function runProgramAction(action, target, { onChanged = () => {}, onMp4Se
   }
   if (action === 'maintenance') {
     const recordedId = model?.actions?.recordedMaintenance?.recordedId;
-    if (recordedId) openRecordedMaintenanceDialog({ id: recordedId, title, onUpdated: onChanged,
+    if (recordedId) openRecordedMaintenanceDialog({ id: recordedId, title, onUpdated: () => onChanged(),
       getRecordingWarnings: () => model.recordingWarnings });
     return true;
   }

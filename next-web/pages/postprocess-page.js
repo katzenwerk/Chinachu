@@ -3,6 +3,7 @@ import { requestAutoThumbnailAction, requestPostProcessingHold } from '../servic
 import { openImportUnregisteredDialog } from '../components/import-unregistered-dialog.js';
 import { requestTsFolderImport } from '../services/ts-folder-import-client.js';
 import { POSTPROCESS_HOLD_HINT, postprocessHoldLabel, postprocessTypeName } from '../services/postprocess-labels.js';
+import { isLibraryId } from '../services/recorded-maintenance-client.js';
 import { cancelTask } from '../services/task-notice.js';
 
 const REFRESH_MS = 5000;
@@ -35,6 +36,7 @@ function elapsed(value) {
   return seconds >= 60 ? `${Math.floor(seconds / 60)}分${seconds % 60}秒` : `${seconds}秒`;
 }
 function detailLink(id, title, programs = {}) {
+  if (isLibraryId(id)) return node('span', '', title);
   const link = node('a', 'postprocess-detail-link', title);
   link.href = `#program?id=${encodeURIComponent(id)}`;
   const program = programs[String(id)];

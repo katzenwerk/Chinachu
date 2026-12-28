@@ -637,6 +637,7 @@ function createMatchCache(file) {
 const matchCache = createMatchCache(MATCH_DATA_FILE);
 const libraryCatalog = createLibraryCatalog(__dirname, config);
 const libraryThumbnails = libraryMedia.createMp4Thumbnails(__dirname, config, { log: util.log, getRunDelay: seriesBackgroundDelay });
+const libraryMaintenance = libraryMedia.createMp4Maintenance(__dirname, libraryThumbnails);
 fs.watchFile(libraryMp4File, { interval: 1500, persistent: false }, () => seriesService.invalidate());
 // Recording failures, aborts and TS analysis findings, written where they are sent outside
 // (lib/external-notification.js). Only a signal goes to the socket; the page reads the events itself.
@@ -1342,7 +1343,7 @@ function httpServerMain(req, res, query) {
 				noteMissingRecording: noteMissingRecording,
 				scheduleResponse: getScheduleResponse,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
-					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get,
+					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get, maintenance: libraryMaintenance,
 					unregister: id => require('./lib/library-mp4-import').unregisterMp4(__dirname, id) },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
 				librarySummary: () => libraryCatalog.summary(recorded || [], matchCache.getItems(), schedule || []),

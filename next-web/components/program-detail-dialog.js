@@ -916,7 +916,11 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       check.addEventListener('click', () => {
         if (maintenanceDialog?.open) return;
         maintenanceDialog = openRecordedMaintenanceDialog({ id: model.actions.recordedMaintenance.recordedId,
-          title: model.title, onUpdated: refreshAfterMutation,
+          title: model.title, onUpdated: state => {
+            // An MP4 is shown from the entry the list passed in, not read again.
+            if (libraryFile && state.ffprobe.seconds) libraryFile = { ...libraryFile, duration: state.ffprobe.seconds };
+            return refreshAfterMutation();
+          },
           getRecordingWarnings: () => latestDetail ? buildProgramDetailModel(latestDetail).recordingWarnings : model.recordingWarnings });
       });
       primary.append(check);

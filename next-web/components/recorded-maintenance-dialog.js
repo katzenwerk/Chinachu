@@ -1,4 +1,4 @@
-import { loadRecordedMaintenance, requestRecordedMaintenance } from '../services/recorded-maintenance-client.js';
+import { isLibraryId, loadRecordedMaintenance, requestRecordedMaintenance } from '../services/recorded-maintenance-client.js';
 import { invalidateResources } from '../services/api-client.js';
 import { notifyRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 import { formatRecordingSeconds, savedTsResultInfo, tsAnalysisState, tsStopReasonText } from '../services/recorded-result-warnings.js';
@@ -257,6 +257,7 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
   return section;
 }
 export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordingWarnings = () => null }) {
+  const mp4 = isLibraryId(id);
   const dialog = document.createElement('dialog');
   dialog.className = 'recorded-maintenance-dialog';
   const controller = new AbortController();
@@ -307,7 +308,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
       // through program-detail-client with cache: no-store.
       invalidateResources(['recorded']);
       if (state.job.stages?.thumbnail?.state === 'complete') notifyRecordedThumbnailReady(id, state.thumbnail.updatedAt || Date.now());
-      const refreshed = await onUpdated?.();
+      const refreshed = await onUpdated?.(state);
       if (refreshed === false) throw new Error('番組詳細を更新できませんでした。');
       refreshError = '';
     } catch (cause) {
@@ -367,7 +368,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     const shell = document.createElement('div'); shell.className = 'recorded-maintenance-body';
     const header = document.createElement('header');
     const body = document.createElement('div'); body.className = 'recorded-maintenance-content';
-    const heading = document.createElement('h2'); heading.textContent = '録画メンテナンス';
+    const heading = document.createElement('h2'); heading.textContent = mp4 ? 'MP4メンテナンス' : '録画メンテナンス';
     heading.id = 'recorded-maintenance-heading'; dialog.setAttribute('aria-labelledby', heading.id);
     const name = document.createElement('p'); name.textContent = title;
     header.append(heading, name);
@@ -454,7 +455,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     }
 
     const duration = probeDone ? formatRecordingSeconds(state.ffprobe.seconds, true) : null;
-    row('ffprobe', '録画時間', progress('ffprobe') || duration || (failures.ffprobe ? '取得失敗' : '未取得'),
+    row('ffprobe', mp4 ? '再生時間' : '録画時間', progress('ffprobe') || duration || (failures.ffprobe ? '取得失敗' : '未取得'),
       button(probeDone ? '再取得' : '取得する', () => runTask('ffprobe', probeDone), !canProcess), { warning: !!failures.ffprobe });
     if (failures.ffprobe) {
       const reason = document.createElement('p'); reason.className = 'recorded-maintenance-row-note'; reason.textContent = failures.ffprobe; body.append(reason);
@@ -491,7 +492,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     const hasAnalysisDetails = !!analysis || !!failures.ts;
     const tsAction = button(analysis || failures.ts ? '再解析' : '解析する', () => runTask('ts', !!analysis), !canProcess);
     tsAction.title = '保存TS全量を読み込みます。録画優先で待機・中断し、待機期限は10分です。';
-    row('ts', 'TS解析', analysisText, tsAction, { warning: analysisInfo.findings || !!failures.ts,
+    if (!mp4) row('ts', 'TS解析', analysisText, tsAction, { warning: analysisInfo.findings || !!failures.ts,
       expanded: analysisOpen, toggle: hasAnalysisDetails ? () => { analysisOpen = !analysisOpen; render(); } : null });
     if (hasAnalysisDetails) {
       const details = document.createElement('section'); details.id = 'recorded-maintenance-ts-details'; details.className = 'recorded-maintenance-inline-details recorded-maintenance-analysis-details'; details.hidden = !analysisOpen;

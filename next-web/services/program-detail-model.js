@@ -1,4 +1,4 @@
-import { recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
+import { currentThumbnailUrl, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
 import { formatRecordedCardDuration, recordedChannelLogoUrl as channelLogoUrl } from './recorded-display.js';
 import {
   formatRecordingSeconds,
@@ -236,7 +236,7 @@ export function buildMp4DetailModel(file, context = null) {
     // Without details of its own, those of a TS of the same episode.
     ...programDescription(validText(program.detail) || validText(program.description) ? program : context?.program || program),
     overlappingReservations: null,
-    phase: { key: 'mp4', label: 'MP4' },
+    phase: file.fileMissing ? { key: 'file-missing', label: '行方不明' } : { key: 'mp4', label: 'MP4' },
     channel: { name: file.channel || '放送局未取得', logoUrl: null, badge: 'MP4' },
     dateTime: start ? formatDateTime(start, finitePositive(program.end))
       : file.createdAt ? '作成 ' + stamp(file.createdAt) : file.modifiedAt ? '更新 ' + stamp(file.modifiedAt) : '日時未取得',
@@ -247,8 +247,8 @@ export function buildMp4DetailModel(file, context = null) {
       ['容量', Number.isFinite(file.size) ? new Intl.NumberFormat('ja-JP').format(file.size) + ' バイト' : ''],
       ['作成日時', stamp(file.createdAt)], ['更新日時', stamp(file.modifiedAt)], ['取り込み日時', stamp(file.registeredAt)]
     ],
-    actions: { stopRecording: null, removeRecord: { libraryId: file.id } },
-    media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: file.thumbnailUrl,
+    actions: { stopRecording: null, recordedMaintenance: { recordedId: file.id }, removeRecord: { libraryId: file.id } },
+    media: { kind: 'mp4', visible: true, playable: true, thumbnailUrl: currentThumbnailUrl(file.id, file.thumbnailUrl),
       downloadUrl: '/api/library/' + encodeURIComponent(file.id) + '/file.mp4', downloadName: file.name || '' }
   };
 }

@@ -11,6 +11,7 @@ import { loadProgramActionContext, programActionLabel } from '../services/progra
 import { buildMp4DetailModel } from '../services/program-detail-model.js';
 import { formatRecordedCardDateTime, formatRecordedCardDuration, formatRecordedListDateTime, formatRecordedListDuration,
   recordedChannelLogoUrl } from '../services/recorded-display.js';
+import { currentThumbnailUrl } from '../services/recorded-thumbnail-client.js';
 import { subscribeMatchNotifications, subscribeRecordedNotifications, subscribeScheduleNotifications, subscribeSeriesNotifications } from '../services/realtime-client.js';
 
 function element(tag, className, text) {
@@ -72,15 +73,18 @@ function fileModel(file) {
   return {
     key: `${file.kind}:${file.id}`, recordedId: ts ? file.id : null,
     title: file.title, displayTitle: file.title, file,
-    fileState: 'normal', playable: true, detailUrl: null,
+    // Still playable: that looks for the file, and one that is back is no longer marked missing.
+    fileState: 'normal', stateLabel: file.fileMissing ? '行方不明' : null, playable: true, detailUrl: null,
     channelName, compactChannelName: ts || channelLogoUrl ? channelName : '', channelFallbackText: fallback,
     channelTooltip: channelName, channelLogoUrl, channelBadge: !ts,
-    thumbnailUrl: file.thumbnailUrl || null,
+    thumbnailUrl: currentThumbnailUrl(file.id, file.thumbnailUrl) || null,
     ...formatRecordedListDateTime(stamp, file.end, timing),
     broadcastText: formatRecordedCardDateTime(stamp, file.end, timing),
     durationText: formatRecordedCardDuration(file.duration), durationLabel: ts ? '実録画時間' : '再生時間',
     // Where the file sits is shown by the folder view and the detail dialog, not in the list.
     category: [file.category, formatRecordedListDuration(file.duration, ts ? '実録画' : '再生')].filter(Boolean).join(' · '),
+    recordingWarnings: file.fileMissing ? [{ key: 'file-missing', label: '行方不明', tone: 'danger',
+      description: 'ファイルが見つかりません。元の場所に戻して再生するか、もう一度取り込むと解除されます。' }] : [],
     tags: [], storageTag: null, storageNotice: null
   };
 }

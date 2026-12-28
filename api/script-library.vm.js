@@ -6,6 +6,12 @@
 			response.head(200);
 			return response.end(JSON.stringify(Object.assign({ schemaVersion: 1 }, removal)));
 		}
+		if (request.param && request.param.id && /\/maintenance\.json$/.test(request.url.split('?')[0])) {
+			var maintenance = request.method === 'POST' ? await libraryMedia.maintenance.request(request.param.id, request.query || {}) :
+				await libraryMedia.maintenance.state(request.param.id);
+			response.head(200);
+			return response.end(JSON.stringify(maintenance));
+		}
 		if (request.method !== 'GET') return response.error(405);
 		if (request.type === 'mp4') {
 			if (typeof libraryMedia === 'undefined') throw Object.assign(new Error('ライブラリ再生を利用するにはWUIの再起動が必要です。'), { statusCode: 503 });
@@ -16,7 +22,7 @@
 			var thumbnail = await libraryMedia.thumbnail(request.param && request.param.id);
 			if (!thumbnail?.length) return response.error(404);
 			response.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': thumbnail.length,
-				'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+				'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' });
 			return response.end(thumbnail);
 		}
 		if (request.param && request.param.id && /\/chapters\.json$/.test(request.url.split('?')[0])) {

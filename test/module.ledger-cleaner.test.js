@@ -196,7 +196,7 @@ test('cleanup reports without writing, then updates only the recording ledgers',
 					return child;
 				} });
 			maintenance = createMaintenance({ root: fixture.root, config: { recordedDir: fixture.recordings }, thumbnail,
-				canStart: () => true, thumbnailAllowed: () => true, wake: () => idle(), log: line => logs.push(line) });
+				autoEnabled: true, autoAllowed: () => true, onChanged() {}, canStart: () => true, thumbnailAllowed: () => true, wake: () => idle(), log: line => logs.push(line) });
 			const runThumbnail = id => new Promise((resolve, reject) => {
 				idle = resolve;
 				if (!maintenance.startAutoThumbnail(files.target(id).program)) reject(new Error('thumbnail not started'));
@@ -207,6 +207,15 @@ test('cleanup reports without writing, then updates only the recording ledgers',
 			assert.equal(spawns, 1);
 			const beforeHistory = ['recorded', 'reserves2'].map(name => fs.readFileSync(fixture.files[name], 'utf8'));
 			fs.unlinkSync(retainedProgram.recorded);
+			// Automatic TS analysis notes the absence too, instead of saving a failed analysis.
+			const matchBefore = fs.readFileSync(fixture.files.match, 'utf8');
+			await new Promise(resolve => {
+				idle = resolve;
+				assert.equal(maintenance.startAuto(files.target('retained-file').program), true);
+			});
+			assert.deepStrictEqual(logs.splice(0), ['AUTO TS: source missing #retained-file']);
+			assert.equal(files.target('retained-file').fileMissing.recordedId, 'retained-file');
+			fs.writeFileSync(fixture.files.match, matchBefore);
 			await runThumbnail('retained-file');
 			await runThumbnail('ambiguous');
 			assert.deepStrictEqual(logs, ['AUTO THUMBNAIL: source missing #retained-file', 'AUTO THUMBNAIL: source missing #ambiguous']);
@@ -220,11 +229,12 @@ test('cleanup reports without writing, then updates only the recording ledgers',
 			const operator = fs.readFileSync(path.join(__dirname, '../app-operator.js'), 'utf8');
 			const selection = vm.createContext({ folderPendingId: () => null, config: {}, recorded: [retainedProgram], recording: [], activeRecordingOutputs: new Set(),
 				path, __dirname: fixture.root, MATCH_DATA_FILE: fixture.files.match, RECORDED_THUMBNAIL_DIR: outputDir,
-				reservationStore, recordedThumbnail, recordedThumbnailGenerator: { getTaskStatus: () => null },
+				reservationStore, recordedThumbnail, libraryThumbnails: { missing: () => ({ remaining: 0, candidate: null }) }, recordedThumbnailGenerator: { getTaskStatus: () => null },
 				require: () => require('../lib/match-detail-resolver') });
-			vm.runInContext(operator.slice(operator.indexOf('function getAutoThumbnailSummary('),
+			vm.runInContext(operator.slice(operator.indexOf('function goneRecordings('),
 				operator.indexOf('function stopAutoIfRecordingLimitExceeded()')), selection);
 			assert.equal(selection.getAutoThumbnailSummary().candidate, null);
+			assert.equal(selection.goneRecordings()(retainedProgram), true);
 			maintenance.stop(); thumbnail.stop();
 			fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
 			await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
