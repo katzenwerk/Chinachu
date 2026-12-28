@@ -88,6 +88,12 @@ export function reservationTags(program) {
   return tags;
 }
 
+// Same mark as the rules list: the name of the destination, colored when it is short of space.
+function storageHoverTag({ name, notice }) {
+  if (name === null) return null;
+  return { label: `録画先：${notice ? '⚠ ' : ''}${name}`, tone: notice ? (notice.strong ? 'danger' : 'warning') : null };
+}
+
 export function isReservationDisplayTarget(program, now = Date.now()) {
   return finite(program?.start) && finite(now) && program.start - now >= RESERVATION_DISPLAY_LEAD_MS;
 }
@@ -135,7 +141,7 @@ export function buildReservationListModels(programs, options = {}) {
       id,
       detailUrl: programDetailUrl({ id }),
       fullTitle,
-      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program), seriesTitle }),
+      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: [...reservationTags(program), storageHoverTag(storageDisplay)], statusTones: true, seriesTitle }),
       displayTitle: showSeriesTitles('reserves') && seriesTitle || fullTitle,
       detail: normalizeDisplayText(program?.detail, true),
       category,
@@ -252,7 +258,7 @@ export function buildNextReservationView(programs, now = Date.now(), options = {
         series: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
         title: String(program.title || program.fullTitle || 'タイトル未取得'),
         timelineTitle: showSeriesTitles('reserves') && seriesTitle || epgProgramTitle(program),
-        hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: reservationTags(program), seriesTitle }),
+        hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: [...reservationTags(program), storageHoverTag(storageDisplay)], statusTones: true, seriesTitle }),
         channelName: String(channel.name || 'チャンネル未取得'),
         channelText: [String(channel.name || 'チャンネル未取得'), identifier].filter(Boolean).join(' · '),
         channelLogoUrl: channelLogoUrl(channel),

@@ -45,6 +45,11 @@ html:has(#app > .app-shell) { overflow: hidden; }
   .header-program-search:not(.is-expanded) .header-program-search-button { color: var(--header-ink); }
   .header-program-search.is-expanded { position: absolute; top: calc(var(--header-height) + 7px); right: 76px; z-index: 91; width: min(290px,calc(var(--wui-viewport-width) - 100px)); box-shadow: var(--shadow); }
 }
+/* Tabs inside a page: the chosen one is filled like the current page in the sidebar.
+   On the header band the tabs keep their own white mark. */
+.page-tabs { display: flex; gap: 4px; min-width: 0; padding: 4px; overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; background: var(--panel-subtle); }
+.page-tabs button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 7px; padding: 6px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); white-space: nowrap; cursor: pointer; }
+:is(.page-tabs button,.mobile-page-toolbar .series-tabs a):is([aria-selected="true"],[aria-current]) { background: var(--base); color: #fff; font-weight: var(--font-heading-weight); }
 /* Header action primitives: content-side form controls and dialogs keep their own sizing. */
 .header-page-actions .button,
 .header-page-actions input[type="search"],
@@ -378,6 +383,7 @@ button.toast-content { width: 100%; padding: 0; border: 0; background: none; fon
 :root[data-palette-style="duo"] .app-header :is(.header-page-title h1,.server-clock,.header-logout-button) { color: var(--header-ink); }
 :root[data-palette-style="duo"] .app-header .server-clock.is-unsynchronized { color: color-mix(in srgb,var(--header-ink) 48%,transparent); }
 :root[data-palette-style="duo"] .nav-item.is-active { background: var(--accent); color: var(--nav-ink); }
+:root[data-palette-style="duo"] :is(.page-tabs button,.mobile-page-toolbar .series-tabs a):is([aria-selected="true"],[aria-current]) { background: var(--accent); color: var(--nav-ink); }
 :root[data-palette-style="duo"] .nav-item.is-active .badge:not(.badge-alert) { background: color-mix(in srgb,var(--nav-ink) 12%,transparent); color: var(--nav-ink); }
 :root[data-palette-style="duo"] .nav-item.is-active .recorded-count-separator { color: var(--nav-ink); }
 :root[data-palette-style="duo"] .nav-item.is-active .nav-status-dot { background: var(--nav-ink); }

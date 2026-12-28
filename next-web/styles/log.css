@@ -34,35 +34,7 @@
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  border-bottom: 1px solid var(--border);
 }
-
-.log-source-tabs {
-  display: flex;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.log-source-tabs button {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 9px 16px;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font: var(--font-heading-weight) 14px/1.4 var(--font-ui);
-  cursor: pointer;
-}
-
-.log-source-tabs button[aria-selected="true"] {
-  border-bottom-color: var(--brand);
-  color: var(--brand-text);
-}
-
-:root[data-theme="dark"] .log-source-tabs button[aria-selected="true"] { color: var(--log-selected); }
 
 .log-service-dot {
   width: 7px;
@@ -73,6 +45,8 @@
   box-shadow: 0 0 0 2px color-mix(in srgb,currentColor 8%,transparent);
 }
 
+/* The filled tab can be as green as the dot, so give the dot a clear ring there. */
+.log-source-tabs [aria-selected="true"] .log-service-dot { box-shadow: 0 0 0 2px color-mix(in srgb,currentColor 80%,transparent); }
 .log-service-dot[data-state="online"] { background: #45a66f; }
 .log-service-dot[data-state="checking"] { background: #d7aa44; }
 .log-service-dot[data-state="stopped"] { background: var(--danger); }
@@ -224,7 +198,7 @@
 }
 
 @media (max-width: 640px) {
-  .log-source-tabs { width: 100%; overflow-x: auto; }
+  .log-source-tabs { width: 100%; }
   .log-source-tabs button { flex: 1 0 auto; padding-inline: 10px; }
   .log-toolbar > * { flex: 1 1 100%; }
   .log-toolbar .log-level,.log-toolbar .log-copy { flex: 1 1 calc(50% - var(--space-2)); }

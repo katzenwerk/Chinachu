@@ -114,7 +114,7 @@ export function renderLogPage(container, query = new URLSearchParams()) {
   page.innerHTML = `
     <section class="panel log-page-panel" aria-label="サービスとログ">
       <div class="log-service-row">
-        <div class="log-source-tabs" role="tablist" aria-label="表示切替">
+        <div class="page-tabs log-source-tabs" role="tablist" aria-label="表示切替">
           ${Object.entries(SOURCE_LABELS).map(([value, label]) => `<button type="button" role="tab" data-source="${value}" aria-selected="${value === source}">${value === 'operator' || value === 'wui' || value === 'mirakurun' ? '<span class="log-service-dot" aria-hidden="true"></span>' : ''}<span>${label}</span></button>`).join('')}
         </div>
         <div class="log-service-action" hidden>
