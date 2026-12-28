@@ -476,4 +476,8 @@ test('blocks migration while recording, resume is pending, or a reservation is i
 		assert.match(result.stderr, message);
 		fs.writeFileSync(target, '[]');
 	}
+	fs.writeFileSync(path.join(root, 'data/reserves2.json'), '[{');
+	const unreadable = shell(root, '\nservice_setup_guard_activity');
+	assert.equal(unreadable.status, 2);
+	assert.match(unreadable.stderr, /確認できませんでした.*reserves2\.json/);
 });

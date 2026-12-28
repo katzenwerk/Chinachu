@@ -2491,7 +2491,9 @@ function recordingFinalName(recordedPath) {
 // WUIのシリーズ管理Workerが公開した確定TID。新しい台帳は作らない。
 const recordedFolderOrganizer = require('./lib/recorded-folder-organizer');
 let recordedSeriesIndex = new Map();
-let recordedSeriesGeneration = '';
+// Being received; replaces the index above only when complete.
+let pendingSeriesIndex = null;
+let pendingSeriesGeneration = '';
 
 function completedRecordedPath(program) {
 	const source = program.recorded;
@@ -2526,14 +2528,18 @@ function updateRecordedSeriesIndex(message) {
 	if (typeof message.generation !== 'string' || !message.generation ||
 		!Array.isArray(message.entries) || message.entries.length > 512) return { accepted: false };
 	if (message.reset === true) {
-		recordedSeriesIndex = new Map();
-		recordedSeriesGeneration = message.generation;
+		pendingSeriesIndex = new Map();
+		pendingSeriesGeneration = message.generation;
 	}
-	if (recordedSeriesGeneration !== message.generation) return { accepted: false };
+	if (!pendingSeriesIndex || pendingSeriesGeneration !== message.generation) return { accepted: false };
 	for (const row of message.entries) {
 		if (!Array.isArray(row) || row.length !== 3 || typeof row[0] !== 'string' ||
 			!row[0] || !Number.isSafeInteger(row[1]) || row[1] <= 0 || typeof row[2] !== 'string') continue;
-		recordedSeriesIndex.set(row[0], { tid: row[1], title: row[2] });
+		pendingSeriesIndex.set(row[0], { tid: row[1], title: row[2] });
+	}
+	if (message.last === true) {
+		recordedSeriesIndex = pendingSeriesIndex;
+		pendingSeriesIndex = null;
 	}
 	return { accepted: true };
 }

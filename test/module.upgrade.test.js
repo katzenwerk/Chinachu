@@ -26,7 +26,7 @@ test('Upgrade validates the target before restoration and only recovers an uncha
 	fs.writeFileSync(path.join(root, 'package.json'), '{"version":"1.0.0"}');
 	fs.writeFileSync(path.join(root, 'package-lock.json'), '{"version":"1.0.0","packages":{"":{"version":"1.0.0"}}}');
 	for (const scenario of ['runtime', 'docs', 'same', 'same-pulled', 'same-activation-failure', 'prepare-failure', 'stop-failure', 'merge-unapplied',
-		'merge-dirty', 'merge-applied', 'merge-wrong-head', 'activate-failure', 'bootstrap-failure', 'verify-failure', 'busy']) {
+		'merge-dirty', 'merge-applied', 'merge-wrong-head', 'activate-failure', 'bootstrap-failure', 'verify-failure', 'busy', 'activity-unknown']) {
 		const result = shell(root, String.raw`
 scenario="$3"; : > calls; echo head > current-head; : > tracked-diff
 id() { [ "$1" = -u ] && echo 0; }
@@ -85,7 +85,7 @@ upgrade_prepare_target() {
 upgrade_revalidate_pm2_manager() { return 0; }
 upgrade_activity_snapshot() { printf '0\tnone\n'; }
 upgrade_show_activity() { return 0; }
-service_setup_guard_activity() { [ "$scenario" != busy ] || { echo '録画中のためサービス操作を中止します（録画の終了：12/20 23:26）。' >&2; return 1; }; }
+service_setup_guard_activity() { [ "$scenario" != activity-unknown ] || { echo unreadable >&2; return 2; }; [ "$scenario" != busy ] || { echo '録画中のためサービス操作を中止します（録画の終了：12/20 23:26）。' >&2; return 1; }; }
 service_setup_check_startup() { return 0; }
 upgrade_confirm() { echo confirm >> calls; }
 upgrade_confirm_activity() { echo confirm-activity >> calls; }
@@ -169,8 +169,8 @@ chinachu_upgrade --allow-source-build
 		else {
 			const expected = ['prepare:27.12.0:true:true:--allow-source-build'];
 			// Recording does not stop the upgrade; it is said and asked about on its own (thorn.34).
-			if (scenario !== 'prepare-failure') expected.push(scenario === 'busy' ? 'confirm-activity' : 'confirm', 'stop:chinachu-operator');
-			if (!['prepare-failure', 'stop-failure'].includes(scenario)) expected.push('merge');
+			if (!['prepare-failure', 'activity-unknown'].includes(scenario)) expected.push(scenario === 'busy' ? 'confirm-activity' : 'confirm', 'stop:chinachu-operator');
+			if (!['prepare-failure', 'activity-unknown', 'stop-failure'].includes(scenario)) expected.push('merge');
 			if (['stop-failure', 'merge-unapplied'].includes(scenario)) expected.push('restart:27.12.0:chinachu-operator');
 			if (['activate-failure', 'bootstrap-failure', 'verify-failure', 'runtime', 'busy'].includes(scenario)) {
 				expected.push('node:27.12.0', 'dependencies-publish:27.12.0');
@@ -183,6 +183,7 @@ chinachu_upgrade --allow-source-build
 			}
 			assert.deepEqual(events, expected, scenario);
 		}
+		if (scenario === 'activity-unknown') assert.match(result.stderr, /unreadable/);
 		if (scenario === 'merge-unapplied') assert.match(result.stderr, /以前の作業ツリーを確認済み/);
 		if (scenario === 'merge-applied') assert.match(result.stderr, /HEAD: target、作業ツリーは未確認/);
 		if (scenario === 'merge-wrong-head') assert.match(result.stderr, /HEAD が予定と一致しません（実際: unexpected、予定: target）/);

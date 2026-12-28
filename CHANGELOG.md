@@ -5,6 +5,8 @@
 - (BETA) When no folder fits, organizing recordings can now create one named after the series and move the recording into it. Off by default. With automatic organizing also on, this happens after each recording.
 - The rule list shows where each rule records. The tooltips and details of reservations and recordings show it too.
 - Storage warnings now say why they appear, with the forecast and when the free space was last checked.
+- Tuners that Mirakurun reports as faulty no longer count when conflicts are worked out.
+- Fixed recordings sometimes going into the wrong folder after the Operator was restarted, when automatic organizing is on.
 
 ## Library
 
@@ -21,6 +23,7 @@
 ## Miscellaneous
 
 - `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
+- `./chinachu upgrade` now stops and says why when it cannot read the recordings or reservations. Skipped reservations are no longer shown as the next recording.
 
 # Chinachu 0.10.7-thorn.55
 

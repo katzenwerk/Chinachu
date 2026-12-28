@@ -1198,12 +1198,22 @@ service_setup_json_has_pid () {
   ' "$1"
 }
 
+# Returns 1 while recording or shortly before, and 2 when that cannot be told.
 service_setup_guard_activity () {
   "$BOOTSTRAP_NODE_COMMAND" -e '
     const fs = require("fs"), now = Date.now(), guard = Number(process.argv[1]) * 1000;
     const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
-    const arrays = ["recording", "recorded", "reserves", "reserves2"].map(name => read("data/" + name + ".json"));
-    if (!arrays.every(Array.isArray)) throw new Error("録画・予約データの形式が不正です");
+    const arrays = ["recording", "recorded", "reserves", "reserves2"].map(name => {
+      const file = "data/" + name + ".json";
+      try {
+        const rows = read(file);
+        if (!Array.isArray(rows)) throw new Error("JSON 配列が必要です");
+        return rows;
+      } catch (error) {
+        fs.writeSync(2, "録画・予約の状態を確認できませんでした。" + file + " : " + error.message.split("\n")[0] + "\n");
+        process.exit(2);
+      }
+    });
     const [recording, , reserves] = arrays;
     const refuse = text => { fs.writeSync(2, text + "\n"); process.exit(1); };
     if (recording.length) refuse("録画中のためサービス操作を中止します。");

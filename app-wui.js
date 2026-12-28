@@ -239,18 +239,24 @@ const progLookupStore = progLookupStoreModule.createProgLookupStore({ path: SERI
 // シリーズ確定結果の小さな索引だけを既存IPCでOperatorへ渡す。送信は世代順。
 let organizerIndexDelivery = Promise.resolve();
 let recordedFolderSeries = null;
+// The Operator keeps the index in memory only: the process the latest one was sent to.
+let organizerIndexPid = null;
+let organizerIndexSending = 0;
+let organizerIndexError = '';
 function publishOrganizerIndex(generation, identities) {
 	if (config.recordedFolderOrganizeEnabled !== true) return;
+	const pid = status.operator.pid;
+	organizerIndexSending++;
 	organizerIndexDelivery = organizerIndexDelivery.catch(() => {}).then(async () => {
 		const isCurrent = () => seriesService.getSnapshot().generation === generation;
 		if (!isCurrent()) return;
 		let entries = [];
 		let bytes = 0;
 		let reset = true;
-		const send = async () => {
+		const send = async last => {
 			if (!isCurrent()) return false;
 			const result = await storageRefreshIpc.request({ socketPath: RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 },
-				{ organizerIndex: true, generation, reset, entries });
+				{ organizerIndex: true, generation, reset, last, entries });
 			if (!result?.accepted) return false;
 			reset = false;
 			entries = [];
@@ -260,12 +266,25 @@ function publishOrganizerIndex(generation, identities) {
 		for (const entry of identities || []) {
 			const size = Buffer.byteLength(JSON.stringify(entry), 'utf8') + 2;
 			if (size > 48 * 1024) continue;
-			if ((entries.length >= 512 || bytes + size > 48 * 1024) && !await send()) return;
+			if ((entries.length >= 512 || bytes + size > 48 * 1024) && !await send(false)) return;
 			entries.push(entry);
 			bytes += size;
 		}
-		await send();
-	}).catch(error => util.log('WARNING: recorded organizer series IPC: ' + error.message));
+		await send(true);
+	}).then(() => {
+		organizerIndexPid = pid;
+		organizerIndexError = '';
+	}, error => {
+		organizerIndexPid = null;
+		// It is tried again every few seconds: say the same reason once.
+		if (organizerIndexError !== error.message) util.log('WARNING: recorded organizer series IPC: ' + error.message);
+		organizerIndexError = error.message;
+	}).finally(() => { organizerIndexSending--; });
+}
+// After the Operator was restarted, or when sending failed.
+function resendOrganizerIndex() {
+	if (!recordedFolderSeries || organizerIndexSending || !status.operator.alive || organizerIndexPid === status.operator.pid) return;
+	publishOrganizerIndex(recordedFolderSeries.generation, recordedFolderSeries.entries);
 }
 // Keeps in the MP4 ledger what only the TS recordings tell about an MP4, while they are there.
 async function saveLibraryEvidence() {
@@ -1724,6 +1743,7 @@ function processChecker() {
 	status.operator.alive = pid !== null;
 	status.operator.pid = pid;
 	ios.emit('status', status);
+	resendOrganizerIndex();
 	setTimeout(processChecker, 5000);
 }
 if (seriesUseSyobocal) {

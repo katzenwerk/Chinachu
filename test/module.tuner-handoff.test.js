@@ -75,4 +75,6 @@ test('reservations conflict only when the tuners cannot take them from the start
 		const conflicts = findTunerConflicts(programs, tuners.split(' ').map(types => ({ types: types.split('+') })));
 		assert.equal([...conflicts].map(row => row.id).join(), expected, name);
 	}
+	const faulty = findTunerConflicts([program('1', 'GR/20', 0, 10), program('2', 'GR/21', 0, 10)], [{ types: ['GR'], isFault: true }, { types: ['GR'], isFault: false }]);
+	assert.equal(faulty.size, 1, 'a faulty tuner takes nothing');
 });
