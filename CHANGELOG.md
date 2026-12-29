@@ -29,6 +29,7 @@
 - A finished TS analysis is now listed as complete in the task monitor. Problems it found are shown in the TS results below.
 - Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
 - Fixed some recordings being left out when filtering by destination, and from the count on the storage page.
+- Fixed notices and the task monitor reporting a problem when the only errors were at the very end of a recording, where the programme changes.
 
 ## Performance
 
