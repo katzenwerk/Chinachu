@@ -11,6 +11,9 @@ async function loadRecordedResultsPageRaw(options = {}) {
 	if (Array.isArray(options.results)) params.set('results', options.results.join(','));
 	if (options.ruleUid) params.set('ruleUid', options.ruleUid);
 	if (options.tsIssues) params.set('tsIssues', '1');
+	if (options.attention) params.set('attention', '1');
+	if (options.channelId) params.set('channelId', options.channelId);
+	if (options.storage) params.set('storage', options.storage);
 
   const response = await fetch(`/api/match.json?${params}`, {
     method: 'GET',

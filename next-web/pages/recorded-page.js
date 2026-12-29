@@ -5,12 +5,9 @@ import { createReservationListRenderer } from '../components/reservation-list-ro
 import { headerCompactMedia } from '../components/mobile-layout.js';
 import { createHoverPopupController } from '../components/hover-popup-controller.js';
 import {
-  loadAllRecordedResults,
-  loadRecordedResultsWithStoragePaths,
   loadRecordedResultsPage
 } from '../services/recorded-results-client.js';
 import { buildRecordedResultModels } from '../services/recorded-result-model.js';
-import { hasRecordedResultWarnings } from '../services/recorded-result-warnings.js';
 import { buildRecordedCardModels, createRecordedCard } from '../components/recorded-card.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
@@ -24,7 +21,7 @@ import { loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
 import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext } from '../services/series-event-model.js';
 import { loadResource } from '../services/api-client.js';
-import { resolveRecordedStorage, resolveStorageFilter } from '../services/storage-model.js';
+import { resolveStorageFilter } from '../services/storage-model.js';
 
 const SEARCH_DELAY_MS = 280;
 const RESULT_OPTIONS = [
@@ -84,7 +81,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   let viewMode = readStoredView();
   let warningsOnly = query.get('attention') === '1';
   let tsIssuesOnly = query.get('tsIssues') === '1';
-  let filteredCache = null;
   let items = [];
   let seriesTitleIndex = new Map();
   let seriesEventIndex = new Map();
@@ -247,63 +243,15 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     return selected.length ? selected : ALL_RESULTS.slice();
   }
 
-  function invalidateFilteredCache() {
-    filteredCache = null;
-  }
-
-  function matchesScopedResult(item) {
-    const storage = resolveStorageFilter(storageData, storageToken);
-    return (!channelId || String(item?.channel?.id ?? '') === channelId) &&
-      (storageToken === null || storage !== null && resolveRecordedStorage(storageData, item) === storage);
-  }
-
-  async function loadScopedResults(options) {
-    const attention = warningsOnly, ts = tsIssuesOnly;
-    const loadAll = storageToken === null ? loadAllRecordedResults : loadRecordedResultsWithStoragePaths;
-    const [allItems, tsItems] = await Promise.all([
-      loadAll({ ...options, tsIssues: ts && !attention }),
-      attention && ts ? loadAll({ ...options, tsIssues: true }) : []
-    ]);
-    const tsKeys = new Set(tsItems.map(item => item.key));
-    return allItems.filter(item => matchesScopedResult(item) &&
-      (!attention || hasRecordedResultWarnings(item) || ts && tsKeys.has(item.key)));
-  }
-
   async function loadResults(options) {
-    options = { ...options, tsIssues: tsIssuesOnly };
-    if (!warningsOnly && !channelId && storageToken === null) return loadRecordedResultsPage(options);
     if (storageToken !== null && storageData === null) {
       const data = await loadResource('storage');
       if (!Array.isArray(data?.storages)) throw new Error('Storage API response is invalid');
       storageData = data;
       if (isActive()) updateScopedFilters();
     }
-    const key = JSON.stringify({ search: options.search || '', ruleUid: options.ruleUid || '',
-      results: options.results || [], channelId, warningsOnly, tsIssuesOnly, storageToken });
-    if (filteredCache === null || filteredCache.key !== key) {
-      const promise = loadScopedResults({
-        search: options.search,
-        ruleUid: options.ruleUid,
-        results: options.results,
-        limit: 200,
-        signal: options.signal
-      });
-      filteredCache = { key, promise };
-      promise.catch(() => {
-        if (filteredCache?.promise === promise) filteredCache = null;
-      });
-    }
-    const filtered = await filteredCache.promise;
-    const pageNumber = Math.max(1, Number(options.page) || 1);
-    const pageSize = Math.max(1, Number(options.limit) || LIST_PAGE_SIZE);
-    const offset = (pageNumber - 1) * pageSize;
-    return {
-      items: filtered.slice(offset, offset + pageSize),
-      total: filtered.length,
-      page: pageNumber,
-      pageSize,
-      totalPages: filtered.length === 0 ? 0 : Math.ceil(filtered.length / pageSize)
-    };
+    return loadRecordedResultsPage({ ...options, tsIssues: tsIssuesOnly, attention: warningsOnly,
+      channelId, storage: storageToken });
   }
 
   function saveViewState() {
@@ -589,7 +537,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       const nextSearch = searchInput.value;
       if (nextSearch === search) return;
       search = nextSearch;
-      invalidateFilteredCache();
       viewStates.list.loaded = false;
       viewStates.card.loaded = false;
       loadPage(true);
@@ -625,7 +572,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       window.clearTimeout(searchTimer);
     }
     updateScopedFilters();
-    invalidateFilteredCache();
     viewStates.list.loaded = false;
     viewStates.card.loaded = false;
     loadPage(true);
@@ -681,7 +627,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     scheduleSearch();
   });
   function onResultsFilterChanged() {
-    invalidateFilteredCache();
     viewStates.list.loaded = false;
     viewStates.card.loaded = false;
     updateFilterControl();
@@ -705,7 +650,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     if (nextView === viewMode || !['list', 'card'].includes(nextView)) return;
     if (loading) {
       requestController?.abort();
-      invalidateFilteredCache();
     }
     saveViewState();
     viewMode = nextView;
@@ -738,7 +682,6 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   inlineFilterMedia.addEventListener('change', syncFilterLayout);
   syncFilterLayout();
   const unsubscribe = subscribeMatchNotifications(() => {
-    invalidateFilteredCache();
     requestDynamicRefresh();
   });
   const unsubscribeSeries = subscribeSeriesNotifications(update => {

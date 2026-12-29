@@ -276,7 +276,11 @@
 				status: request.query && request.query.status,
 				results: request.query && request.query.results,
 				ruleUid: request.query && request.query.ruleUid,
-				tsIssues: request.query && request.query.tsIssues
+				tsIssues: request.query && request.query.tsIssues,
+				attention: request.query && request.query.attention,
+				channelId: request.query && request.query.channelId,
+				storage: request.query && request.query.storage,
+				storages: request.query && request.query.storage ? storageHealth.getDestinations(config) : []
 			});
 			response.head(200);
 			response.end(JSON.stringify(pageResult));
