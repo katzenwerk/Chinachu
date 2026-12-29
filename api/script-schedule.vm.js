@@ -26,7 +26,13 @@ if (notModified) {
 		response.error(500);
 	});
 } else {
-	response.setHeader('content-length', cached.body.length);
-	response.head(200);
-	response.end(request.method === 'GET' ? cached.body : undefined);
+	// Kept deflated in memory; make sure that is done, so the plain body is not kept for it.
+	cached.identity().then(function (buffer) {
+		cached.deflated().catch(function () {});
+		response.setHeader('content-length', buffer.length);
+		response.head(200);
+		response.end(request.method === 'GET' ? buffer : undefined);
+	}, function () {
+		response.error(500);
+	});
 }

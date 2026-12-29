@@ -144,6 +144,13 @@ export async function searchSeriesTitles(query, { signal, kind } = {}) {
   return result.results;
 }
 
+// Asked for when a correction starts; lists and details do not carry it.
+export async function loadSeriesCorrectionToken(event) {
+  const data = await loadSeriesProjection({ event: event.key, generation: event.generation });
+  return [...data.series.flatMap(item => item.episodes.flatMap(episode => episode.events)),
+    ...data.attention.flatMap(group => group.events || [])].find(item => item.key === event.key)?.correctionToken || null;
+}
+
 export async function previewSeriesSelection({ eventKey, tid, seriesId, episode = null, episodeKeys, generation, contextToken }, { signal } = {}) {
   const result = await requestJson('/api/series/preview.json', {
     method: 'POST', signal, body: JSON.stringify({ eventKey, tid, seriesId, episode, episodeKeys, generation, contextToken })

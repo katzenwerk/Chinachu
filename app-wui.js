@@ -503,15 +503,18 @@ var schedule  = [];
 let scheduleResponse = null;
 function getScheduleResponse() {
 	if (scheduleResponse === null) {
-		const body = Buffer.from(JSON.stringify(schedule));
+		let body = Buffer.from(JSON.stringify(schedule));
 		const hash = require('crypto').createHash('sha1').update(body).digest('base64url');
 		let deflated = null;
+		// Browsers take the deflated body, so only that one stays in memory.
+		const inflated = () => new Promise((resolve, reject) => zlib.inflate(compressed, (error, buffer) => error ? reject(error) : resolve(buffer)));
+		let compressed = null;
 		scheduleResponse = {
-			body,
+			identity: () => body ? Promise.resolve(body) : inflated(),
 			etag: '"' + hash + '"',
 			deflatedEtag: '"' + hash + '-deflate"',
 			deflated: () => deflated ??= new Promise((resolve, reject) => zlib.deflate(body, (error, buffer) => {
-				if (error) { deflated = null; reject(error); } else resolve(buffer);
+				if (error) { deflated = null; reject(error); } else { compressed = buffer; body = null; resolve(buffer); }
 			}))
 		};
 	}

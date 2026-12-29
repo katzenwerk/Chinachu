@@ -1,5 +1,5 @@
 import {
-  previewSeriesSelection, removeSeriesOverride, removeSeriesWorkRule, saveSeriesOverride,
+  loadSeriesCorrectionToken, previewSeriesSelection, removeSeriesOverride, removeSeriesWorkRule, saveSeriesOverride,
   saveSeriesOverridesBulk, searchSeriesTitles, loadSeriesDictionary, loadSeriesProjection
 } from '../services/series-client.js';
 import { additionalSeason } from './series-registry-dialog.js';
@@ -263,7 +263,7 @@ export function openSeriesCorrectionDialog({
     `${activeWorkRule.serviceName || '同一放送局'}の同じ作品系統へ${activeWorkRule.seriesId || 'TID ' + activeWorkRule.tid}を適用中です。` : '';
   let episodeExplicit = manualEpisode !== null;
   let previewSequence = 0;
-  let contextToken = event.correctionToken || null;
+  let contextToken = null;
   let ruleToken = event.ruleToken || null;
   let validationToken = null;
   let changedContext = null;
@@ -304,6 +304,8 @@ export function openSeriesCorrectionDialog({
       episodeStatus.textContent = episode.value ? '入力したEPを手動指定として保存します。' : 'EPを未指定として保存します。';
     }
     try {
+      contextToken ??= await loadSeriesCorrectionToken(event);
+      if (sequence !== previewSequence) return;
       const preview = await previewSeriesSelection({
         eventKey: event.key,
         generation: event.generation,

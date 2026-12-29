@@ -19,7 +19,7 @@ import { programActionItems } from '../services/program-actions.js';
 import { buildMp4DetailModel } from '../services/program-detail-model.js';
 import { recordingPostProcessingStates, seriesRecordingIndicator, seriesRecordingStatuses } from '../services/recorded-result-warnings.js';
 import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
-import { loadSeriesProjection, loadSeriesRecordingJobs, loadSeriesStatus, removeSeriesOverride, setSeriesHidden } from '../services/series-client.js';
+import { loadSeriesCorrectionToken, loadSeriesProjection, loadSeriesRecordingJobs, loadSeriesStatus, removeSeriesOverride, setSeriesHidden } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
 import { subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 import {
@@ -1332,7 +1332,9 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (action === 'series-episode') return openCorrection(context, true);
       if (action === 'series-remove' && context.manual &&
           window.confirm('このイベントの手動指定を解除し、自動判定へ戻しますか？')) {
-        removeSeriesOverride(context.eventKey, { generation: context.event?.generation, contextToken: context.event?.correctionToken }).then(() => afterCorrection(context.eventKey))
+        loadSeriesCorrectionToken({ key: context.eventKey, generation: context.event?.generation })
+          .then(contextToken => removeSeriesOverride(context.eventKey, { generation: context.event?.generation, contextToken }))
+          .then(() => afterCorrection(context.eventKey))
           .catch(error => window.alert(`手動指定を解除できませんでした: ${error.message}`));
       }
       if (action === 'series-hidden' && context.kind === 'series') {

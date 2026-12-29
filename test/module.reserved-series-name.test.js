@@ -146,16 +146,16 @@ test('the series worker publishes current reservations with confirmed episode su
 		return result.error || JSON.parse(Buffer.from(result.body)).result;
 	};
 	const programKey = makeCanonicalKey(program);
-	const eventToken = (item, key) => item.episodes.flatMap(episode => episode.events)
-		.find(event => event.key === key).correctionToken;
-	const context = { eventKey: programKey, tid: 1, episode: 7, contextToken: eventToken(refreshed, programKey) };
+	const eventToken = async (id, key) => (await view(id, { mode: 'event', event: key })).episodes
+		.flatMap(episode => episode.events).find(event => event.key === key).correctionToken;
+	const context = { eventKey: programKey, tid: 1, episode: 7, contextToken: await eventToken(421, programKey) };
 	const preview = await correction(43, 'previewManualSelection', context);
 	assert.ok(preview.validationToken, preview.message);
 	writeAtomic(ledgerPaths.match, [{ key: makeCanonicalKey(program), status: 'RECORDED', recording: { recordedId: program.id } }]);
 	const mirrored = await update(5);
 	assert.equal(mirrored.changed, false);
 	assert.equal(mirrored.metrics.affectedSeries, 0);
-	assert.equal(eventToken(await view(51, input), programKey), context.contextToken);
+	assert.equal(await eventToken(51, programKey), context.contextToken);
 	assert.equal((await correction(52, 'previewManualSelection', context)).validationToken, preview.validationToken);
 	writeAtomic(ledgerPaths.recorded, [recorded, { ...program, fullTitle: 'Corrected EPG title #7',
 		recorded: file('a.ts'), recordedDurationSeconds: 1730 }]);
@@ -212,7 +212,7 @@ test('the series worker publishes current reservations with confirmed episode su
 	assert.equal(linked.manualGeneration, createSeriesManualStore({ path: file('manual.json') }).getGeneration());
 	assert.equal((await readMp4Link(worker, 'mp4-unknown-title')).series, null);
 	const recordedKey = makeCanonicalKey(recorded);
-	const oldContext = eventToken(await view(82, input), recordedKey);
+	const oldContext = await eventToken(82, recordedKey);
 	writeAtomic(ledgerPaths.match, [{ key: recordedKey, status: 'RECORDED', recording: { recordedId: recorded.id } }]);
 	assert.equal((await update(83)).changed, false);
 	const removed = await correction(84, 'removeManualOverride', { eventKey: recordedKey, contextToken: oldContext });
