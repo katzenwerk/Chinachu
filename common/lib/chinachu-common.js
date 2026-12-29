@@ -44,17 +44,13 @@ exports.jsonWatcher = function (filepath, callback, option) {
 		}
 	}
 
-	var data = null;
-
 	var parse = function (err, json) {
 		if (err) {
 			callback('WARN: Failed to read `' + filepath + '`. (' + err + ')', null, null);
 		} else {
-			data = null;
-
 			try {
-				data = JSON.parse(json);
-				callback(null, data, 'READ: `' + filepath + '` is updated.');
+				// Not kept here: a ledger the caller does not hold can be freed.
+				callback(null, JSON.parse(json), 'READ: `' + filepath + '` is updated.');
 			} catch (e) {
 				callback('WARN: `' + filepath + '` is invalid. (' + e + ')', null, null);
 			}
