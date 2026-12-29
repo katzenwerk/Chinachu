@@ -74,8 +74,10 @@ export async function loadSeriesProjection({ signal, id, groupId, event, eventKe
   if (query[1].body) {
     query[1].body = JSON.stringify({ ...JSON.parse(query[1].body), generation: state.generation });
   } else query[0] += (query[0].includes('?') ? '&' : '?') + 'generation=' + encodeURIComponent(state.generation);
-  const key = state.generation + ':' + query[0] + (query[1].body || '');
-  let data = refreshThumbnails ? null : projections.get(key);
+  // Only pages of the list are kept. The others carry recording results, which change without a new generation.
+  const keep = !id && !groupId && !event && !eventKeys;
+  const key = state.generation + ':' + query[0];
+  let data = keep && !refreshThumbnails ? projections.get(key) : null;
   if (!data) {
     try {
       data = await sharedRead(query[0], query[1], signal);
@@ -94,8 +96,10 @@ export async function loadSeriesProjection({ signal, id, groupId, event, eventKe
       for (const entry of group.events || []) entry.generation = data.generation;
     }
     // Bound navigation cache memory; never retain complete historical projections.
-    if (!projections.has(key) && projections.size >= 24) projections.delete(projections.keys().next().value);
-    if (data.generation) projections.set(key, data);
+    if (keep && data.generation) {
+      if (!projections.has(key) && projections.size >= 24) projections.delete(projections.keys().next().value);
+      projections.set(key, data);
+    }
   }
   return { ...data, availability: data.generation === state.generation ? state.availability : data.availability };
 }

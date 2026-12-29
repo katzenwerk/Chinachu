@@ -17,7 +17,7 @@ import { subscribeMatchNotifications, subscribeSeriesNotifications } from '../se
 import { openCleanerDialog } from '../components/cleaner-dialog.js';
 import { openRecordedFolderDialog } from '../components/recorded-folder-dialog.js';
 import { bindTsImportStart } from '../services/ts-folder-import-client.js';
-import { loadSeriesProjection } from '../services/series-client.js';
+import { loadSeriesProjection, loadSeriesStatus } from '../services/series-client.js';
 import { buildSeriesTitleIndex } from '../services/program-title.js';
 import { buildSeriesEventIndex, buildSeriesIdentificationIndex, recordedSeriesContext } from '../services/series-event-model.js';
 import { loadResource } from '../services/api-client.js';
@@ -85,6 +85,8 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
   let seriesTitleIndex = new Map();
   let seriesEventIndex = new Map();
   let seriesIdentificationIndex = new Map();
+  let seriesKeys = new Set();
+  let seriesGeneration = null;
   let total = 0;
   let currentPage = 0;
   let totalPages = 0;
@@ -269,6 +271,34 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
     initialPageLoaded = state.loaded;
   }
 
+  // The series of the programs shown. Those already read are not asked for again until the series changes.
+  async function loadSeriesIndexes(programs, signal) {
+    const keys = programs.map(item => item.key).filter(Boolean);
+    const missing = keys.filter(key => !seriesKeys.has(key));
+    try {
+      if (seriesGeneration !== null && missing.length === 0) {
+        if ((await loadSeriesStatus({ signal })).generation === seriesGeneration) return null;
+      } else if (seriesGeneration !== null) {
+        return { added: true, keys: missing, snapshot: await loadSeriesProjection({ signal, eventKeys: missing, generation: seriesGeneration }) };
+      }
+    } catch (error) {
+      if (error.status !== 409) return null;
+    }
+    const snapshot = await loadSeriesProjection({ signal, eventKeys: keys }).catch(() => null);
+    return snapshot && { added: false, keys, snapshot };
+  }
+
+  function applySeriesIndexes(update) {
+    if (!update) return;
+    const { added, keys, snapshot } = update;
+    const merge = (current, next) => added ? new Map([...current, ...next]) : next;
+    seriesTitleIndex = merge(seriesTitleIndex, buildSeriesTitleIndex(snapshot));
+    seriesEventIndex = merge(seriesEventIndex, buildSeriesEventIndex(snapshot));
+    seriesIdentificationIndex = merge(seriesIdentificationIndex, buildSeriesIdentificationIndex(snapshot));
+    seriesKeys = new Set(added ? [...seriesKeys, ...keys] : keys);
+    seriesGeneration = snapshot.generation || null;
+  }
+
   function clearCards() {
     cards.forEach(card => card.dispose());
     cards.clear();
@@ -422,14 +452,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
       });
       const result = await resultPromise;
       const nextItems = reset ? result.items.slice() : appendUnique(items.slice(), result.items);
-      const seriesSnapshot = await loadSeriesProjection({ signal: controller.signal,
-        eventKeys: nextItems.map(item => item.key) }).catch(() => null);
+      const series = await loadSeriesIndexes(nextItems, controller.signal);
       if (!isActive() || sequence !== requestSequence) return;
-      seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
-      if (seriesSnapshot !== null) {
-        seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
-        seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
-      }
+      applySeriesIndexes(series);
       items = reset ? result.items.slice() : appendUnique(items.slice(), result.items);
       total = result.total;
       currentPage = result.page;
@@ -485,14 +510,9 @@ export function renderRecordedPage(container, query = new URLSearchParams(), { s
         lastResult = result;
         if (pageNumber >= result.totalPages) break;
       }
-      const seriesSnapshot = await loadSeriesProjection({ signal: controller.signal,
-        eventKeys: refreshed.map(item => item.key) }).catch(() => null);
+      const series = await loadSeriesIndexes(refreshed, controller.signal);
       if (!isActive() || sequence !== requestSequence || lastResult === null) return;
-      seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
-      if (seriesSnapshot !== null) {
-        seriesEventIndex = buildSeriesEventIndex(seriesSnapshot);
-        seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
-      }
+      applySeriesIndexes(series);
       items = refreshed;
       total = lastResult.total;
       currentPage = Math.min(pagesToReload, lastResult.totalPages || 1);
