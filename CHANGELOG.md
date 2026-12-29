@@ -14,6 +14,7 @@
 - An MP4 whose file is gone is marked as missing when you play it, run maintenance or import files.
 - TS analysis skips missing recordings.
 - The details of an MP4 show its full path, with a copy button.
+- Fixed the pictures in the library blinking while scrolling.
 
 ## Series
 

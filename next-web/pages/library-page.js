@@ -145,7 +145,8 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   let loading = false;
   let data = null;
   let loadedFiles = [];
-  let cards = [];
+  // The entries shown, by file. One whose file did not change is kept, as its picture would blink if made again.
+  let shown = new Map();
 
   container.className = 'library-page';
   const toolbar = element('div', 'series-header-toolbar library-header-toolbar');
@@ -280,27 +281,41 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     if (!data) return;
     const files = data.storage ? data.folders.length + 'フォルダ · ' + data.total + 'ファイル' : data.total + 'ファイル';
     summary.textContent = KIND_LABELS[state.kind] ? KIND_LABELS[state.kind] + 'のみ · ' + files : files;
-    cards.forEach(card => card.dispose());
-    cards = [];
+    const previous = shown;
+    shown = new Map();
     entries.className = layout === 'card' ? 'recorded-results-card-grid library-grid' : 'reservation-list library-list';
     const children = data.folders.map(folder => folderItem(folder, state, layout));
     for (const file of loadedFiles) {
       const model = fileModel(file);
+      const signature = layout + JSON.stringify(model);
+      const kept = previous.get(model.key);
+      if (kept?.signature === signature) {
+        previous.delete(model.key);
+        shown.set(model.key, kept);
+        children.push(kept.entry);
+        continue;
+      }
       let entry;
+      let dispose = null;
       if (layout === 'card') {
         const card = createRecordedCard(model, { detailButton: true, onWatch: () => playFile(file, feedback),
           onOpenDetail: () => openDetail(file) });
-        cards.push(card);
+        dispose = card.dispose;
         entry = card.element;
       } else {
         entry = createReservationListRow(model, { compactMobile: true, onOpenDetail: () => openDetail(file) });
       }
       filesByEntry.set(entry, file);
+      shown.set(model.key, { signature, entry, dispose });
       children.push(entry);
     }
+    previous.forEach(({ dispose }) => dispose?.());
     if (children.length === 0) children.push(element('p', 'reserves-message library-empty',
       state.q ? '条件に一致するファイルはありません。' : '登録されたファイルはありません。'));
-    entries.replaceChildren(...children);
+    // Entries already in place are not taken out and put back.
+    const wanted = new Set(children);
+    for (const child of [...entries.children]) if (!wanted.has(child)) child.remove();
+    children.forEach((child, index) => { if (entries.children[index] !== child) entries.insertBefore(child, entries.children[index] || null); });
     more.hidden = moreHost.hidden = !data.hasMore;
   }
 
@@ -394,7 +409,7 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
     detailDialog?.close();
     mp4Actions.dispose();
     contextMenu.destroy();
-    cards.forEach(card => card.dispose());
+    shown.forEach(({ dispose }) => dispose?.());
     clearTimeout(searchTimer);
     clearTimeout(refreshTimer);
     unsubscribe.forEach(dispose => dispose());
