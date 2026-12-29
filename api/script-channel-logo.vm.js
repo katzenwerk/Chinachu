@@ -10,7 +10,9 @@
 			// get logo
 			mirakurun.getLogoImage(serviceId)
 				.then(buffer => {
-					response.head(200);
+					// Logos rarely change; the browser keeps them for a day instead of asking again.
+					response.writeHead(200, { 'Content-Type': 'image/png',
+						'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
 					response.end(buffer, 'binary');
 				})
 				.catch(err => {
