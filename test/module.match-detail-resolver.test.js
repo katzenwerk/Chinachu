@@ -624,8 +624,6 @@ describe('Match detail resolver', function() {
 		{
 			const script = fs.readFileSync(path.resolve(__dirname, '../api/script-recorded-program-preview.vm.js'), 'utf8');
 			let errorCode = null;
-			const matchFile = '/fixture/match.json';
-			const reserves2File = '/fixture/reserves2.json';
 			const context = {
 				request: { param: { id: 'recorded-a' }, query: {} },
 				response: {
@@ -634,17 +632,9 @@ describe('Match detail resolver', function() {
 					end() {}
 				},
 				fs: {
-					existsSync(filename) {
-						assert.ok(filename === matchFile || filename === reserves2File, 'must not probe a match recording path');
-						return true;
-					},
-					readFileSync(filename) {
-						if (filename === matchFile) return JSON.stringify([v2()]);
-						if (filename === reserves2File) return JSON.stringify([program({ id: 'reserve-a' })]);
-						throw new Error(`unexpected read ${filename}`);
-					}
+					existsSync() { assert.fail('must not probe a match recording path'); }
 				},
-				define: { MATCH_DATA_FILE: matchFile, RESERVES2_DATA_FILE: reserves2File },
+				matchCache: { getItems: () => [v2()] },
 				data: { recorded: [], reserves: [], schedule: [], status: { feature: { previewer: true } } },
 				matchDetailResolver: resolver,
 				child_process: {},

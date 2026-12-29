@@ -1,30 +1,10 @@
 (function() {
-	function readOptionalArray(file) {
-		var json;
-		if (!file || !fs.existsSync(file)) return [];
-		try {
-			json = JSON.parse(fs.readFileSync(file, { encoding: 'utf8' }).replace(/^\uFEFF/, '') || '[]');
-		} catch (_) {
-			return [];
-		}
-		return Array.isArray(json) ? json : [];
-	}
-
-	function findRecorded() {
-		var items = readOptionalArray(define.MATCH_DATA_FILE || './data/match.json');
-		return matchDetailResolver.resolveRecordedProgram(request.param.id, items, {
-			recorded: data && Array.isArray(data.recorded) ? data.recorded : [],
-			reserves2: readOptionalArray(define.RESERVES2_DATA_FILE),
-			reserves: data && Array.isArray(data.reserves) ? data.reserves : [],
-			schedule: data && Array.isArray(data.schedule) ? data.schedule : []
-		}).program;
-	}
-
 	if (request.query.profile !== 'compat') return response.error(400);
 	// segment=ts asks for MPEG-TS segments (Chromium's built-in HLS); omitted keeps fMP4.
 	if (request.query.segment !== undefined && request.query.segment !== 'ts') return response.error(400);
 	var segmentType = request.query.segment === 'ts' ? 'mpegts' : 'fmp4';
-	var program = findRecorded();
+	// Both ledgers are in memory; the match cache reads its file again only when that has changed.
+	var program = matchDetailResolver.resolveRecordedProgram(request.param.id, matchCache.getItems(), data).program;
 	if (program === null) return response.error(404);
 	if (program._recordedDeleted || program.fileMissing) return response.error(410);
 	if (program.tuner && program.tuner.isScrambling) return response.error(409);

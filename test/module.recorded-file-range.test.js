@@ -34,12 +34,12 @@ async function requestFile(range, options = {}) {
 		response,
 		path,
 		data: { recorded: options.fallback ? [] : [program], reserves: [], schedule: [], status: { feature: { filer: true } } },
-		define: { MATCH_DATA_FILE: '/match.json', RESERVES2_DATA_FILE: '/reserves2.json' },
+		define: {},
+		matchCache: { getItems: () => matchItems },
 		chinachu: { getProgramById: () => options.fallback ? null : program },
 		matchDetailResolver,
 		fs: {
-			existsSync: filename => filename === '/match.json' || options.exists !== false,
-			readFileSync: filename => filename === '/reserves2.json' ? JSON.stringify(options.reserves2 || []) : JSON.stringify(matchItems),
+			existsSync: () => options.exists !== false,
 			statSync: () => ({ size: body.length }),
 			createReadStream: (_filename, { start, end }) => Readable.from([body.subarray(start, end + 1)])
 		}
@@ -123,7 +123,6 @@ async function deleteRecorded(targetScript, fileExists, options = {}) {
 			MATCH_DATA_FILE: matchPath,
 			RECORDED_DATA_FILE: recordedPathJson,
 			RECORDING_DATA_FILE: recordingPathJson,
-			RESERVES2_DATA_FILE: '/reserves2.json',
 			RECORDED_THUMBNAIL_DIR: thumbnailDir,
 			RECORDED_THUMBNAIL_SOCKET: '/recorded-thumbnail.sock'
 		},
@@ -135,6 +134,7 @@ async function deleteRecorded(targetScript, fileExists, options = {}) {
 		},
 		path,
 		matchDetailResolver,
+		matchCache: { getItems: () => match },
 		matchDeletionHistory,
 		recordedThumbnail,
 		notifyRecordedDeletion(phase) { options.trace?.phases?.push(phase); },
@@ -170,11 +170,6 @@ async function deleteRecorded(targetScript, fileExists, options = {}) {
 				return filename === matchPath || filename === recordedPathJson ||
 					(filename === recordedPath && fileExists) || (filename === thumbnailPath && options.thumbnail === true);
 			},
-			readFileSync(filename) {
-				if (filename === matchPath) return JSON.stringify(match);
-				if (filename === '/reserves2.json') return '[]';
-				throw new Error('unexpected read: ' + filename);
-			},
 			statSync() { return { isFile() { return true; } }; },
 			unlinkSync(filename) {
 				if (filename === thumbnailPath && options.thumbnail !== true) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
@@ -191,8 +186,6 @@ async function deleteRecorded(targetScript, fileExists, options = {}) {
 function requestRecordedDetail(options = {}) {
 	const recordedPath = '/fixture.m2ts';
 	const start = 1760194800000;
-	const matchPath = '/match.json';
-	const reserves2Path = '/reserves2.json';
 	const direct = { id: 'fixture', fullTitle: 'Recorded detail', recorded: recordedPath };
 	const match = options.match || [{
 		schemaVersion: 2,
@@ -214,18 +207,14 @@ function requestRecordedDetail(options = {}) {
 			error(value) { status = value; }
 		},
 		data: { recorded: options.direct === false ? [] : [direct], reserves: [], schedule: [], status: { feature: {} } },
-		define: { MATCH_DATA_FILE: matchPath, RESERVES2_DATA_FILE: reserves2Path },
+		define: {},
 		matchDetailResolver,
+		matchCache: { getItems: () => match },
 		matchDeletionHistory,
 		reservationStore: {},
 		util: { log() {} },
 		fs: {
-			existsSync(filename) { return filename === matchPath || filename === reserves2Path || filename === recordedPath && options.fileExists !== false; },
-			readFileSync(filename) {
-				if (filename === matchPath) return JSON.stringify(match);
-				if (filename === reserves2Path) return JSON.stringify(options.reserves2 || []);
-				throw new Error('unexpected read: ' + filename);
-			}
+			existsSync(filename) { return filename === recordedPath && options.fileExists !== false; }
 		}
 	};
 	vm.runInNewContext(recordedProgramScript, context);
@@ -327,17 +316,6 @@ it('resolves recorded detail from recorded but does not recover file paths from 
 	assert.equal(direct.body._recordedSource, 'recorded');
 
 	const start = 1760194800000;
-	const reserve = {
-		id: 'reserve-fixture',
-		start,
-		end: start + 1800000,
-		seconds: 1800,
-		fullTitle: 'Reserve detail',
-		channel: { id: 'channel-a', name: 'Channel A', type: 'GR' }
-	};
-	const fallback = requestRecordedDetail({ direct: false, reserves2: [reserve] });
-	assert.equal(fallback.status, 404);
-
 	const minimal = requestRecordedDetail({ direct: false });
 	assert.equal(minimal.status, 404);
 

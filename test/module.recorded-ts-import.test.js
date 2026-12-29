@@ -114,7 +114,7 @@ async function get(f, route, id, type, headers = {}, file = f.input) {
   const script = fs.readFileSync(path.join(__dirname, '..', 'api', 'script-' + route + '.vm.js'), 'utf8');
   vm.runInNewContext(script, {
     fs, path, config: {}, response, request: { method: 'GET', type, headers, query: {}, param: { id } },
-    define: { MATCH_DATA_FILE: f.data('match'), RESERVES2_DATA_FILE: f.data('reserves2') },
+    define: {}, matchCache: { getItems: () => f.read('match') },
     data: { recorded: f.read('recorded'), status: { feature: { filer: true, streamer: true } } },
     matchDetailResolver: resolver, util: { log() {} },
     child_process: { execFile(command, args, callback) {

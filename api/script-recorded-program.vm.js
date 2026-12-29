@@ -9,46 +9,6 @@ function getMatchDataFile() {
 	return './data/match.json';
 }
 
-function readMatchItems() {
-	var file = getMatchDataFile();
-	var json;
-
-	if (!fs.existsSync(file)) {
-		return [];
-	}
-
-	try {
-		json = JSON.parse(fs.readFileSync(file, { encoding: 'utf8' }).replace(/^\uFEFF/, '') || '[]');
-	} catch (e) {
-		return [];
-	}
-
-	return Array.isArray(json) ? json : [];
-}
-
-function readOptionalArray(file) {
-	var json;
-	if (!file || !fs.existsSync(file)) return [];
-	try {
-		json = JSON.parse(fs.readFileSync(file, { encoding: 'utf8' }).replace(/^\uFEFF/, '') || '[]');
-	} catch (e) {
-		return [];
-	}
-	return Array.isArray(json) ? json : [];
-}
-
-function findRecordedProgramWithMatchFallback(id) {
-	// Deletion reads the file again under its lock; showing one recording uses the rows already in memory.
-	var matchItems = request.method === 'GET' && typeof matchCache !== 'undefined' ?
-		matchCache.getItems() : readMatchItems();
-	return matchDetailResolver.resolveRecordedProgram(id, matchItems, {
-		recorded: data && Array.isArray(data.recorded) ? data.recorded : [],
-		reserves2: readOptionalArray(define.RESERVES2_DATA_FILE),
-		reserves: data && Array.isArray(data.reserves) ? data.reserves : [],
-		schedule: data && Array.isArray(data.schedule) ? data.schedule : []
-	});
-}
-
 function programHasId(value, id) {
 	return ['id', 'recordedId', 'origId', 'programId'].some(function(key) {
 		return value && value[key] !== undefined && value[key] !== null && String(value[key]) === String(id);
@@ -246,7 +206,8 @@ async function deleteRecordedProgram(id) {
 	return { statusCode: 200, result: result };
 }
 
-	var found = findRecordedProgramWithMatchFallback(request.param.id);
+	// Both ledgers are in memory; the match cache reads its file again only when that has changed.
+	var found = matchDetailResolver.resolveRecordedProgram(request.param.id, matchCache.getItems(), data);
 	var program = found.program;
 
 	if (program === null) return response.error(404);

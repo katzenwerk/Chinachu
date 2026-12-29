@@ -9,43 +9,6 @@ function getMatchDataFile() {
 	return './data/match.json';
 }
 
-function readMatchItems() {
-	var file = getMatchDataFile();
-	var json;
-
-	if (!fs.existsSync(file)) {
-		return [];
-	}
-
-	try {
-		json = JSON.parse(fs.readFileSync(file, { encoding: 'utf8' }).replace(/^\uFEFF/, '') || '[]');
-	} catch (e) {
-		return [];
-	}
-
-	return Array.isArray(json) ? json : [];
-}
-
-function readOptionalArray(file) {
-	var json;
-	if (!file || !fs.existsSync(file)) return [];
-	try {
-		json = JSON.parse(fs.readFileSync(file, { encoding: 'utf8' }).replace(/^\uFEFF/, '') || '[]');
-	} catch (e) {
-		return [];
-	}
-	return Array.isArray(json) ? json : [];
-}
-
-function findRecordedProgramWithMatchFallback(id) {
-	return matchDetailResolver.resolveRecordedProgram(id, readMatchItems(), {
-		recorded: data && Array.isArray(data.recorded) ? data.recorded : [],
-		reserves2: readOptionalArray(define.RESERVES2_DATA_FILE),
-		reserves: data && Array.isArray(data.reserves) ? data.reserves : [],
-		schedule: data && Array.isArray(data.schedule) ? data.schedule : []
-	});
-}
-
 function hasRecordedFile(program) {
 	return !!(program && program.recorded && fs.existsSync(program.recorded));
 }
@@ -196,7 +159,8 @@ async function deleteRecordedProgram(id) {
 	return { statusCode: 200, result: result };
 }
 
-	var found = findRecordedProgramWithMatchFallback(request.param.id);
+	// Both ledgers are in memory; the match cache reads its file again only when that has changed.
+	var found = matchDetailResolver.resolveRecordedProgram(request.param.id, matchCache.getItems(), data);
 	var program = found.program;
 	
 	if (program === null) return response.error(404);
