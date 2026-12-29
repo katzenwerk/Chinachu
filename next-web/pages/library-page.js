@@ -7,7 +7,7 @@ import { programMenuItems, runProgramAction } from '../components/program-action
 import { createRecordedCard } from '../components/recorded-card.js';
 import { createReservationListRow } from '../components/reservation-list-row.js';
 import { playLibraryFile, downloadLibraryFile } from '../services/library-playback.js';
-import { loadProgramActionContext, programActionLabel } from '../services/program-actions.js';
+import { recordingMenuContext } from '../services/program-actions.js';
 import { buildMp4DetailModel } from '../services/program-detail-model.js';
 import { formatRecordedCardDateTime, formatRecordedCardDuration, formatRecordedListDateTime, formatRecordedListDuration,
   recordedChannelLogoUrl } from '../services/recorded-display.js';
@@ -186,11 +186,11 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   entries.setAttribute('aria-label', 'ファイルとフォルダ');
   const filesByEntry = new WeakMap();
   let detailDialog;
-  const openDetail = (file, item) => {
+  const openDetail = file => {
     detailDialog?.close();
     detailDialog = file.kind === 'ts'
       ? openProgramDetailDialog({ id: file.id, onChanged: refresh })
-      : openProgramDetailDialog({ libraryFile: file, mp4Context: item || mp4Actions.prepare(file),
+      : openProgramDetailDialog({ libraryFile: file, mp4Context: mp4Actions.prepare(file),
         onMp4SeriesAction: mp4Actions.handle, onChanged: refresh });
   };
   const mp4Actions = createMp4SeriesActions({
@@ -198,35 +198,18 @@ export function renderLibraryPage(container, query = new URLSearchParams(), { se
   });
   // The menu lists what the detail dialog offers for the same file, from the shared action list.
   const showError = error => { feedback.textContent = String(error?.message || error); };
-  // The menu may read ahead while the pointer rests on a row, so a failure is shown when it opens.
   async function prepareMenuItem(file) {
-    if (file.kind === 'mp4') {
-      let failure = null;
-      const mp4 = await mp4Actions.prepare(file, error => { failure = error; });
-      return { file, mp4, model: buildMp4DetailModel(mp4.file, mp4), failure };
-    }
-    try {
-      const { model, seriesContext } = await loadProgramActionContext(file.id);
-      return { file, model, seriesContext, recordedId: file.id };
-    } catch (error) {
-      // Without the recording's details only the file itself can be used.
-      return { file, model: null, recordedId: file.id, failure: error };
-    }
-  }
-  function menuItems(item) {
-    if (item.failure) showError(item.failure);
-    if (item.model) return programMenuItems(item);
-    return [...['play', 'download'].map(action => ({ action, label: programActionLabel(action), group: 'primary' })),
-      { action: 'detail', label: '詳細', group: 'manage' }];
+    if (file.kind === 'mp4') return { file, mp4: { file, unresolved: true }, model: buildMp4DetailModel(file) };
+    const { model, seriesContext } = await recordingMenuContext({ ...file, recordedId: file.id });
+    return { file, model, seriesContext, recordedId: file.id };
   }
   const contextMenu = createActionContextMenu({
     label: 'ファイルの操作',
     prepareItem: prepareMenuItem,
-    prefetchKey: file => file?.id ? `${file.kind || ''}:${file.id}` : null,
-    itemsFor: menuItems,
+    itemsFor: item => programMenuItems(item),
     onAction(action, item) {
       const { file } = item;
-      if (action === 'detail') return openDetail(file, item.mp4);
+      if (action === 'detail') return openDetail(file);
       if (action === 'play') return void playFile(file, feedback);
       if (action === 'download') return downloadLibraryFile(file);
       runProgramAction(action, item, { onChanged: refresh, onMp4SeriesAction: mp4Actions.handle, onError: showError });

@@ -1,52 +1,13 @@
 import { viewportCssPixels } from '../services/ui-scale.js';
 import { PROGRAM_ACTION_GROUPS } from '../services/program-actions.js';
 
-const PREFETCH_DELAY_MS = 150;
-const PREFETCH_TTL_MS = 10000;
 let nextSubmenuId = 0;
-let nextMenuId = 0;
-
-// Reads ahead while the mouse rests on an element of container, or at once when a finger or pen
-// touches it (a long press opens the menu). resolve(event) returns a menu's prefetchTarget for
-// what is under the pointer, or null. Returns a function that removes the listeners.
-function bindPrefetch(container, resolve) {
-  let timer = 0;
-  let pendingKey = null;
-  const cancel = () => { window.clearTimeout(timer); timer = 0; pendingKey = null; };
-  const onOver = event => {
-    if (event.pointerType !== 'mouse') return;
-    const target = resolve(event);
-    if (target && target.key === pendingKey) {
-      // Still on the same item: renew a prefetch that has expired (a fresh one is kept).
-      if (!timer) target.prefetch();
-      return;
-    }
-    cancel();
-    if (!target) return;
-    pendingKey = target.key;
-    timer = window.setTimeout(() => { timer = 0; target.prefetch(); }, PREFETCH_DELAY_MS);
-  };
-  const onDown = event => {
-    if (event.pointerType === 'mouse') return;
-    resolve(event)?.prefetch();
-  };
-  container.addEventListener('pointerover', onOver);
-  container.addEventListener('pointerleave', cancel);
-  container.addEventListener('pointerdown', onDown);
-  return () => {
-    cancel();
-    container.removeEventListener('pointerover', onOver);
-    container.removeEventListener('pointerleave', cancel);
-    container.removeEventListener('pointerdown', onDown);
-  };
-}
 
 const isMenuKey = event => event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 
 // The one way a screen opens action menus. From anything in container: a right click (on phones a
 // long press, or the … button, which sends one), the context menu key and Shift+F10.
-// targetOf(event) returns { menu, item } for what is under the event, or null: the same target is
-// opened, and read ahead while the pointer rests on it, so the menu usually opens filled in.
+// targetOf(event) returns { menu, item } for what is under the event, or null.
 // beforeOpen(target, event) runs just before opening; returning false opens nothing.
 // Text fields keep the browser's own menu. Returns a function that removes the listeners.
 export function bindContextMenu(container, targetOf, { beforeOpen = null } = {}) {
@@ -65,14 +26,9 @@ export function bindContextMenu(container, targetOf, { beforeOpen = null } = {})
   };
   container.addEventListener('contextmenu', onOpen);
   container.addEventListener('keydown', onOpen);
-  const unbindPrefetch = bindPrefetch(container, event => {
-    const target = targetOf(event);
-    return target ? target.menu.prefetchTarget(target.item) : null;
-  });
   return () => {
     container.removeEventListener('contextmenu', onOpen);
     container.removeEventListener('keydown', onOpen);
-    unbindPrefetch();
   };
 }
 
@@ -81,13 +37,10 @@ let closeOpenMenu = null;
 
 // A context menu drawn from an action list ({ action, label, group, disabled, danger, title,
 // children }), grouped with separators in PROGRAM_ACTION_GROUPS order. An item with children
-// opens them in a submenu. prepareItem may load what the list needs; the menu shows at once
-// and fills in when it arrives. Focus stays on the page until an arrow key moves into the
+// opens them in a submenu. prepareItem builds what the list needs from data the screen holds, so
+// that the menu opens filled in. Focus stays on the page until an arrow key moves into the
 // menu, so a right click never leaves Enter armed on the first item.
-// With prefetchKey (what makes two items the same), the menu can run prepareItem before it opens
-// (see bindContextMenu), so it usually opens already filled in. A prefetched result is used
-// once and only for a short while, so the menu does not show an old state.
-export function createActionContextMenu({ label = '操作', className = 'recorded-context-menu', prepareItem = item => item, itemsFor, onAction, prefetchKey = null }) {
+export function createActionContextMenu({ label = '操作', className = 'recorded-context-menu', prepareItem = item => item, itemsFor, onAction }) {
   const menu = document.createElement('div');
   menu.className = className;
   menu.setAttribute('role', 'menu');
@@ -105,9 +58,6 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
   let generation = 0;
   let destroyed = false;
   let parentButton = null;
-  const menuId = ++nextMenuId;
-  const prefetched = new Map();
-  if (typeof prefetchKey !== 'function') prefetchKey = () => null;
 
   const buttonsOf = container => Array.from(container.querySelectorAll('button[data-action]'));
   const order = group => {
@@ -198,32 +148,6 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     if (focusFirst) buttonsOf(submenu).find(button => !button.disabled)?.focus({ preventScroll: true });
   }
 
-  function prefetch(item) {
-    const key = prefetchKey(item);
-    if (destroyed || !key) return;
-    const now = Date.now();
-    for (const [name, entry] of prefetched) if (now - entry.at > PREFETCH_TTL_MS) prefetched.delete(name);
-    if (prefetched.has(key)) return;
-    const request = Promise.resolve().then(() => prepareItem(item));
-    // A failed prefetch is forgotten; opening the menu then asks again and reports the error.
-    request.catch(() => { if (prefetched.get(key)?.request === request) prefetched.delete(key); });
-    prefetched.set(key, { at: now, request });
-  }
-
-  function takePrefetched(item) {
-    const key = prefetchKey(item);
-    const entry = key ? prefetched.get(key) : null;
-    if (!entry) return null;
-    prefetched.delete(key);
-    return Date.now() - entry.at <= PREFETCH_TTL_MS ? entry.request : null;
-  }
-
-  // What bindPrefetch needs to read ahead for one item in this menu, or null if it reads nothing.
-  function prefetchTarget(item) {
-    const key = item ? prefetchKey(item) : null;
-    return key ? { key: `${menuId}:${key}`, prefetch: () => prefetch(item) } : null;
-  }
-
   function close() {
     generation++;
     if (closeOpenMenu === close) closeOpenMenu = null;
@@ -240,8 +164,6 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     closeOpenMenu = close;
     const current = generation;
     point = at;
-    // A loaded prefetch resolves before the next paint, so the loading line is not seen.
-    const ready = takePrefetched(item);
     const loading = document.createElement('div');
     loading.className = 'action-context-loading';
     loading.textContent = '読み込み中…';
@@ -249,7 +171,7 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     parentButton = null;
     menu.hidden = false;
     position();
-    return (ready || Promise.resolve().then(() => prepareItem(item))).then(ready => {
+    return Promise.resolve().then(() => prepareItem(item)).then(ready => {
       if (destroyed || current !== generation) return;
       selected = ready;
       render(itemsFor(ready));
@@ -330,7 +252,6 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     element: menu,
     open,
     close,
-    prefetchTarget,
     // bindContextMenu for this menu alone: itemOf(event) returns the item under the event, or null.
     bind(container, itemOf, options) {
       return bindContextMenu(container, event => {
@@ -340,7 +261,6 @@ export function createActionContextMenu({ label = '操作', className = 'recorde
     },
     destroy() {
       destroyed = true;
-      prefetched.clear();
       close();
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);

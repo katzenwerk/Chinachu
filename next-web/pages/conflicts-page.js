@@ -7,9 +7,9 @@ import { reservationTags } from '../services/reservation-model.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createRecordedContextMenu } from '../components/recorded-context-menu.js';
 import { bindContextMenu } from '../components/action-context-menu.js';
-import { loadProgramActionContext, programActionTitle } from '../services/program-actions.js';
+import { programActionTitle } from '../services/program-actions.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
-import { seriesEventHref } from '../services/series-event-model.js';
+import { runProgramAction } from '../components/program-action-runner.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { tunerChannelKey } from '../services/reservation-capacity-model.js';
 import { operatorRecordingInfo } from '../services/recorded-result-warnings.js';
@@ -734,21 +734,12 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   }
   const menuError = error => window.alert(String(error?.message || error));
   const historyMenu = createRecordedContextMenu({
-    async prepareItem(program) {
-      const { detail, model, seriesContext } = await loadProgramActionContext(program.id);
-      return { ...program, model, key: model.eventKey, recordedId: String(program.id),
-        status: model.media.playable ? 'RECORDED' : null,
-        recordingPathMissing: !model.media.playable || model.media.recordedId !== String(program.id),
-        ruleUid: detail.program.ruleUid || detail.match?.reservationMeta?.ruleUid,
-        seriesContext };
-    },
     onAction(action, item) {
       if (action === 'play') {
         void openRecordedPlaybackOverlay({ playable: true, recordedId: item.recordedId,
           title: item.fullTitle || item.title }).catch(menuError);
       } else if (action === 'series-view') {
-        const href = seriesEventHref(item.seriesContext);
-        if (href) location.hash = href;
+        runProgramAction(action, item, { onError: menuError });
       } else if (action === 'detail' || action === 'rule' || action.startsWith('series-')) {
         openProgramDetailDialog({ id: item.recordedId, key: item.key,
           initialAction: action === 'detail' ? null : action, onChanged: changedHistory });
@@ -762,7 +753,7 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     }
   });
   const bindHistoryMenu = (element, program) => bindContextMenu(element,
-    () => ({ menu: historyMenu, item: program }), { beforeOpen: () => programHover.close() });
+    () => ({ menu: historyMenu, item: { ...program, recordedId: String(program.id) } }), { beforeOpen: () => programHover.close() });
 
   const programMenu = createProgramMenu();
   function programMenuItem(program) {

@@ -48,6 +48,35 @@ test('each kind of item offers its own actions', async () => {
   }
 });
 
+test('menus decide their items from the rows and lists the screen holds', async t => {
+  const start = Date.now() - 60000;
+  const airing = { id: 'p1', title: '架空の番組', start, end: start + 1800000, seconds: 1800, channel: { id: 'c1' } };
+  const lists = { recording: [airing], reserves: [airing, { ...airing, id: 'p2', isManualReserved: true }], rules: [] };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url);
+    return { ok: true, json: async () => lists[url.match(/^\/api\/(\w+)\.json$/)[1]] };
+  });
+  const { programActionItems, programMenuContext, recordingMenuContext } = await load();
+  const program = async id => names(programActionItems(await programMenuContext({ id, program: { ...airing, id } })));
+  // A reservation stays listed while it is recorded: recording wins, so it cannot be skipped.
+  assert.ok((await program('p1')).includes('stop'));
+  assert.ok(!(await program('p1')).includes('skip'));
+  assert.ok((await program('p2')).includes('unreserve'));
+  assert.ok((await program('p3')).includes('reserve-now'));
+
+  const past = { key: 'c1|1000|60', recordedId: 'r1', title: '架空の番組', start: 1000, end: 61000, channel: { id: 'c1' } };
+  const recording = async row => names(programActionItems(await recordingMenuContext({ ...past, ...row })));
+  // A row without the file's path still offers it, playback and deletion.
+  assert.deepEqual(await recording({}), ['play', 'download', 'rule', 'maintenance', 'series-view', 'series-change',
+    'copy-title', 'copy-path', 'search-google', 'delete']);
+  const deleted = await recording({ deletion: { reason: 'manual' }, detailSource: 'reserves2', recordingPathMissing: true });
+  assert.ok(!deleted.includes('play') && !deleted.includes('delete') && deleted.includes('remove-record'));
+  assert.ok(!(await recording({ deletionKind: 'file-missing' })).includes('play'));
+  // Only the lists were read, each once.
+  assert.deepEqual(requests.sort(), ['/api/recording.json', '/api/reserves.json', '/api/rules.json']);
+});
+
 test('search uses the linked series title, else the title without broadcast notes', async () => {
   const { programSearchTitle, programSearchUrl } = await load();
   const search = (title, shortTitle = null) => programSearchTitle({ title, shortTitle });

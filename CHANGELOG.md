@@ -38,6 +38,7 @@
 ## Performance
 
 - The WUI and the Operator use less memory, and pages load less data when there are many recordings.
+- Context menus open at once on every screen, and recording details and playback open faster when there are many recordings.
 - Fixed the WUI using more and more memory while a page was open.
 
 ## Updating

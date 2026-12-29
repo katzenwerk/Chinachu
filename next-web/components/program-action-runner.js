@@ -1,8 +1,35 @@
 import { openProgramDetailDialog } from './program-detail-dialog.js';
 import { openRecordedMaintenanceDialog } from './recorded-maintenance-dialog.js';
-import { copyProgramTitle, downloadProgramFile, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
+import { copyProgramTitle, downloadProgramFile, loadSeriesContext, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
+import { loadRecordedProgram } from '../services/program-detail-client.js';
 import { deleteRecordedFromContext, isRecordedDeletionPending, removeProgramRecord } from '../services/recorded-delete-action.js';
+import { recordedResultWarnings } from '../services/recorded-result-warnings.js';
 import { seriesEventHref } from '../services/series-event-model.js';
+
+async function copyRecordingPath(model) {
+  const path = model.recordingPath.copyValue || (await loadRecordedProgram(model.media.recordedId))?.recorded;
+  if (!path) throw new Error('ファイルパスを取得できませんでした。');
+  await copyProgramTitle(path);
+}
+
+async function openMaintenance(model, title, onChanged) {
+  const id = model.actions.recordedMaintenance.recordedId;
+  let warnings = model.recordingWarnings;
+  if (model.recordingPath?.pending) {
+    // The row may not say how the recording went; without the answer the dialog works all the same.
+    const program = await loadRecordedProgram(id).catch(() => null);
+    const more = program ? recordedResultWarnings({ status: 'RECORDED', ...program }) : [];
+    warnings = [...warnings, ...more.filter(value => !warnings.some(known => known.key === value.key))];
+  }
+  openRecordedMaintenanceDialog({ id, title, onUpdated: () => onChanged(), getRecordingWarnings: () => warnings });
+}
+
+async function viewSeries(seriesContext, tab) {
+  const context = seriesContext?.unresolved ? await loadSeriesContext(seriesContext.eventKey) : seriesContext;
+  const href = seriesEventHref(context, tab);
+  if (!href) throw new Error('この番組はシリーズに紐づいていません。');
+  window.location.hash = href;
+}
 
 // Runs the shared programme actions (services/program-actions.js) the same way the detail
 // dialog does. Anything needing confirmation or a form goes through the dialog's own
@@ -14,8 +41,12 @@ import { seriesEventHref } from '../services/series-event-model.js';
 export function runProgramAction(action, target, { onChanged = () => {}, onMp4SeriesAction = null, onSeriesAction = null, onError = () => {} } = {}) {
   const { model, seriesContext = null, mp4 = null } = target;
   const title = model?.title || '';
-  if (action === 'copy-title' || action === 'copy-path') {
-    copyProgramTitle(action === 'copy-path' ? model?.recordingPath?.copyValue : title).catch(onError);
+  if (action === 'copy-title') {
+    copyProgramTitle(title).catch(onError);
+    return true;
+  }
+  if (action === 'copy-path') {
+    copyRecordingPath(model).catch(onError);
     return true;
   }
   if (action === 'download') {
@@ -45,14 +76,11 @@ export function runProgramAction(action, target, { onChanged = () => {}, onMp4Se
     return true;
   }
   if (action === 'series-view') {
-    const href = seriesEventHref(seriesContext, model?.phase?.key === 'reserved' ? 'reservations' : 'recordings');
-    if (href) window.location.hash = href;
+    viewSeries(seriesContext, model?.phase?.key === 'reserved' ? 'reservations' : 'recordings').catch(onError);
     return true;
   }
   if (action === 'maintenance') {
-    const recordedId = model?.actions?.recordedMaintenance?.recordedId;
-    if (recordedId) openRecordedMaintenanceDialog({ id: recordedId, title, onUpdated: () => onChanged(),
-      getRecordingWarnings: () => model.recordingWarnings });
+    if (model?.actions?.recordedMaintenance?.recordedId) void openMaintenance(model, title, onChanged);
     return true;
   }
   if (['series-change', 'series-episode', 'series-remove', 'rule', 'stop',

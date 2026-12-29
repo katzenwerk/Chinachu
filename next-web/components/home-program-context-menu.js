@@ -2,38 +2,14 @@
 import { createActionContextMenu } from './action-context-menu.js';
 import { openProgramDetailDialog } from './program-detail-dialog.js';
 import { programMenuItems, runProgramAction } from './program-action-runner.js';
-import { invalidateResources, loadResource } from '../services/api-client.js';
-import { loadProgramActionContext, programActionTitle } from '../services/program-actions.js';
-import { reservationActionLabel, ruleAction } from '../services/program-detail-model.js';
-import { canonicalProgramKey } from '../services/program-title.js';
+import { invalidateResources } from '../services/api-client.js';
+import { programMenuContext } from '../services/program-actions.js';
+import { reservationActionLabel } from '../services/program-detail-model.js';
 import { openChasePlaybackOverlay, openRecordedPlaybackOverlay, openRecordingLiveOverlay } from '../services/live-player-adapter.js';
 import { reserveProgram, setReserveSkip, unreserveProgram } from '../services/timetable-client.js';
 
 const RESERVATION_ACTIONS = ['reserve', 'reserve-now', 'unreserve', 'skip', 'unskip'];
 const pendingReservations = new Set();
-// A reservation this close to its start may already be recording; read its full state then.
-const QUICK_MARGIN = 60 * 1000;
-
-// A reservation that has not started offers the same actions every time: decide them from the
-// reservation and rule lists the screens already hold, without reading the programme again.
-async function quickReservationContext(item) {
-  if (!item.id || item.kind === 'recording') return null;
-  const [reserves, rules] = await Promise.all([loadResource('reserves'), loadResource('rules').catch(() => [])]);
-  const row = (Array.isArray(reserves) ? reserves : []).find(value => value?.id != null && String(value.id) === String(item.id));
-  if (!row || !(Number(row.start) > Date.now() + QUICK_MARGIN)) return null;
-  const list = Array.isArray(rules) ? rules : [];
-  const skipped = row.isSkip === true;
-  const model = {
-    programId: String(row.id),
-    eventKey: canonicalProgramKey(row),
-    title: programActionTitle(row),
-    phase: { key: skipped ? 'skipped' : 'reserved' },
-    media: {},
-    actions: { reservation: skipped ? 'unskip' : row.isManualReserved === true ? 'unreserve' : 'skip', rule: ruleAction(row, list) }
-  };
-  return { detail: { program: row, rules: list }, model, seriesContext: item.seriesContext ?? null };
-}
-
 async function runReservationAction(item) {
   const action = item.actionContext?.model.actions.reservation;
   if (!action || pendingReservations.has(item.id)) return;
@@ -82,8 +58,7 @@ export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilt
     item.actionContext = null;
     item.ruleAction = null;
     try {
-      const context = await quickReservationContext(item).catch(() => null) ??
-        await loadProgramActionContext(item.id, item.seriesContext);
+      const context = await programMenuContext(item);
       let rule = context.model.actions.rule;
       if (typeof resolveRule === 'function' && rule?.mode !== 'unavailable') rule = await resolveRule(item, context);
       item.actionContext = context;
@@ -112,7 +87,6 @@ export function createHomeProgramContextMenu({ onAction, resolveRule, enableFilt
   const menu = createActionContextMenu({
     label: '番組の操作',
     prepareItem,
-    prefetchKey: item => item?.id ? `${item.kind || 'program'}:${item.id}` : null,
     itemsFor,
     onAction(action, target) {
       const { item, model } = target;

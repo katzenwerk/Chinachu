@@ -217,7 +217,8 @@ function recordingPathInfo(detail, state, file) {
   return {
     label: 'ファイルパス',
     value: unavailable || path || 'パス不明',
-    copyValue: unavailable === null ? path : null
+    copyValue: unavailable === null ? path : null,
+    pending: unavailable === null && path === null && detail.recordingPathPending === true
   };
 }
 
@@ -292,6 +293,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
   const recordedState = ['recorded', 'aborted', 'deleted', 'unknown', 'file-missing'].includes(state.key);
   const recordedResourceAvailable = detail.currentSource === 'recorded' || detail.resolution?.source === 'recorded';
   const recordingPath = recordingPathInfo(detail, state, file);
+  const hasRecordingPath = Boolean(recordingPath?.copyValue) || recordingPath?.pending === true;
   const relatedRule = ruleLabel(reservationProgram, detail.rules);
   const recordingItem = {
     ...program,
@@ -302,7 +304,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
     end,
     seconds,
     recordingPath: recordingPath?.copyValue,
-    recordingPathMissing: recordingPath?.copyValue === null,
+    recordingPathMissing: recordingPath !== null && !hasRecordingPath,
     deletionKind: file.key === 'file-missing' ? 'file-missing' : file.key === 'deleted' ? 'explicit' : file.key === 'recorded-unknown' ? 'missing' : 'none'
   };
   const actualDuration = recordingDurationInfo(recordingItem);
@@ -392,12 +394,12 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
       reservation: reservationAction,
       stopRecording: state.key === 'recording' && programId !== null ? { requested: program.abort === true } : null,
       rule: ruleAction(reservationProgram, detail.rules, detail.preferredRuleUid),
-      deleteRecording: playable && recordingPath?.copyValue ? {
+      deleteRecording: playable && hasRecordingPath ? {
         recordedId,
         path: recordingPath.copyValue
       } : null,
       // No file to delete, only the record of it.
-      removeRecord: recordedState && recordedId !== null && !(playable && recordingPath?.copyValue)
+      removeRecord: recordedState && recordedId !== null && !(playable && hasRecordingPath)
         ? { recordedId, key: validText(match.key), missing: file.key === 'file-missing' } : null
     },
     programId,

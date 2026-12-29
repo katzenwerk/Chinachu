@@ -28,13 +28,17 @@ export function createMp4SeriesActions({ onChanged, refresh, onError }) {
     else window.location.hash = href;
   }
 
-  function handle(action, item) {
+  async function handle(action, item) {
+    // A list of files does not know their series: look it up now. prepare reports a failure.
+    if (item.unresolved) item = await prepare(item.file);
     const { file, series, manualGeneration } = item;
+    if (controller.signal.aborted || !Number.isSafeInteger(manualGeneration)) return;
     const onSave = async selection => {
       await saveMp4SeriesOverride({ id: file.id, manualGeneration, ...selection });
       if (!controller.signal.aborted) onChanged(selection, file);
     };
     if (action === 'series-view') {
+      if (!series) return onError(new Error('このMP4はシリーズに紐づいていません。'));
       item.card?.scrollIntoView({ block: 'center' });
       show(series.id, file.id);
     }

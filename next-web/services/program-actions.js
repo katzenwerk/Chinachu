@@ -1,30 +1,56 @@
-import { loadProgramDetail } from './program-detail-client.js';
+import { loadResource } from './api-client.js';
 import { buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from './program-detail-model.js';
 import { loadPublishedSeriesEvents } from './series-client.js';
 import { buildSeriesEventIndex } from './series-event-model.js';
 
-// Share only in-flight detail reads; never keep a stale action model after completion.
-const pendingActionDetails = new Map();
+// Menus decide their items from what the screen already holds, through the same model as the
+// detail dialog. What a list row does not carry is looked up when its item is chosen, and the
+// server checks the state again before it changes anything.
+const loadRules = () => loadResource('rules').then(rules => Array.isArray(rules) ? rules : [], () => []);
 
-export async function loadProgramActionContext(id, knownSeriesContext, eventKey = null) {
-  const key = String(eventKey || id);
-  if (!pendingActionDetails.has(key)) {
-    const request = loadProgramDetail({ key: eventKey, id }).finally(() => pendingActionDetails.delete(key));
-    pendingActionDetails.set(key, request);
-  }
-  const detail = await pendingActionDetails.get(key);
+// known: the series context of the screen; null offers no series items, undefined is not known yet.
+function menuSeriesContext(known, model, program) {
+  if (known !== undefined) return known;
+  if (!model.eventKey || model.phase.key === 'skipped') return null;
+  // The series view holds no programme that is neither reserved nor recorded.
+  if (model.phase.key === 'program') return programSeriesContext(model, program, null);
+  return { eventKey: model.eventKey, unresolved: true };
+}
+
+/** A row of the recorded results, the series view, the library (TS) or the recording ledger. */
+export async function recordingMenuContext(row) {
+  const recordedId = row.recordedId ?? null;
+  const path = row.recordingPath || row.recorded || null;
+  const source = row.detailSource ?? 'recorded';
+  const program = { ...row, id: recordedId, recorded: path,
+    channel: typeof row.channel === 'string' ? { id: row.channelId, name: row.channel } : row.channel };
+  const detail = {
+    match: { ...row, status: row.status ?? 'RECORDED' }, program, resolution: { source },
+    currentSource: source === 'recorded' ? 'recorded' : null,
+    recordingPathPending: recordedId !== null && path === null && row.recordingPathMissing !== true,
+    reserves: [], rules: await loadRules()
+  };
   const model = buildProgramDetailModel(detail);
-  let seriesContext = null;
-  const knownKey = knownSeriesContext?.eventKey || knownSeriesContext?.event?.key;
-  if (model.eventKey && knownKey === model.eventKey) seriesContext = knownSeriesContext;
-  else if (model.eventKey) {
-    try {
-      // Menus may read ahead on hover: use the published series, which starts no rebuild.
-      const snapshot = await loadPublishedSeriesEvents([model.eventKey]);
-      seriesContext = programSeriesContext(model, detail.program, buildSeriesEventIndex(snapshot).get(model.eventKey) || null);
-    } catch (_) { /* 詳細モーダルと同様、シリーズ取得失敗でも番組操作は利用する。 */ }
-  }
-  return { detail, model, seriesContext };
+  return { detail, model, seriesContext: menuSeriesContext(row.seriesContext, model, program) };
+}
+
+/** A programme of the guide, a reservation or a recording in progress: { id, title, program, seriesContext }. */
+export async function programMenuContext(item) {
+  const [recording, reserves, rules] = await Promise.all([loadResource('recording'), loadResource('reserves'), loadRules()]);
+  const find = rows => (Array.isArray(rows) ? rows : []).find(row => row?.id != null && String(row.id) === String(item.id)) || null;
+  // A reservation stays listed until its broadcast ends, so what is being recorded comes first.
+  const active = find(recording);
+  const reserve = active ? null : find(reserves);
+  const program = active || reserve || { fullTitle: item.title, ...item.program, id: item.id };
+  const detail = { match: null, program, resolution: null, reserves: [], rules,
+    currentSource: active ? 'recording' : reserve ? 'reserves' : 'schedule' };
+  const model = buildProgramDetailModel(detail);
+  return { detail, model, seriesContext: menuSeriesContext(item.seriesContext, model, program) };
+}
+
+/** The series of one event, for an item chosen on a screen that does not know it. */
+export async function loadSeriesContext(eventKey) {
+  return buildSeriesEventIndex(await loadPublishedSeriesEvents([eventKey])).get(eventKey) || null;
 }
 
 function validTitle(value) {
@@ -127,7 +153,8 @@ export function programActionLabel(action) {
  * The actions for one target, in display order.
  * target: { model, seriesContext, mp4 } where model is buildProgramDetailModel or
  * buildMp4DetailModel output and mp4 the library's series state for an MP4
- * ({ file, series, manualGeneration }).
+ * ({ file, series, manualGeneration }). Where the screen does not know the series, seriesContext or
+ * mp4 is marked unresolved: viewing and correcting are listed, and looked up when chosen.
  * Each item: { action, label, group, disabled, danger, title, pcOnly }. pcOnly items are left out
  * on touch screens: a path on the server is for work on a PC.
  * Without a model (an event known only to the series view) only series items are listed.
@@ -155,7 +182,13 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
       if (mp4.series) add('series-view', 'series');
       add('series-change', 'series', mp4.series ? {} : { label: programActionLabel('series-link') });
       if (mp4.file?.linkSource === 'manual') add('series-remove', 'series');
+    } else if (mp4.unresolved) {
+      add('series-view', 'series');
+      add('series-change', 'series');
     }
+  } else if (seriesContext?.unresolved) {
+    add('series-view', 'series');
+    add('series-change', 'series');
   } else {
     if (seriesContext?.seriesId) add('series-view', 'series');
     for (const { action, label } of seriesCorrectionActions(seriesContext)) add(action, 'series', { label });
@@ -163,7 +196,7 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
 
   if (typeof model?.title === 'string' && model.title.trim()) {
     add('copy-title', 'search');
-    if (model.recordingPath?.copyValue) add('copy-path', 'search', { pcOnly: true });
+    if (model.recordingPath?.copyValue || model.recordingPath?.pending) add('copy-path', 'search', { pcOnly: true });
     add('search-google', 'search');
   }
 
