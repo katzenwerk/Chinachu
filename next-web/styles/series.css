@@ -116,7 +116,6 @@
 .series-event-rows { display: flex; flex-direction: column; gap: 0; min-width: 0; margin-top: 2px; }
 .series-event-row { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 4px; align-items: center; min-width: 0; }
 .series-duplicate-row { display: grid; grid-template-columns: 50px minmax(0,1fr) auto; gap: 8px; align-items: center; min-width: 0; padding: 3px 0; font-size: 12px; }
-.series-duplicate-mark.is-spare { border-color: var(--warning); color: var(--warning); }
 .series-event-row-label { color: var(--muted); font-size: 10px; line-height: 1.2; word-break: keep-all; }
 .series-recording-logos { display: flex; flex-wrap: nowrap; align-items: center; gap: 3px; min-width: 0; min-height: 28px; }
 .series-event-logo-entry { position: relative; display: inline-flex; flex: 0 1 auto; align-items: center; min-width: 0; }

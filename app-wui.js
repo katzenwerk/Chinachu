@@ -296,7 +296,11 @@ async function saveLibraryEvidence() {
 		util.log('WARNING: library TS information: ' + error.message);
 	}
 }
+const { sendJsonArray } = require('./lib/json-array-response');
+const seriesRecordingResults = require('./lib/series-recording-results');
+const ledgerPlacements = seriesRecordingResults.createPlacementStates(require('./lib/series-input-context').fileState);
 const seriesService = seriesServiceModule.createSeriesService({
+	samePlacement: ledgerPlacements.same,
 	useSyobocal: seriesUseSyobocal,
 	dramaSources: { bangumi: dramaSettings.bangumiEnabled, wikipedia: dramaSettings.wikipediaEnabled },
 	recordedFolderOrganizeEnabled: config.recordedFolderOrganizeEnabled === true,
@@ -340,6 +344,12 @@ const seriesService = seriesServiceModule.createSeriesService({
 		match: MATCH_DATA_FILE
 	}
 });
+// The series only links episodes to recordings; the results of the recordings shown are added from the ledger.
+const seriesResponses = { ...seriesService, async request(command, input = {}) {
+	const body = await seriesService.request(command, input);
+	return command === 'view' && input.mode !== 'overview' || command === 'library' && input.id ?
+		seriesRecordingResults.attachRecordingResults(body, recorded || []) : body;
+} };
 const syobocalChannelMapManager = syobocalChannelMapManagerModule.createSyobocalChannelMapManager({
 	request: officialRequests && officialRequests.request,
 	catalogPath: SERIES_CHANNEL_CATALOG_FILE,
@@ -1361,13 +1371,14 @@ function httpServerMain(req, res, query) {
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
 				noteMissingRecording: noteMissingRecording,
 				scheduleResponse: getScheduleResponse,
+				sendJsonArray: sendJsonArray,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
 					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get, maintenance: libraryMaintenance,
 					unregister: id => require('./lib/library-mp4-import').unregisterMp4(__dirname, id) },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
 				librarySummary: () => libraryCatalog.summary(recorded || [], matchCache.getItems(), schedule || []),
 					matchDetailResolver: matchDetailResolver,
-					seriesService: seriesService,
+					seriesService: seriesResponses,
 					matchDeletionHistory: matchDeletionHistory,
 					reservationStore: reservationStore,
 				logHistory    : logHistory,
@@ -1682,7 +1693,7 @@ chinachu.jsonWatcher(
 			return;
 		}
 
-		seriesService.invalidate({ retain: true });
+		if (ledgerPlacements.read(RECORDED_DATA_FILE, data)) seriesService.invalidate({ retain: true });
 		recorded = data;
 		ios.emit('notify-recorded');
 		util.log(mes);
@@ -1700,7 +1711,7 @@ chinachu.jsonWatcher(
 			return;
 		}
 
-		seriesService.invalidate({ retain: true });
+		if (ledgerPlacements.read(MATCH_DATA_FILE, data)) seriesService.invalidate({ retain: true });
 		ios.emit('notify-match');
 		util.log(mes);
 	},

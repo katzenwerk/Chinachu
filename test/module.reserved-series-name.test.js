@@ -126,8 +126,9 @@ test('the series worker publishes current reservations with confirmed episode su
 	};
 	const input = { mode: 'series', id: 'syobocal:1' };
 	const series = await view(4, input);
-	assert.equal(series.episodes.find(episode => episode.number === 7).recordings
-		.find(item => item.recordedId === program.id).recordedDurationSeconds, 1730);
+	const linkedTs = series.episodes.find(episode => episode.number === 7).recordings.find(item => item.recordedId === program.id);
+	assert.equal(linkedTs.current, true);
+	assert.equal(linkedTs.recordedDurationSeconds, undefined, 'the length stays in the recorded ledger');
 	assert.equal(series.representativeThumbnailUrl, null);
 	fs.mkdirSync(options.thumbnailDir);
 	fs.writeFileSync(path.join(options.thumbnailDir, 'c.jpg'), 'published thumbnail fixture');

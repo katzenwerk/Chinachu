@@ -31,7 +31,6 @@ const MOBILE_COLUMNS_KEY = 'chinachu.next.series.mobileColumns';
 const SKIPPED_KEY = 'chinachu.next.series.skipped';
 const VIEW_KEY = 'chinachu.next.series.view';
 const HEAD_GAPS_KEY = 'chinachu.next.series.headGaps';
-const SHORT_GAPS_KEY = 'chinachu.next.series.shortGaps';
 const TABS = new Set(['all', 'gaps', 'duplicates', 'complete', 'attention']);
 const dramaSourceLabels = { bangumi: 'Bangumi', 'bangumi-wikipedia': 'Bangumi / Wikipedia', wikipedia: 'Wikipedia' };
 
@@ -390,8 +389,14 @@ function fileSizeLabel(bytes) {
 
 function seriesTabSummary(item, tab) {
   if (tab === 'gaps') return seriesGapSummary(item);
-  if (tab === 'duplicates') return `重複 ${item.spare.episodes}話 · 余り ${item.spare.recordings}件（約${fileSizeLabel(item.spare.bytes)}）`;
+  if (tab === 'duplicates') return `重複 ${item.duplicates.episodes}話`;
   return seriesEpisodeSummary(item);
+}
+
+// Which of them to keep is left to the user.
+function hasDuplicates(episode) {
+  return episode.confirmed && Number.isFinite(episode.number) && new Set((episode.recordings || [])
+    .filter(recording => recording.current && !recording.deleted && !recording.fileMissing).map(recording => recording.recordedId)).size > 1;
 }
 
 function syncAttentionSelection(state) {
@@ -805,17 +810,13 @@ function appendDuplicateRows(host, events, context, selectedEpisode) {
   for (const event of events) {
     const recordings = event.recordings.filter(recording => recording.current && !recording.deleted && !recording.fileMissing);
     if (!recordings.length) continue;
-    const spare = recordings.filter(recording => recording.spare).length;
     const row = document.createElement('div');
     row.className = 'series-duplicate-row';
     appendEventLogo(row, event, context, { kind: 'recording', selectedEpisode });
     const label = document.createElement('span');
     const size = recordings.reduce((total, recording) => total + (Number(recording.savedTsAnalysis?.file?.size) || 0), 0);
     label.textContent = [eventTimeLabel(event), size ? fileSizeLabel(size) : ''].filter(Boolean).join(' · ');
-    const mark = document.createElement('span');
-    mark.className = `badge series-duplicate-mark${spare ? ' is-spare' : ''}`;
-    mark.textContent = !spare ? '残す候補' : spare === recordings.length ? '余り' : `余り ${spare}件`;
-    row.append(label, mark);
+    row.append(label);
     host.append(row);
   }
 }
@@ -1096,7 +1097,7 @@ function renderSeriesDetail(host, series, tab, context) {
     const anchor = firstRender ? null : previousAnchor || seriesScrollAnchor(grid);
     const nextCards = new Map();
     const keysSeen = new Map();
-    const episodes = eventContext.duplicatesOnly ? currentSeries.episodes.filter(episode => episode.hasSpare) : seriesEpisodesWithSkipped(currentSeries);
+    const episodes = eventContext.duplicatesOnly ? currentSeries.episodes.filter(hasDuplicates) : seriesEpisodesWithSkipped(currentSeries);
     const cards = episodes.map((episode, index) => {
       const identity = episodeKey(episode, index);
       const occurrence = keysSeen.get(identity) || 0;
@@ -1122,7 +1123,7 @@ function renderSeriesDetail(host, series, tab, context) {
     if (!cards.length && eventContext.duplicatesOnly) {
       const empty = document.createElement('p');
       empty.className = 'series-empty';
-      empty.textContent = '余っている録画はありません。';
+      empty.textContent = '重複している録画はありません。';
       cards.push(empty);
     }
     reconcileSeriesChildren(grid, cards);
@@ -1260,6 +1261,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   compactHeader.addEventListener('change', syncCompactHeader);
   let availabilityKey = null;
   let renderedGeneration = null;
+  let renderedResults;
   let thumbnailRefreshPending = false;
   let loading = false;
   let refreshQueued = false;
@@ -1274,11 +1276,9 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
   let visibleCount = 25;
   const selectedAttentionEvents = new Set();
   let headGaps = readPreference(HEAD_GAPS_KEY, ['ignore', 'include'], 'ignore');
-  let shortGaps = readPreference(SHORT_GAPS_KEY, ['ok', 'ng'], 'ok');
-  const shortageOn = () => ['gaps', 'complete'].includes(tab) && shortGaps === 'ng';
   let completeFilter = 'complete';
   const listFilter = () => tab === 'gaps' && headGaps === 'ignore' ? 'gaps-inner' : tab === 'complete' ? completeFilter : tab;
-  const listKey = () => JSON.stringify([listFilter(), shortageOn(), viewMode, searchValue]);
+  const listKey = () => JSON.stringify([listFilter(), viewMode, searchValue]);
   function reloadList(delay = 0) {
     renderedQuery = null;
     window.clearTimeout(searchTimer);
@@ -1695,12 +1695,6 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
             completeFilter = value;
           })
         );
-        gapOptions.append(
-          gapSelect('番組より短い録画の扱い', [['ok', '時間不足は抜け扱いしない'], ['ng', '時間不足も抜け扱いする']], shortGaps, value => {
-            shortGaps = value;
-            writePreference(SHORT_GAPS_KEY, value);
-          })
-        );
         listPanel.prepend(gapOptions);
       }
       container.append(listPanel);
@@ -1746,12 +1740,11 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
     const page = append ? listData.pagination.page + 1 : 1;
     try {
       let data = await loadSeriesProjection({ signal: controller.signal, id: selectedId || undefined, event: eventKey || undefined,
-        filter: listFilter(), shortage: shortageOn(), view: viewMode, q: searchValue, page, refreshThumbnails, generation: append ? renderedGeneration : undefined,
-        duplicates: Boolean(selectedId) && tab === 'duplicates',
+        filter: listFilter(), view: viewMode, q: searchValue, page, refreshThumbnails, generation: append ? renderedGeneration : undefined,
         skipped: Boolean(selectedId) && readPreference(SKIPPED_KEY, ['hide', 'show'], 'hide') === 'show' });
       if (controller.signal.aborted || current !== sequence) return;
       if (isList && requestedQuery !== listKey()) { refreshQueued = true; return; }
-      if (!append && !refreshThumbnails && renderedGeneration === data.generation && (!isList || renderedQuery === requestedQuery)) {
+      if (!append && !refreshThumbnails && renderedGeneration === data.generation && renderedResults === data.resultsRevision && (!isList || renderedQuery === requestedQuery)) {
         syncHeaderData(data);
         return;
       }
@@ -1768,7 +1761,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         const series = data.series.slice();
         const attention = data.attention.slice();
         for (let number = 2; number <= previousPages && lastPage.pagination?.hasMore; number += 1) {
-          lastPage = await loadSeriesProjection({ signal: controller.signal, filter: listFilter(), shortage: shortageOn(), view: viewMode,
+          lastPage = await loadSeriesProjection({ signal: controller.signal, filter: listFilter(), view: viewMode,
             q: searchValue, page: number, refreshThumbnails, generation: data.generation });
           if (controller.signal.aborted || current !== sequence) return;
           if (requestedQuery !== listKey()) { refreshQueued = true; return; }
@@ -1780,6 +1773,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (isList && !append && renderedQuery !== requestedQuery) visibleCount = 25;
       if (isList && append) visibleCount += 25;
       renderedGeneration = data.generation;
+      renderedResults = data.resultsRevision;
       renderedQuery = requestedQuery;
       if (isList) listData = data;
       loadError = '';

@@ -162,14 +162,18 @@ async function checkRecordingStates() {
 	assert.deepStrictEqual(seriesRecordingStatuses(probe, jobs.get('probe'), true, true), []);
 	const project = require('../lib/series-projector');
 	const event = { title: 'Fixture', channel: { id: 'fixture' }, start: now - 2000, end: now - 1000, seconds: 1 };
-	const projection = project.projectSeries({ resolver: { resolve: () => ({ classification: 'unknown', candidates: [] }) }, recorded: [
+	const recorded = [
 		{ ...event, id: 'clean', recorded: '/recordings/clean.ts', savedTsAnalysis: clean },
 		{ ...event, id: 'other', recorded: '/recordings/other.ts', mirakurunDrop: { dropTotal: 3 } }
-	] });
-	const projected = projection.unassigned[0].event;
-	assert.deepStrictEqual(projected.recordingResults.clean.savedTsAnalysis, clean);
-	assert.strictEqual(projected.recordingResults.other.savedTsAnalysis, null);
-	assert.strictEqual(projected.recordingResults.other.mirakurunDrop.dropTotal, 3);
+	];
+	const projection = project.projectSeries({ resolver: { resolve: () => ({ classification: 'unknown', candidates: [] }) }, recorded });
+	const { recordingResults } = projection.unassigned[0].event;
+	const answer = JSON.parse(require('../lib/series-recording-results').attachRecordingResults(JSON.stringify(
+		Object.keys(recordingResults).map(recordedId => ({ recordedId, current: true }))), recorded));
+	const [first, other] = ['clean', 'other'].map(id => answer.find(row => row.recordedId === id));
+	assert.deepStrictEqual(first.savedTsAnalysis, clean);
+	assert.strictEqual(other.savedTsAnalysis, null);
+	assert.strictEqual(other.mirakurunDrop.dropTotal, 3);
 }
 
 function detail(overrides = {}) {

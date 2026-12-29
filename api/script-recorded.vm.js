@@ -1,7 +1,9 @@
 switch (request.method) {
 case 'GET':
 	response.head(200);
-	response.end(JSON.stringify(data.recorded));
+	// Keep the VM script usable until a later WUI restart provides the sender.
+	if (typeof sendJsonArray === 'function') sendJsonArray(response, data.recorded);
+	else response.end(JSON.stringify(data.recorded));
 	break;
 
 case 'PUT':
