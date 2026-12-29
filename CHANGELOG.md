@@ -2,39 +2,48 @@
 
 ## Recording
 
-- (BETA) When no folder fits, organizing recordings can now create one named after the series and move the recording into it. Off by default. With automatic organizing also on, this happens after each recording.
-- The rule list shows where each rule records. The tooltips and details of reservations and recordings show it too.
+- (BETA) Organizing recordings can now create a folder named after the series when no existing one fits. Off by default.
+- The recording destination is now shown in the rule list, and in the tooltips and details of reservations and recordings.
 - Storage warnings now say why they appear, with the forecast and when the free space was last checked.
 - Tuners that Mirakurun reports as faulty no longer count when conflicts are worked out.
-- Fixed automatic organizing not knowing the series of a recording after the Operator was restarted, which could leave it in the wrong folder.
+- Fixed automatic organizing sometimes choosing the wrong folder after the Operator was restarted.
 
-## Library
+## Library and Import
 
 - Thumbnails for MP4s are now made automatically. You can also make one again from maintenance.
-- An MP4 whose file is gone is marked as missing when you play it, run maintenance or import files.
-- TS analysis skips missing recordings.
+- Recordings and MP4s whose file is gone are marked as missing in more cases, and automatic tasks leave them alone.
 - The details of an MP4 show its full path, with a copy button.
-- Fixed the pictures in the library blinking while scrolling.
+- Fixed imported recordings waiting for a retry forever after they were renamed or their file was gone.
+- Fixed pictures blinking while scrolling.
 
 ## Series
 
-- The lists of missing episodes and complete series now count every episode you have a recording or an MP4 of, even if the recording has problems. Those are still shown on the recording itself. The option for recordings that are too short is gone.
+- The lists of missing episodes and complete series now count every episode you have, even if the recording has problems. The option for recordings that are too short is gone.
 - The list of duplicates shows every episode with more than one recording. It no longer suggests which one to keep.
 - Episode numbers are also read from MP4 names like "S01E05".
+- Manual corrections no longer have to be started over when other programmes update the series.
 
 ## Web UI
 
-- Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
 - Tabs and buttons now look the same across pages.
-- Fixed some recordings being left out when filtering the results by destination, and from the count on the storage page.
-- Fixed the WUI using more and more memory while a page was open, caused by the estimate of how long the disk space lasts.
+- A finished TS analysis is now listed as complete in the task monitor. Problems it found are shown in the TS results below.
+- Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
+- Fixed some recordings being left out when filtering by destination, and from the count on the storage page.
 
-## Miscellaneous
+## Performance
+
+- The WUI and the Operator use less memory, and pages load less data when there are many recordings.
+- Fixed the WUI using more and more memory while a page was open.
+
+## Updating
 
 - `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
 - `./chinachu upgrade` now stops and says why when it cannot read the recordings or reservations. Skipped reservations are no longer shown as the next recording.
-- The WUI and the Operator use less memory, and pages load less data when there are many recordings.
-- API: added `GET`/`POST library/:id/maintenance`, `start` and `end` for `recorded.json`, and `attention`, `channelId` and `storage` for `match.json?mode=page`. In the series API, only the response for a single event now includes `correctionToken`.
+
+## API
+
+- Added `GET`/`POST library/:id/maintenance`, `start` and `end` for `recorded.json`, and `attention`, `channelId` and `storage` for `match.json?mode=page`.
+- In the series API, only the response for a single event now includes `correctionToken`.
 
 # Chinachu 0.10.7-thorn.55
 
