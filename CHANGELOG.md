@@ -25,14 +25,14 @@
 
 - Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
 - Tabs and buttons now look the same across pages.
-- Fixed some recordings being left out when filtering the results by destination, and of the count on the storage page.
+- Fixed some recordings being left out when filtering the results by destination, and from the count on the storage page.
 
 ## Miscellaneous
 
 - `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
 - `./chinachu upgrade` now stops and says why when it cannot read the recordings or reservations. Skipped reservations are no longer shown as the next recording.
 - The WUI and the Operator use less memory, and pages load less data when there are many recordings.
-- API: added `GET`/`POST library/:id/maintenance`.
+- API: added `GET`/`POST library/:id/maintenance`, `start` and `end` for `recorded.json`, and `attention`, `channelId` and `storage` for `match.json?mode=page`. In the series API, only the response for a single event now includes `correctionToken`.
 
 # Chinachu 0.10.7-thorn.55
 
