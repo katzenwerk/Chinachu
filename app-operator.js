@@ -586,8 +586,7 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 	titleForId: recordedTitleForId,
 	queueImportProbe,
 	cancelImportProbe,
-	importDurationKnown: (id, filePath) => recorded.some(row => row?.id === id &&
-		row.recorded === filePath && row.recordedDurationSeconds > 0),
+	importDurationKnown: id => recorded.some(row => row?.id === id && row.recordedDurationSeconds > 0),
 	delay: ts => {
 		if (shutdownStarted) return Infinity;
 		return ts ? 0 : postProcessingDelay();
@@ -1413,7 +1412,9 @@ function probeRecordedDuration(filePath, callback, importId, onStart) {
 
 let importProbeVerifying = false;
 function queueImportProbe(row, report) {
-	const { id, source: { recorded: filePath, fingerprint } } = row;
+	const { id, source: { recorded: importedPath, fingerprint } } = row;
+	// The file may have been renamed since the import; the ledger has its current name.
+	const filePath = recorded.find(item => item?.id === id)?.recorded || importedPath;
 	const active = [...activeDurationProbeJobs.values()].some(job => job.importId === id);
 	if (active || durationProbeQueue.some(job => job.importId === id)) return false;
 	let startedAt = null;
@@ -1424,14 +1425,27 @@ function queueImportProbe(row, report) {
 		}
 		report(id, phase, reason);
 	};
+	// A file that is gone is marked as missing instead of being kept for a retry.
+	const finishFailed = async (reason, detail) => {
+		importProbeVerifying = true;
+		try {
+			if (await recordedMaintenance.noteMissing(id)) finish('missing', reason, '録画ファイルが見つからないため、行方不明にしました。');
+			else finish('retryable', reason, detail);
+		} finally {
+			importProbeVerifying = false;
+			wakePostProcessing();
+		}
+	};
 	return probeRecordedDuration(filePath, async (duration, _queuedAt, reason, broadcastTime) => {
 		if (reason === 'import-paused') { report(id, 'deferred'); return; }
-		if (!duration || shutdownStarted) { finish('retryable', reason || 'probe-failed', '再生時間を取得できませんでした。'); return; }
+		if (reason || shutdownStarted) { finish('retryable', reason || 'probe-failed', '再生時間を取得できませんでした。'); return; }
 		if (importRecordingBlocked()) { report(id, 'deferred'); return; }
+		if (!duration) { await finishFailed('probe-failed', '再生時間を取得できませんでした。'); return; }
 		importProbeVerifying = true;
 		try {
 			const stat = await fs.promises.stat(filePath);
-			if (!stat.isFile() || !['dev', 'ino', 'size', 'mtimeMs'].every(key => stat[key] === fingerprint[key])) {
+			// The device number is left out: it can change when the server restarts.
+			if (!stat.isFile() || !['ino', 'size', 'mtimeMs'].every(key => stat[key] === fingerprint[key])) {
 				finish('retryable', 'source-changed', '録画ファイルが変更されています。');
 				return;
 			}

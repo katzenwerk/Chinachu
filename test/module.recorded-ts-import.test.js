@@ -610,7 +610,7 @@ function operatorFixture(t, f) {
       job.onStart?.();
       if (job.importId && context.failNextImportProbe) {
         context.failNextImportProbe = false;
-        return job.callback(null, job.queuedAt, 'probe-failed');
+        return job.callback(null, job.queuedAt);
       }
       return job.callback(1500, job.queuedAt);
     },
@@ -731,6 +731,32 @@ test('Operator import probes can be retried after the existing queue is full or 
   while (last()[0] !== 'complete') await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.read('recorded').length, 1);
   assert.equal(f.read('recorded')[0].id, registered.id);
+
+  // Renamed since the import: the current name comes from the ledger.
+  const [{ recordedDurationSeconds, ...row }] = f.read('recorded');
+  const renamed = path.join(path.dirname(row.recorded), 'renamed.ts');
+  fs.renameSync(row.recorded, renamed);
+  store.writeArrayAtomic(f.data('recorded'), [{ ...row, recorded: renamed }]);
+  operation.context.recorded = f.read('recorded');
+  operation.context.updateMatchLedger();
+  const settled = async () => {
+    const count = reports.length;
+    queueProbe();
+    await operation.turn();
+    while (reports.length < count + 2) await new Promise(resolve => setTimeout(resolve, 10));
+    return last()[0];
+  };
+  assert.equal(await settled(), 'complete');
+  assert.equal(f.read('recorded')[0].recordedDurationSeconds, 1500);
+
+  // Gone: marked as missing, not kept for a retry. A file that is there is.
+  operation.context.failNextImportProbe = true;
+  assert.equal(await settled(), 'retryable');
+  assert.equal(f.read('match')[0].fileMissing, undefined);
+  fs.unlinkSync(renamed);
+  operation.context.failNextImportProbe = true;
+  assert.equal(await settled(), 'missing');
+  assert.equal(f.read('match')[0].fileMissing.recordedId, registered.id);
 });
 
 test('folder import lists only the selected directory, inside a recording destination, once recording allows', { timeout: 18000 }, async t => {
