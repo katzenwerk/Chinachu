@@ -1,6 +1,5 @@
-import { deleteRecordedProgram, loadProgramDetail, ProgramDetailError } from './program-detail-client.js';
+import { deleteRecordedProgram } from './program-detail-client.js';
 import { invalidateResources } from './api-client.js';
-import { buildProgramDetailModel } from './program-detail-model.js';
 import { loadSeriesProjection } from './series-client.js';
 import { episodeRanges, episodesLostWith } from './series-multi-episode.js';
 
@@ -56,7 +55,9 @@ export async function lostEpisodesNote(recordedId, eventKey) {
   }
 }
 
-async function runDeletion({ recordedId, title, eventKey, signal, resolve, confirmed }) {
+// Asks at once. What the deletion depends on (the ledger, the file, a recording in progress) is
+// checked by the server when it deletes, so nothing here waits for it.
+async function runDeletion({ recordedId, title, eventKey, signal, confirmed }) {
   const id = String(recordedId ?? '').trim();
   if (signal?.aborted || deleting.has(id)) return null;
   const initialHash = window.location.hash;
@@ -76,17 +77,6 @@ async function runDeletion({ recordedId, title, eventKey, signal, resolve, confi
   notifyPending();
   let result;
   try {
-    if (resolve) ({ title: operation.title, eventKey } = await resolve());
-    if (abandoned()) return null;
-    if (!confirmed) {
-      // Without a file there is only the record to delete: ask about that, once.
-      const ledger = await requestLedger(`/api/recorded/${encodeURIComponent(id)}/ledger.json`).catch(() => null);
-      if (abandoned()) return null;
-      if (ledger?.file === 'absent' || ledger?.file === 'unknown') {
-        release();
-        return removeProgramRecord({ recordedId: id }, operation.title);
-      }
-    }
     const lost = confirmed ? '' : await lostEpisodesNote(id, eventKey);
     if (abandoned()) return null;
     if (!confirmed && !window.confirm(`${operation.title}\n\n${lost && `${lost}\n\n`}録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。`)) {
@@ -163,22 +153,8 @@ export async function removeProgramRecord({ recordedId = null, key = null, libra
   }
 }
 
-export function deleteRecordedFromContext({ key = null, recordedId, fullTitle, title }, { signal } = {}) {
-  return runDeletion({
-    recordedId,
-    title: fullTitle || title,
-    signal,
-    async resolve() {
-      const detail = await loadProgramDetail({ key, id: recordedId, signal });
-      const model = buildProgramDetailModel(detail);
-      const allowed = model.actions.deleteRecording;
-      if (!allowed) throw new ProgramDetailError('delete-unavailable', '削除できる録画ファイルがありません。');
-      if (allowed.recordedId !== String(recordedId)) {
-        throw new ProgramDetailError('recording-mismatch', '録画対象が変更されています。画面を更新して確認してください。');
-      }
-      return { title: model.title, eventKey: model.eventKey };
-    }
-  });
+export function deleteRecordedFromContext({ key = null, recordedId, title }, { signal } = {}) {
+  return runDeletion({ recordedId, title, eventKey: key, signal });
 }
 
 export function deleteRecordingFromDetail({ recordedId, title, eventKey, signal, confirmed = false }) {

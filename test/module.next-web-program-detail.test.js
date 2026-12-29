@@ -42,8 +42,7 @@ async function checkRecordedDeletion() {
 	const state = {
 		window: { location: { hash: '#series' }, confirm() { confirmations++; return true; } },
 		crypto: require('node:crypto').webcrypto,
-		loadProgramDetail: () => preflight.promise,
-		buildProgramDetailModel: value => value,
+		loadSeriesProjection: () => preflight.promise,
 		deleteRecordedProgram(id, token) {
 			const request = { token, ...deferred() };
 			inFlight.set(id, request);
@@ -57,11 +56,11 @@ async function checkRecordedDeletion() {
 	state.subscribeRecordedDeletionResults(result => results.push(result));
 	let pendingPhases;
 	state.subscribeRecordedDeletions(operations => { pendingPhases = Array.from(operations, operation => operation.phase); });
-	const recording = { recordedId: 'recorded-a', title: '番組A' };
-	const model = { title: recording.title, actions: { deleteRecording: recording } };
+	const recording = { key: 'event-a', recordedId: 'recorded-a', title: '番組A' };
+	const nothingLost = { series: [] };
 	const abandoned = state.deleteRecordedFromContext(recording);
 	state.window.location.hash = '#recorded';
-	preflight.resolve(model);
+	preflight.resolve(nothingLost);
 	assert.strictEqual(await abandoned, null);
 	assert.strictEqual(confirmations, 0);
 	assert.strictEqual(inFlight.size, 0);
@@ -70,7 +69,7 @@ async function checkRecordedDeletion() {
 	const controller = new AbortController();
 	const deletion = state.deleteRecordedFromContext(recording, { signal: controller.signal });
 	assert.strictEqual(await state.deleteRecordingFromDetail({ ...recording, confirmed: true }), null);
-	preflight.resolve(model);
+	preflight.resolve(nothingLost);
 	await firstRequestStarted.promise;
 	controller.abort();
 	assert.strictEqual(state.isRecordedDeletionPending(recording.recordedId), true);

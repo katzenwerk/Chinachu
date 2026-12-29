@@ -35,9 +35,9 @@ export function runProgramAction(action, target, { onChanged = () => {}, onMp4Se
     return true;
   }
   if (action === 'delete') {
-    // The same checks and confirmation as the recorded list; the result arrives as a notification.
-    if (target.recordedId) void deleteRecordedFromContext({ key: target.key ?? null, recordedId: target.recordedId,
-      fullTitle: model?.title }).catch(onError);
+    // The same confirmation as the detail dialog; the result arrives as a notification.
+    if (target.recordedId) void deleteRecordedFromContext({ key: target.key ?? model?.eventKey ?? null,
+      recordedId: target.recordedId, title }).catch(onError);
     return true;
   }
   if (action === 'remove-record') {
