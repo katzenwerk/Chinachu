@@ -5274,7 +5274,7 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		if (!result || !['NO_FINDINGS', 'SUSPECT', 'ERROR'].includes(result.status) ||
 			!Number.isFinite(checkedAt) || checkedAt <= 0) continue;
 		recentTs.push({ id: String(entry.id), title: entry.title || entry.fullTitle || String(entry.id),
-			checkedAt, status: result.status, ccErrorEvents: Number(result.ccErrorEvents) || 0,
+			checkedAt, status: result.status, review: recordedAutoAnalysis.reviewState(entry), ccErrorEvents: Number(result.ccErrorEvents) || 0,
 			pcrGapEvents: Number(result.pcrGapEvents) || 0, error: String(result.error || '') });
 		recentTs.sort((a, b) => b.checkedAt - a.checkedAt);
 		if (recentTs.length > 5) recentTs.pop();

@@ -364,6 +364,10 @@ describe('notification behavior contracts', function() {
 		assert.strictEqual(delivered.length, 7);
 		await external.notifyAnalysis(temporaryDir, program, { status: 'NO_FINDINGS', completed: true }, analysis, { ...dependencies, log });
 		assert.strictEqual(delivered.length, 7);
+		// CC only at the closing boundary is normal, as on the screens.
+		await external.notifyAnalysis(temporaryDir, { ...program, recordedDurationSeconds: 1800 }, { status: 'SUSPECT', completed: true,
+			fileSizeBytes: 1800000000, ccErrorEvents: 1, ccSamples: [{ pid: 256, byteOffset: 1799999000 }] }, null, { ...dependencies, log });
+		assert.strictEqual(delivered.length, 7);
 		await external.notifyAnalysis(temporaryDir, program, { status: 'ERROR', completed: false, error: 'fixture error' }, analysis, { ...dependencies, log });
 		assert.strictEqual(delivered.length, 8);
 		// Warning reminders share the existing storage transition contract, without changing critical deduplication.

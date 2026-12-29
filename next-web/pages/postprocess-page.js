@@ -247,10 +247,13 @@ function tsStatus(value) {
 }
 function renderTsResults(data) {
   const rows = (data.recentTs || []).map(item => {
+    // Findings only at the closing boundary, or checked by playback, are OK here as on the other screens.
+    const okNote = { boundary: '終了境界', reviewed: '確認済み' }[item.review];
     const result = node('div', 'postprocess-result-summary');
-    result.append(tsStatus(item.status));
+    result.append(tsStatus(okNote ? 'NO_FINDINGS' : item.status));
     result.append(node('span', 'postprocess-result-text',
       item.status === 'ERROR' ? (item.error || '解析に失敗しました') :
+      okNote ? `${okNote}（CC ${item.ccErrorEvents}件）` :
       item.status === 'SUSPECT' ? `CC ${item.ccErrorEvents}件 / 時間飛び ${item.pcrGapEvents}件` : '異常未検出'));
     return [clock(item.checkedAt), detailLink(item.id, item.title, data.programs), result];
   });
