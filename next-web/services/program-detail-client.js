@@ -102,6 +102,20 @@ async function loadProgramById(id, signal) {
   return readJson(response, '番組情報');
 }
 
+// One recording, instead of the whole /api/recorded.json. Null when it is not in the recorded list.
+export async function loadRecordedProgram(id, signal) {
+  const response = await fetch(`/api/recorded/${encodeURIComponent(id)}.json`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal
+  });
+  if (response.status === 404) return null;
+  const program = await readJson(response, '録画結果');
+  return programIds(program).includes(id) ? program : null;
+}
+
 async function loadResolvedMatchById(id, signal) {
   const response = await fetch(`/api/match.json?mode=item&id=${encodeURIComponent(id)}&resolve=1&strict=1`, {
     method: 'GET',
@@ -218,14 +232,14 @@ export async function loadProgramDetail({ key = null, id = null, signal } = {}) 
   const [recording, reserves, recorded, scheduled, rules] = await Promise.all([
     loadResource('recording'),
     loadResource('reserves'),
-    loadResource('recorded'),
+    loadRecordedProgram(id, signal),
     loadProgramById(id, signal),
     loadRules()
   ]);
   const candidates = {
     recording: findProgram(recording, id),
     reserves: findProgram(reserves, id),
-    recorded: findProgram(recorded, id),
+    recorded,
     schedule: scheduled
   };
   const current = selectCurrentProgram(candidates);

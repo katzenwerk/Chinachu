@@ -38,7 +38,10 @@ function readOptionalArray(file) {
 }
 
 function findRecordedProgramWithMatchFallback(id) {
-	return matchDetailResolver.resolveRecordedProgram(id, readMatchItems(), {
+	// Deletion reads the file again under its lock; showing one recording uses the rows already in memory.
+	var matchItems = request.method === 'GET' && typeof matchCache !== 'undefined' ?
+		matchCache.getItems() : readMatchItems();
+	return matchDetailResolver.resolveRecordedProgram(id, matchItems, {
 		recorded: data && Array.isArray(data.recorded) ? data.recorded : [],
 		reserves2: readOptionalArray(define.RESERVES2_DATA_FILE),
 		reserves: data && Array.isArray(data.reserves) ? data.reserves : [],

@@ -5,14 +5,13 @@ import { buildStorageWarnings } from './storage-model.js';
 import { retryStorageData, subscribeStorageData } from './storage-store.js';
 import { subscribeBroadcastClock } from './broadcast-clock-store.js';
 import { loadRecordedThumbnailStatus, notifyRecordedThumbnailReady, recordedThumbnailImageUrl } from './recorded-thumbnail-client.js';
-import { programDetailUrl } from './program-detail-client.js';
+import { loadRecordedProgram, programDetailUrl } from './program-detail-client.js';
 
 const listeners = new Set();
 const pendingCompletions = new Map();
 let state = { issues: [], activities: [], pulseToken: 0, toast: null };
 let knownIssuePriorities = null;
 let previousRecordings = null;
-let recordedPrograms = null;
 let activitySequence = 0;
 let unsubscribeStorage = null;
 let unsubscribeRecording = null;
@@ -24,6 +23,7 @@ let unsubscribeEvents = null;
 let seenEvents = null;
 let eventsRefresh = null;
 let recordedRefresh = null;
+let recordedRefreshQueued = false;
 let reserveRefreshSequence = 0;
 let reserveExpiryTimer = null;
 let reservePrograms = null;
@@ -261,13 +261,6 @@ function beginRecordingCompletion(id, program) {
   completionWaits.set(id, { controller, pending });
 }
 
-function reconcileCompletions() {
-  if (recordedPrograms === null) return;
-  pendingCompletions.forEach((program, id) => {
-    if (recordedPrograms.has(id)) beginRecordingCompletion(id, recordedPrograms.get(id) || program);
-  });
-}
-
 function handleRecordingState(recordingState) {
   if (recordingState.status !== 'ready') return;
   const current = new Map();
@@ -290,20 +283,25 @@ function handleRecordingState(recordingState) {
     pendingCompletions.set(id, program);
   });
   previousRecordings = current;
-  if (pendingCompletions.size > 0) refreshRecorded();
+  refreshRecorded();
 }
 
 function refreshRecorded() {
-  if (recordedRefresh !== null) return recordedRefresh;
-  invalidateResources(['recorded']);
-  recordedRefresh = loadResource('recorded').then(programs => {
-    if (!Array.isArray(programs)) throw new Error('Recorded API response is invalid');
-    recordedPrograms = new Map(programs.map(program => [programId(program), program]).filter(([id]) => id !== null));
-    reconcileCompletions();
-  }).catch(() => {}).finally(() => {
+  // Only recordings that just ended are looked up; one not saved yet is tried at the next change.
+  if (pendingCompletions.size === 0) return;
+  recordedRefreshQueued = true;
+  if (recordedRefresh !== null) return;
+  recordedRefresh = (async () => {
+    while (recordedRefreshQueued) {
+      recordedRefreshQueued = false;
+      await Promise.all([...pendingCompletions.keys()].map(async id => {
+        const program = await loadRecordedProgram(id).catch(() => null);
+        if (program !== null) beginRecordingCompletion(id, program);
+      }));
+    }
+  })().finally(() => {
     recordedRefresh = null;
   });
-  return recordedRefresh;
 }
 
 // The moments the Operator sends outside (Slack, Pushover, mail, command): the same events here,
@@ -372,7 +370,6 @@ function start() {
   unsubscribeRecorded = subscribeRecordedNotifications(refreshRecorded);
   unsubscribeReserves = subscribeReservationNotifications(refreshReservations);
   unsubscribeBroadcastClockState = subscribeBroadcastClock(handleBroadcastClockState);
-  refreshRecorded();
   refreshReservations();
 }
 
