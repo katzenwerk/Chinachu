@@ -26,6 +26,7 @@
 - Fixed text and buttons that were hard to read in some color themes, and tooltips that were cut off.
 - Tabs and buttons now look the same across pages.
 - Fixed some recordings being left out when filtering the results by destination, and from the count on the storage page.
+- Fixed the WUI using more and more memory while a page was open, caused by the estimate of how long the disk space lasts.
 
 ## Miscellaneous
 
