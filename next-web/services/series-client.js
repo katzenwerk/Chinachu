@@ -144,11 +144,16 @@ export async function searchSeriesTitles(query, { signal, kind } = {}) {
   return result.results;
 }
 
-// Asked for when a correction starts; lists and details do not carry it.
+// Asked for when a correction starts; lists and details do not carry it. Other programmes may have
+// updated the series since the event was shown. Only a change of this event has to be confirmed again:
+// without a token the server answers with the current state.
 export async function loadSeriesCorrectionToken(event) {
-  const data = await loadSeriesProjection({ event: event.key, generation: event.generation });
-  return [...data.series.flatMap(item => item.episodes.flatMap(episode => episode.events)),
-    ...data.attention.flatMap(group => group.events || [])].find(item => item.key === event.key)?.correctionToken || null;
+  const data = await loadSeriesProjection({ event: event.key });
+  const current = [...data.series.flatMap(item => item.episodes.flatMap(episode => episode.events)),
+    ...data.attention.flatMap(group => group.events || [])].find(item => item.key === event.key);
+  const shown = item => JSON.stringify([item.title, item.fullTitle, item.resolution.manual, item.resolution.workRule]);
+  if (!current || event.resolution && shown(event) !== shown(current)) return null;
+  return current.correctionToken || null;
 }
 
 export async function previewSeriesSelection({ eventKey, tid, seriesId, episode = null, episodeKeys, generation, contextToken }, { signal } = {}) {

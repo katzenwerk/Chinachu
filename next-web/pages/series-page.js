@@ -1332,7 +1332,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
       if (action === 'series-episode') return openCorrection(context, true);
       if (action === 'series-remove' && context.manual &&
           window.confirm('このイベントの手動指定を解除し、自動判定へ戻しますか？')) {
-        loadSeriesCorrectionToken({ key: context.eventKey, generation: context.event?.generation })
+        loadSeriesCorrectionToken(context.event)
           .then(contextToken => removeSeriesOverride(context.eventKey, { generation: context.event?.generation, contextToken }))
           .then(() => afterCorrection(context.eventKey))
           .catch(error => window.alert(`手動指定を解除できませんでした: ${error.message}`));

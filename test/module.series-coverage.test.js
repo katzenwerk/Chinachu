@@ -60,3 +60,23 @@ test('a work is complete only once it has ended', () => {
 		assert.deepEqual([ends('2026', '12'), ends('2025', '3'), ends('2027', '1'), ends('', '')], [true, true, false, false]);
 	}
 });
+
+test('a correction goes on after other programmes updated the series, but not after its own event changed', async () => {
+	const { loadSeriesCorrectionToken } = await import('../next-web/services/series-client.js');
+	const event = manual => ({ key: 'event-a', title: '架空の番組', fullTitle: '架空の番組 #1', resolution: { manual, workRule: null } });
+	const shown = { ...event(null), generation: 'g1' };
+	let generation = 'g2', current = event(null);
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = async url => {
+		const asked = new URL(url, 'http://localhost').searchParams.get('generation');
+		if (asked && asked !== generation) return new Response('{}', { status: 409 });
+		return new Response(JSON.stringify({ schemaVersion: 1, generation, series: [],
+			attention: [{ events: [{ ...current, correctionToken: 'token-' + generation }] }] }));
+	};
+	try {
+		assert.equal(await loadSeriesCorrectionToken(shown), 'token-g2');
+		generation = 'g3';
+		current = event({ active: true, tid: 1, episode: 1 });
+		assert.equal(await loadSeriesCorrectionToken(shown), null);
+	} finally { globalThis.fetch = realFetch; }
+});
