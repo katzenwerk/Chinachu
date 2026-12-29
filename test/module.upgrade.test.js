@@ -92,7 +92,7 @@ upgrade_confirm_activity() { echo confirm-activity >> calls; }
 service_setup_pm2_as_user() {
  case "$2" in
   stop) echo "stop:$3" >> calls; echo "intermediate PM2 table"; [ "$scenario" != stop-failure ];;
-  restart) echo "restart:$NODE_VER:$3" >> calls; echo "intermediate PM2 table";;
+  restart) [ "$3 $4" = 'processes.json --only' ] || return 1; echo "restart:$NODE_VER:$5" >> calls; echo "intermediate PM2 table";;
   jlist) if grep -q '^restart:' calls; then echo chinachu-operator; fi;;
   status) echo status >> calls; echo "final PM2 table";;
  esac

@@ -1066,7 +1066,8 @@ upgrade_restore_services () {
     running=$(upgrade_pm2_online_names "$current") || return 1
   for name in $online_names; do
     [[ " $running " = *" $name "* ]] && continue
-    service_setup_pm2_as_user "$manager_user" restart "$name" >/dev/null || return 1
+    # By name alone, PM2 would start it with the options it remembers, not those of the new processes.json.
+    service_setup_pm2_as_user "$manager_user" restart processes.json --only "$name" >/dev/null || return 1
   done
   current=$(service_setup_pm2_as_user "$manager_user" jlist) &&
     upgrade_pm2_state_valid "$current" active &&
@@ -1081,7 +1082,7 @@ upgrade_failed () {
   printf 'Git の更新　%s\n実行環境　%s\n' "$git_state" "$runtime_state" >&2
   if [ "${upgrade_services_stopped:-false}" = true ]; then
     printf 'PM2 の管理ユーザー　%s\n再開を確認するサービス　%s\n' "$manager_user" "$online_names" >&2
-    printf '作業ツリーを確認し、./chinachu installer full で実行環境を修復・検証してください。録画状況を確認したうえで、管理ユーザーのシェルで Chinachu ディレクトリに移動し、対象のうち停止中のサービスだけを pm2 restart <service> で再開してください。\n' >&2
+    printf '作業ツリーを確認し、./chinachu installer full で実行環境を修復・検証してください。録画状況を確認したうえで、管理ユーザーのシェルで Chinachu ディレクトリに移動し、対象のうち停止中のサービスだけを pm2 restart processes.json --only <service> で再開してください。\n' >&2
   fi
   return 1
 }
