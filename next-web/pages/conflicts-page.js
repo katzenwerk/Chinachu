@@ -13,6 +13,7 @@ import { seriesEventHref } from '../services/series-event-model.js';
 import { programDetailUrl } from '../services/program-detail-client.js';
 import { tunerChannelKey } from '../services/reservation-capacity-model.js';
 import { operatorRecordingInfo } from '../services/recorded-result-warnings.js';
+import { loadRecordedBetween } from '../services/recorded-results-client.js';
 import { subscribeRecordedNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { createProgramMenu } from './guide-page.js';
 import { openRuleEditorDialog, programRuleSeed } from '../components/rule-editor-dialog.js';
@@ -23,6 +24,7 @@ const reservationDescription = '競合が予測された予約の前後と、指
 const historyDescription = '録画履歴に保存されたチューナー情報を使用します。';
 
 const HOUR_MS = 60 * 60 * 1000;
+const HISTORY_MARGIN_MS = 12 * HOUR_MS;
 function timelineDuration() { return (window.matchMedia(MOBILE_QUERY).matches ? 2 : 3) * HOUR_MS; }
 const TIMELINE_STEP_MS = 30 * 60 * 1000;
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
@@ -509,7 +511,8 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
   let overviewStart = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
   let overviewCalendar = null;
   let mode = 'reservation';
-  let historyPrograms = null;
+  let historyLoaded = null; // { start, end, programs }
+  let historyRequested = null; // The span being loaded, or loaded last.
   let historyRequest = null;
   let historyGeneration = 0;
   let historyDirty = true;
@@ -630,16 +633,19 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
 
   function renderHistory() {
     if (!active || mode !== 'history') return;
-    if (historyPrograms === null) {
+    const range = { start: overviewStart, end: overviewStart + timelineDuration() };
+    const covers = span => span !== null && span.start <= range.start && span.end >= range.end;
+    if (!covers(historyRequested)) void changedHistory();
+    if (!covers(historyLoaded)) {
+      // The chart shown so far stays until the recordings of the new range arrive.
       if (!historyHost.firstChild) historyHost.textContent = '録画実績を取得しています…';
       return;
     }
-    const range = { start: overviewStart, end: overviewStart + timelineDuration() };
-    const history = historyTracks(historyPrograms, range);
+    const history = historyTracks(historyLoaded.programs, range);
     const signature = JSON.stringify([overviewStart, timelineDuration(), Math.floor(Date.now() / HOUR_MS), history]);
     if (signature === historySignature) return;
     const current = historyHost.querySelector('.conflicts-timeline-section');
-    const incoming = createTimeline(historyPrograms, null, null, 0,
+    const incoming = createTimeline(historyLoaded.programs, null, null, 0,
       delta => changeOverviewStart(overviewStart + delta * HOUR_MS), bindHistoryMenu, {
         history: true, start: overviewStart, omitCalendar: Boolean(current),
         isCurrent: overviewStart === Math.floor(Date.now() / HOUR_MS) * HOUR_MS,
@@ -691,19 +697,23 @@ export function renderConflictsPage(container, { setHeaderActions = () => {} } =
     if (!active || mode !== 'history' || historyRequest || !historyDirty) return historyRequest;
     historyDirty = false;
     const current = historyGeneration;
-    historyRequest = loadResource('recorded', { force: true }).then(result => {
+    // Load some hours around the shown range, so that moving by the hour needs no request.
+    const span = historyRequested = { start: overviewStart - HISTORY_MARGIN_MS,
+      end: overviewStart + timelineDuration() + HISTORY_MARGIN_MS };
+    historyRequest = loadRecordedBetween(span.start, span.end).then(result => {
       if (!active || current !== historyGeneration) return;
       if (!Array.isArray(result)) throw new Error('録画実績データの形式が正しくありません');
-      historyPrograms = result;
+      historyLoaded = { ...span, programs: result };
       historyHost.querySelector('[data-history-error]')?.remove();
       renderHistory();
     }).catch(error => {
       if (!active) return;
       historyDirty = true;
+      historyRequested = null;
       const notice = historyHost.querySelector('[data-history-error]') || document.createElement('p');
       notice.dataset.historyError = ''; notice.className = 'conflicts-message';
       notice.textContent = `録画実績を取得できませんでした: ${error.message}`;
-      if (historyPrograms === null) historyHost.replaceChildren(notice);
+      if (historyLoaded === null) historyHost.replaceChildren(notice);
       else if (!notice.isConnected) historyHost.append(notice);
     }).finally(() => {
       historyRequest = null;

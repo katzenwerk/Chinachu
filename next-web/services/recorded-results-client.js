@@ -92,6 +92,15 @@ export async function loadRecordedResultsCounts(options = {}) {
   };
 }
 
+// The recorded programs overlapping a span, for the timeline.
+export async function loadRecordedBetween(start, end) {
+  const response = await fetch(`/api/recorded.json?start=${start}&end=${end}`, {
+    headers: { Accept: 'application/json' }, cache: 'no-store'
+  });
+  if (!response.ok) throw new Error(`/api/recorded.json returned HTTP ${response.status}`);
+  return response.json();
+}
+
 export async function loadAllRecordedResults(options = {}) {
   const items = [];
   const keys = new Set();
