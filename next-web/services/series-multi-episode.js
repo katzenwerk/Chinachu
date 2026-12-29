@@ -6,6 +6,10 @@ const currentIds = episode => new Set((episode.recordings || [])
   .map(recording => recording.recordedId));
 const isNumbered = episode => episode.confirmed && Number.isFinite(episode.number);
 
+// An MP4 whose file is there: its own, or one of a broadcast cut into a file per episode (splitMp4).
+export const heldByMp4 = episode => episode.splitMp4 === true ||
+  (episode.libraryFiles || []).some(file => file.kind === 'mp4' && !file.fileMissing);
+
 export const hasDuplicates = episode => isNumbered(episode) && currentIds(episode).size > 1;
 
 // 1, 2, 3, 5 reads "1〜3, 5".
@@ -38,7 +42,7 @@ export function markMultiEpisodes(series) {
     const marked = ids.filter(id => multi.has(id));
     if (!marked.length) return episode;
     return { ...episode, multiEpisodes: Object.fromEntries(marked.map(id => [id, episodeRanges(multi.get(id))])),
-      multiOnly: ids.length === 1 && !(episode.libraryFiles || []).some(file => file.kind === 'mp4') };
+      multiOnly: ids.length === 1 && !heldByMp4(episode) };
   });
 }
 
@@ -53,7 +57,6 @@ export function duplicateEpisodes(episodes) {
 export function episodesLostWith(series, recordedId) {
   return !multiEpisodeRecordings(series).has(recordedId) ? [] : series.episodes.filter(episode => {
     const ids = currentIds(episode);
-    return isNumbered(episode) && ids.size === 1 && ids.has(recordedId) &&
-      !(episode.libraryFiles || []).some(file => file.kind === 'mp4');
+    return isNumbered(episode) && ids.size === 1 && ids.has(recordedId) && !heldByMp4(episode);
   }).map(episode => episode.number);
 }

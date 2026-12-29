@@ -20,6 +20,9 @@ test('gaps and duplicates follow which episodes have recordings', () => {
 		{ all: [1, 2, 4, 5, 6], inner: [4, 5, 6] });
 	assert.deepEqual(episodeGaps({ counts: { dictionaryEpisodes: 1 }, episodes: [episodes[0]] }), { all: [], inner: [] });
 	assert.deepEqual(duplicates({ episodes }), { episodes: 1, recordings: 2 });
+	// An MP4 whose file is gone holds nothing; a broadcast cut into a file per episode holds them all.
+	assert.deepEqual(episodeGaps({ counts: { dictionaryEpisodes: 3 }, episodes: [episode(1, [], { splitMp4: true }),
+		episode(2, [], { libraryFiles: [{ kind: 'mp4', fileMissing: true }] }), episode(3, [recording('a')])] }), { all: [2], inner: [2] });
 });
 
 test('an episode held only by a recording of several episodes is told apart', async () => {

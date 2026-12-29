@@ -93,6 +93,20 @@ test('library groups owned files by work and episode', () => {
   }
 });
 
+test('MP4s cut from one broadcast hold its episodes only when all are there', () => {
+  const split = (tail, extra = {}) => ({ ...mp4('split' + tail, `/lib/空想の転生作品 #01-#03 GR99[2026-10-07 2330]_CS1(999)${tail}.mp4`,
+    { title: '空想の転生作品', episode: '01-03', splitTail: `_CS1(999)${tail}` }), ...extra });
+  const held = mp4Rows => {
+    const work = buildLibrary({ mp4Rows, resolve: program => resolutions[program.title],
+      getDictionaryEpisodes: () => [1, 2, 3, 4].map(episode => ({ episode })) }).get('tid:9103');
+    return [...work.episodes.values()].filter(episode => episode.splitMp4).map(episode => episode.number);
+  };
+  assert.deepEqual(held([split(''), split('-1'), split('-2')]), [1, 2, 3]);
+  assert.deepEqual(held([split(''), split('-1')]), []);
+  assert.deepEqual(held([split(''), split('-1'), split('-2', { fileMissing: { checkedAt: 1 } })]), []);
+  assert.deepEqual(held([split(''), split('-1'), split('-2', { durationSeconds: 30 })]), []);
+});
+
 test('library API accepts only its own query fields', async () => {
   const script = fs.readFileSync(path.join(__dirname, '..', 'api/script-library.vm.js'), 'utf8');
   const call = (url, query, method = 'GET') => new Promise(resolve => {

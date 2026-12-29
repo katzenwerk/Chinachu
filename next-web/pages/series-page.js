@@ -331,7 +331,9 @@ function knownEpisodeCount(item) {
 
 function seriesEpisodeSummary(item) {
   const latest = Number.isFinite(item.latestAvailableEpisode) ? `${item.latestAvailableEpisode}話` : '—';
-  return `EP${knownEpisodeCount(item)}話　最新${latest}`;
+  // Counted over the range chosen on the missing-episodes tab.
+  const gaps = item.gapCounts?.[readPreference(HEAD_GAPS_KEY, ['ignore', 'include'], 'ignore') === 'include' ? 'all' : 'inner'];
+  return `EP${knownEpisodeCount(item)}話　最新${latest}${gaps ? `　抜け${gaps}話` : ''}`;
 }
 
 // Keep the entry itself stable; handlers always read the latest series object.
@@ -364,11 +366,17 @@ function attachSeriesOperations(target, state) {
     : { menu: state.context.seriesMenu, item: seriesMenuItem(state.item) });
 }
 
+// MP4s whose file is gone are counted apart, as recordings are.
+function mp4CountLabel(counts, before = '') {
+  const labels = [counts.mp4 && `MP4 ${counts.mp4}ファイル`, counts.missingMp4 && `MP4 行方不明 ${counts.missingMp4}ファイル`].filter(Boolean);
+  return labels.length ? before + labels.join(before || '、') : '';
+}
+
 function seriesListMeta(item, tab) {
   if (tab === 'attention') return `${item.label} · ${item.eventCount ?? item.events.length}件${item.progLookupLabel ? ` · ${item.progLookupLabel}` : ''}${item.candidateTids?.length ? ` · TID候補 ${item.candidateTids.join(', ')}` : ''}`;
   const recordings = item.counts.currentRecordings;
   const missing = item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : '';
-  const mp4 = item.counts.mp4 ? ` · MP4 ${item.counts.mp4}ファイル` : '';
+  const mp4 = mp4CountLabel(item.counts, ' · ');
   return `${seriesTabSummary(item, tab)} · 録画 ${recordings}件${missing} · 予約 ${item.counts.reservations}件${mp4}`;
 }
 
@@ -516,7 +524,7 @@ function updateSeriesListEntry(entry, item, data, tab, context) {
   const year = tab === 'attention' ? '' : seriesYearMeta(item);
   if (state.media) {
     setContent(state.episodeSummary, [year, seriesTabSummary(item, tab)].filter(Boolean).join(' · '));
-    const mp4 = item.counts.mp4 ? ` · MP4 ${item.counts.mp4}ファイル` : '';
+    const mp4 = mp4CountLabel(item.counts, ' · ');
     setContent(state.countSummary, `録画 ${item.counts.currentRecordings}件${item.counts.missingRecordings ? ` · 行方不明 ${item.counts.missingRecordings}件` : ''} · 予約 ${item.counts.reservations}件${mp4}`);
   } else setContent(state.summary, [year, seriesListMeta(item, tab)].filter(Boolean).join(' · '));
   if (state.menuButton) {
@@ -897,7 +905,7 @@ function createEpisodeCard(episode, context) {
     subtitleText.textContent = displaySubtitle;
     const absence = document.createElement('span');
     absence.className = 'series-episode-absence';
-    absence.textContent = '録画・予約の記録なし';
+    absence.textContent = episode.splitMp4 ? 'MP4あり（分割・話数未確定）' : '録画・予約の記録なし';
     subtitle.append(subtitleText);
     if (!episode.libraryFiles?.length) subtitle.append(absence);
   } else {
@@ -938,6 +946,10 @@ function createEpisodeCard(episode, context) {
       const logo = createChannelLogo({ name: 'MP4', fallbackText: 'MP4', badge: true }, { variant: 'thumbnail' });
       logo.element.removeAttribute('title');
       button.append(logo.element);
+      if (file.fileMissing) {
+        button.classList.add('is-deleted');
+        button.title = `${file.name}\nファイルが見つかりません（行方不明）`;
+      }
       const item = () => ({ file, title, series: context.candidates[0], episode: episode.number,
         subtitle: episode.displaySubtitle, manualGeneration: context.manualGeneration, card });
       bindLogoActions(button, () => context.openMp4Detail(item()), () => ({ menu: context.mp4Menu, item: item() }));
@@ -949,7 +961,7 @@ function createEpisodeCard(episode, context) {
       logos.append(entry);
     };
     appendLogoRow(body, {
-      className: 'series-event-row is-mp4', label: 'MP4', count: mp4Files.length, items: mp4Files,
+      className: 'series-event-row is-mp4', label: 'MP4', count: mp4Files.filter(file => !file.fileMissing).length, items: mp4Files,
       appendLogo: appendMp4Logo,
       appendOverflow: (panel, file) => {
         const row = document.createElement('div');
@@ -1078,7 +1090,8 @@ function renderSeriesDetail(host, series, tab, context) {
       `録画 ${currentSeries.counts.currentRecordings}件`,
       `予約 ${currentSeries.counts.reservations}件`
     ];
-    if (currentSeries.counts.mp4) labels.push(`MP4 ${currentSeries.counts.mp4}ファイル`);
+    const mp4 = mp4CountLabel(currentSeries.counts);
+    if (mp4) labels.push(mp4);
     if (counts.dataset.values !== JSON.stringify(labels)) {
       counts.dataset.values = JSON.stringify(labels);
       counts.replaceChildren(...labels.map(label => {
