@@ -745,7 +745,49 @@ service_setup_upgrade_verify () {
   [ "$(id -u)" -eq 0 ] || [ "$1" = LOCAL ] || return 1
   local SERVICE_SETUP_LOCAL_USER
   SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
-  resolve_bootstrap_node && service_setup_validate_runtime "$1"
+  resolve_bootstrap_node && service_setup_validate_runtime "$1" || return 1
+  service_setup_refresh_options "$1" ||
+    installer_warning "サービスの起動オプションを更新できませんでした。更新後に pm2 restart processes.json --only chinachu-wui を実行してください。"
+}
+
+# Have PM2 take changed node_args from processes.json, in the list it saved for the next boot and for the
+# services an upgrade has stopped. Up to thorn.55 the launcher that finishes the upgrade restarts them by
+# name, with the options PM2 remembers. They are left stopped: which ones to resume is for it to say.
+service_setup_refresh_options () {
+  local user="$SERVICE_SETUP_LOCAL_USER" home state list name names
+  local manager_active='[]' manager_saved manager_backup manager_saved_damaged manager_saved_primary
+  if [ "$1" = ROOT ]; then user=root; fi
+  home=$(service_setup_user_home "$user") && service_setup_read_saved "$home" || return 1
+  if $manager_saved_primary; then
+    state=$(service_setup_state | service_setup_changed_options saved) || return 1
+    if [ -n "$state" ]; then service_setup_account_helper "$user" write "$home" saved <<< "$state" || return 1; fi
+  fi
+  service_setup_daemon_pid "$user" >/dev/null 2>&1 || return 0
+  list=$(service_setup_pm2_as_user "$user" jlist) || return 1
+  names=$(service_setup_changed_options stopped <<< "$list") || return 1
+  for name in $names; do
+    service_setup_pm2_as_user "$user" restart processes.json --only "$name" >/dev/null || return 1
+    service_setup_pm2_as_user "$user" stop "$name" >/dev/null || return 1
+  done
+}
+
+# stopped: the names of stopped services whose node_args differ from processes.json.
+# saved: the saved lists with those replaced, or nothing when they are the same.
+service_setup_changed_options () {
+  "$BOOTSTRAP_NODE_COMMAND" -e '
+    const fs = require("node:fs");
+    const list = value => [].concat(value || []).join(" ").split(/\s+/).filter(Boolean);
+    const apps = new Map(JSON.parse(fs.readFileSync("processes.json", "utf8")).apps.map(app => [app.name, list(app.node_args)]));
+    const changed = (name, args) => apps.has(name) && list(args).join(" ") !== apps.get(name).join(" ");
+    const input = JSON.parse(fs.readFileSync(0, "utf8"));
+    if (process.argv[1] === "stopped") {
+      for (const { name, pm2_env: env } of input) if (env.status === "stopped" && changed(name, env.node_args)) console.log(name);
+    } else {
+      const rows = [...input.saved, ...input.backup].filter(row => changed(row.name, row.node_args));
+      for (const row of rows) row.node_args = apps.get(row.name);
+      if (rows.length) console.log(JSON.stringify(input));
+    }
+  ' "$1"
 }
 
 service_setup_registration_ready () {
