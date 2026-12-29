@@ -20,6 +20,7 @@
 
 - The lists of missing episodes and complete series now count every episode you have, even if the recording has problems. The option for recordings that are too short is gone.
 - The list of duplicates shows every episode with more than one recording. It no longer suggests which one to keep.
+- Recordings that hold several episodes are now marked, and so are episodes you only have in one of them. Deleting such a recording tells you which episodes you would lose.
 - Episode numbers are also read from MP4 names like "S01E05".
 - Manual corrections no longer have to be started over when other programmes update the series.
 

@@ -22,6 +22,21 @@ test('gaps and duplicates follow which episodes have recordings', () => {
 	assert.deepEqual(duplicates({ episodes }), { episodes: 1, recordings: 2 });
 });
 
+test('an episode held only by a recording of several episodes is told apart', async () => {
+	const { duplicateEpisodes, episodeRanges, episodesLostWith, markMultiEpisodes } = await import('../next-web/services/series-multi-episode.js');
+	const long = recording('long');
+	const series = { episodes: [episode(8, [recording('a'), long]), episode(9, [long]), episode(10, [long, recording('gone', { deleted: true })]),
+		episode(11, [long], { libraryFiles: [{ kind: 'mp4' }] }), episode(12, [recording('b')])] };
+	const marked = markMultiEpisodes(series);
+	assert.deepEqual(marked.map(item => item.multiOnly === true), [false, true, true, false, false]);
+	assert.deepEqual(marked[0].multiEpisodes, { long: '8〜11' });
+	// They are listed with the duplicates the long recording is part of.
+	assert.deepEqual(duplicateEpisodes(marked).map(item => item.number), [8, 9, 10]);
+	assert.equal(episodeRanges(episodesLostWith(series, 'long')), '9〜10');
+	assert.deepEqual(episodesLostWith(series, 'a'), []);
+	assert.deepEqual(episodesLostWith(series, 'b'), []);
+});
+
 test('recording results stay out of the series and are added to its answers', () => {
 	const analysis = checkedAt => ({ checkedAt, result: { completed: true, status: 'SUSPECT' } });
 	const row = (checkedAt, extra = {}) => ({ id: 'a', title: '作品', recordedDurationSeconds: checkedAt, savedTsAnalysis: analysis(checkedAt), ...extra });

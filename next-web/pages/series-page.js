@@ -21,6 +21,7 @@ import { recordingPostProcessingStates, seriesRecordingIndicator, seriesRecordin
 import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
 import { loadSeriesCorrectionToken, loadSeriesProjection, loadSeriesRecordingJobs, loadSeriesStatus, removeSeriesOverride, setSeriesHidden } from '../services/series-client.js';
 import { buildSeriesEventIndex, seriesEventHref } from '../services/series-event-model.js';
+import { duplicateEpisodes, episodeRanges, markMultiEpisodes } from '../services/series-multi-episode.js';
 import { subscribeRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 import {
   subscribeMatchNotifications, subscribeRecordedNotifications, subscribeReservationNotifications, subscribeSeriesNotifications
@@ -371,15 +372,8 @@ function seriesListMeta(item, tab) {
   return `${seriesTabSummary(item, tab)} · 録画 ${recordings}件${missing} · 予約 ${item.counts.reservations}件${mp4}`;
 }
 
-// 1, 2, 3, 5 reads "1〜3, 5".
 function seriesGapSummary(item) {
-  const ranges = [];
-  for (const number of item.gapEpisodes) {
-    const last = ranges.at(-1);
-    if (last && number === last[1] + 1) last[1] = number;
-    else ranges.push([number, number]);
-  }
-  return `抜け ${item.gapEpisodes.length}話（${ranges.map(([from, to]) => from === to ? from : `${from}〜${to}`).join(', ')}）`;
+  return `抜け ${item.gapEpisodes.length}話（${episodeRanges(item.gapEpisodes)}）`;
 }
 
 function fileSizeLabel(bytes) {
@@ -394,11 +388,6 @@ function seriesTabSummary(item, tab) {
 }
 
 // Which of them to keep is left to the user.
-function hasDuplicates(episode) {
-  return episode.confirmed && Number.isFinite(episode.number) && new Set((episode.recordings || [])
-    .filter(recording => recording.current && !recording.deleted && !recording.fileMissing).map(recording => recording.recordedId)).size > 1;
-}
-
 function syncAttentionSelection(state) {
   const selection = state.selection;
   if (!selection) return;
@@ -603,7 +592,8 @@ function renderSeriesList(host, data, tab, search, viewMode = 'list', context = 
   if (!rows.length) {
     const dictionary = data.availability?.dictionaryStatus;
     const message = dictionary?.enabled && !dictionary.usable ? dictionary.message
-      : search ? '検索条件に一致する項目はありません。' : '表示できる項目はありません。';
+      : search ? '検索条件に一致する項目はありません。'
+        : tab === 'duplicates' ? '重複している録画はありません。' : '表示できる項目はありません。';
     let empty = host.querySelector('.series-empty');
     if (!empty) { empty = document.createElement('p'); empty.className = 'series-empty'; host.replaceChildren(empty); }
     setContent(empty, message);
@@ -727,10 +717,18 @@ function appendEventLogo(host, event, context, options = {}) {
   indicator.className = 'series-recording-warning';
   indicator.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-alert"></use></svg>';
   button.append(logo.element, indicator);
+  // Listed at every episode it holds, so it says that it is more than this one.
+  const multiEpisodes = options.kind === 'recording' ? multiEpisodeLabel(event, options.episode) : '';
+  if (multiEpisodes) {
+    const mark = document.createElement('span');
+    mark.className = 'series-multi-mark';
+    mark.textContent = '複数話';
+    button.append(mark);
+  }
   let previousTooltip;
   const update = () => {
     const statuses = eventRecordingStatuses(event, context.getRecordingJobs?.());
-    const tooltip = eventTooltip(event, seriesContext, statuses);
+    const tooltip = [eventTooltip(event, seriesContext, statuses), multiEpisodes].filter(Boolean).join('\n');
     if (tooltip === previousTooltip) return;
     previousTooltip = tooltip;
     const tone = seriesRecordingIndicator(statuses);
@@ -740,7 +738,7 @@ function appendEventLogo(host, event, context, options = {}) {
     button.setAttribute('aria-label', `${tooltip.replaceAll('\n', '、')}。${mobile ? '操作メニュー' : '詳細を表示'}`);
     setProgramHover(button, programHoverInfo(event, {
       channelLogoUrl: event.channel?.logoUrl,
-      statuses: [...eventStates(event, seriesContext), ...statuses],
+      statuses: [...eventStates(event, seriesContext), ...(multiEpisodes ? [multiEpisodes] : []), ...statuses],
       statusTones: true
     }), { refresh: true });
   };
@@ -761,14 +759,20 @@ function appendEventLogo(host, event, context, options = {}) {
   return wrapper;
 }
 
+// "複数話（第1〜12話）" for a broadcast whose recording holds more episodes than the one shown.
+function multiEpisodeLabel(event, episode) {
+  const ranges = new Set((event.recordings || []).map(recording => episode?.multiEpisodes?.[recording.recordedId]).filter(Boolean));
+  return [...ranges].map(range => `複数話（第${range}話）`).join('、');
+}
+
 function eventTimeLabel(event) {
   return `${dateTime(event.start)} · ${text(event.channel?.name, '局名未取得')}`;
 }
 
-function appendOverflowEvent(host, event, context, kind, selectedEpisode) {
+function appendOverflowEvent(host, event, context, kind, selectedEpisode, episode) {
   const row = document.createElement('div');
   row.className = 'series-event-overflow-row';
-  appendEventLogo(row, event, context, { kind, selectedEpisode });
+  appendEventLogo(row, event, context, { kind, selectedEpisode, episode });
   const label = document.createElement('span');
   label.textContent = eventTimeLabel(event);
   row.append(label);
@@ -806,26 +810,33 @@ function appendLogoRow(host, { className, label, count, items, appendLogo, appen
 }
 
 // Every recording of an episode in full, to decide which ones to delete. The logo keeps its usual menu.
-function appendDuplicateRows(host, events, context, selectedEpisode) {
+function appendDuplicateRows(host, events, context, episode) {
   for (const event of events) {
     const recordings = event.recordings.filter(recording => recording.current && !recording.deleted && !recording.fileMissing);
     if (!recordings.length) continue;
     const row = document.createElement('div');
     row.className = 'series-duplicate-row';
-    appendEventLogo(row, event, context, { kind: 'recording', selectedEpisode });
+    appendEventLogo(row, event, context, { kind: 'recording', selectedEpisode: episode.number, episode });
     const label = document.createElement('span');
     const size = recordings.reduce((total, recording) => total + (Number(recording.savedTsAnalysis?.file?.size) || 0), 0);
     label.textContent = [eventTimeLabel(event), size ? fileSizeLabel(size) : ''].filter(Boolean).join(' · ');
+    const multiEpisodes = multiEpisodeLabel(event, episode);
+    if (multiEpisodes) {
+      const note = document.createElement('strong');
+      note.className = 'series-duplicate-note';
+      note.textContent = multiEpisodes;
+      label.append(note);
+    }
     row.append(label);
     host.append(row);
   }
 }
 
-function appendEventRow(host, label, count, events, context, kind, selectedEpisode = null) {
+function appendEventRow(host, label, count, events, context, kind, selectedEpisode = null, episode = null) {
   appendLogoRow(host, {
     className: `series-event-row is-${kind}`, label, count, items: events,
-    appendLogo: (logos, event) => appendEventLogo(logos, event, context, { kind, selectedEpisode }),
-    appendOverflow: (panel, event) => appendOverflowEvent(panel, event, context, kind, selectedEpisode)
+    appendLogo: (logos, event) => appendEventLogo(logos, event, context, { kind, selectedEpisode, episode }),
+    appendOverflow: (panel, event) => appendOverflowEvent(panel, event, context, kind, selectedEpisode, episode)
   });
 }
 
@@ -870,6 +881,13 @@ function createEpisodeCard(episode, context) {
   body.className = 'series-episode-body';
   const heading = document.createElement('strong');
   heading.textContent = episode.label;
+  if (episode.multiOnly) {
+    const only = document.createElement('span');
+    only.className = 'badge series-multi-only';
+    only.textContent = '複数話の録画のみ';
+    only.title = 'この話だけの録画はありません。複数話の録画を消すと、この話も失われます。';
+    heading.append(only);
+  }
   const subtitle = document.createElement('span');
   subtitle.className = 'series-episode-subtitle';
   const displaySubtitle = text(episode.displaySubtitle, text(episode.dictionaryDetails?.subtitleCandidate?.value));
@@ -896,8 +914,8 @@ function createEpisodeCard(episode, context) {
       .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
     // Counted like the series heading: recordings whose file still exists. Deleted ones keep their faded logos.
     const currentRecordings = episode.recordings.filter(recording => !recording.deleted && !recording.fileMissing).length;
-    if (context.duplicatesOnly) appendDuplicateRows(eventRows, recordingEvents, context, episode.number);
-    else appendEventRow(eventRows, '録画', currentRecordings, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null);
+    if (context.duplicatesOnly) appendDuplicateRows(eventRows, recordingEvents, context, episode);
+    else appendEventRow(eventRows, '録画', currentRecordings, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null, episode);
     appendEventRow(eventRows, '予約', episode.reservations.length, reservationEvents, context, 'reservation');
     // Shown only with the header's "skipped" option; the menu offers to cancel the skip.
     appendEventRow(eventRows, 'スキップ', skippedEvents.length, skippedEvents, context, 'skipped');
@@ -988,6 +1006,8 @@ function renderSeriesDetail(host, series, tab, context) {
   let currentSeries = series;
   const eventContext = { ...context, seriesId: series.id, seriesTitle: series.title, candidates: [{ id: series.id, tid: series.tid, title: series.title }] };
   const episodeCards = new Map();
+  // Episodes listed as duplicates stay until the page is left, to check the recording that remains.
+  const listedDuplicates = new Set();
   host.replaceChildren();
   const back = link(`#series?tab=${tab}`, '← 一覧へ戻る', 'series-back-link');
   const header = document.createElement('section');
@@ -1097,7 +1117,15 @@ function renderSeriesDetail(host, series, tab, context) {
     const anchor = firstRender ? null : previousAnchor || seriesScrollAnchor(grid);
     const nextCards = new Map();
     const keysSeen = new Map();
-    const episodes = eventContext.duplicatesOnly ? currentSeries.episodes.filter(hasDuplicates) : seriesEpisodesWithSkipped(currentSeries);
+    const marked = { ...currentSeries, episodes: markMultiEpisodes(currentSeries) };
+    let episodes = seriesEpisodesWithSkipped(marked);
+    let noDuplicates = false;
+    if (eventContext.duplicatesOnly) {
+      duplicateEpisodes(marked.episodes).forEach(episode => listedDuplicates.add(episode.key));
+      // A work without duplicates shows its episodes as usual, below a note.
+      noDuplicates = !listedDuplicates.size;
+      if (!noDuplicates) episodes = marked.episodes.filter(episode => listedDuplicates.has(episode.key));
+    }
     const cards = episodes.map((episode, index) => {
       const identity = episodeKey(episode, index);
       const occurrence = keysSeen.get(identity) || 0;
@@ -1120,11 +1148,11 @@ function renderSeriesDetail(host, series, tab, context) {
       nextCards.set(key, { card, signature });
       return card;
     });
-    if (!cards.length && eventContext.duplicatesOnly) {
+    if (noDuplicates) {
       const empty = document.createElement('p');
-      empty.className = 'series-empty';
+      empty.className = 'series-no-duplicates';
       empty.textContent = '重複している録画はありません。';
-      cards.push(empty);
+      cards.unshift(empty);
     }
     reconcileSeriesChildren(grid, cards);
     episodeCards.clear();

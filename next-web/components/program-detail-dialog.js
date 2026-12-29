@@ -963,7 +963,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       remove.textContent = '削除';
       remove.addEventListener('click', () => {
         if (busy || disposed) return;
-        void deleteRecordingFromDetail({ title: model.title, recordedId: model.actions.deleteRecording.recordedId })
+        void deleteRecordingFromDetail({ title: model.title, eventKey: model.eventKey, recordedId: model.actions.deleteRecording.recordedId })
           .then(result => result === true ? closeAfterRecordRemoval() : null);
       });
       danger.append(remove);

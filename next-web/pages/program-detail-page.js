@@ -1,6 +1,6 @@
 import { applyResultWarningTooltip } from '../components/storage-warning.js';
 import { createChannelLogo } from '../components/channel-logo.js';
-import { deleteRecordingFromDetail, isRecordedDeletionPending, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from '../services/recorded-delete-action.js';
+import { deleteRecordingFromDetail, isRecordedDeletionPending, lostEpisodesNote, subscribeRecordedDeletionResults, subscribeRecordedDeletions } from '../services/recorded-delete-action.js';
 import { loadProgramDetail, ProgramDetailError } from '../services/program-detail-client.js';
 import { buildProgramDetailModel } from '../services/program-detail-model.js';
 import {
@@ -182,6 +182,7 @@ function createHeaderActions(model) {
       <form method="dialog">
         <h2>録画ファイルを削除</h2>
         <p class="program-detail-delete-title"></p>
+        <p class="program-detail-delete-lost" hidden></p>
         <dl><dt>記録されている保存先</dt><dd><code></code></dd></dl>
         <ul>
 	          <li>録画ファイルを削除します。</li>
@@ -223,8 +224,12 @@ function createHeaderActions(model) {
   seriesButton?.addEventListener('click', () => {
     window.location.hash = `#series?event=${encodeURIComponent(model.eventKey)}`;
   });
-  deleteButton?.addEventListener('click', () => {
+  deleteButton?.addEventListener('click', async () => {
     setMenu(false);
+    const lost = dialog.querySelector('.program-detail-delete-lost');
+    lost.textContent = await lostEpisodesNote(recordedId, model.eventKey);
+    lost.hidden = !lost.textContent;
+    if (!wrapper.isConnected || dialog.open) return;
     dialog.querySelector('.program-detail-delete-title').textContent = model.title;
     dialog.querySelector('code').textContent = model.actions.deleteRecording.path;
     dialog.returnValue = '';

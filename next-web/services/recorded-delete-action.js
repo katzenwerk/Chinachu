@@ -1,6 +1,8 @@
 import { deleteRecordedProgram, loadProgramDetail, ProgramDetailError } from './program-detail-client.js';
 import { invalidateResources } from './api-client.js';
 import { buildProgramDetailModel } from './program-detail-model.js';
+import { loadSeriesProjection } from './series-client.js';
+import { episodeRanges, episodesLostWith } from './series-multi-episode.js';
 
 const deleting = new Map();
 const listeners = new Set();
@@ -42,7 +44,19 @@ function notifyResult({ recordedId, title }, message, level, fileDeleted = false
   resultListeners.forEach(listener => listener({ recordedId, fileDeleted, message: `「${title}」 ${message}`, level }));
 }
 
-async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
+// What deleting a recording of several episodes takes away, for the confirmation; '' when nothing is lost.
+export async function lostEpisodesNote(recordedId, eventKey) {
+  if (!eventKey) return '';
+  try {
+    const { series } = await loadSeriesProjection({ event: eventKey });
+    const lost = series.flatMap(item => episodesLostWith(item, String(recordedId)));
+    return lost.length ? `この録画には複数の話が入っています。削除すると、第${episodeRanges(lost)}話の録画がなくなります。` : '';
+  } catch (_) {
+    return 'シリーズ情報を読めないため、ほかの話も入っている録画かどうかは確認できませんでした。';
+  }
+}
+
+async function runDeletion({ recordedId, title, eventKey, signal, resolve, confirmed }) {
   const id = String(recordedId ?? '').trim();
   if (signal?.aborted || deleting.has(id)) return null;
   const initialHash = window.location.hash;
@@ -62,7 +76,7 @@ async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
   notifyPending();
   let result;
   try {
-    if (resolve) operation.title = await resolve();
+    if (resolve) ({ title: operation.title, eventKey } = await resolve());
     if (abandoned()) return null;
     if (!confirmed) {
       // Without a file there is only the record to delete: ask about that, once.
@@ -73,7 +87,9 @@ async function runDeletion({ recordedId, title, signal, resolve, confirmed }) {
         return removeProgramRecord({ recordedId: id }, operation.title);
       }
     }
-    if (!confirmed && !window.confirm(`${operation.title}\n\n録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。`)) {
+    const lost = confirmed ? '' : await lostEpisodesNote(id, eventKey);
+    if (abandoned()) return null;
+    if (!confirmed && !window.confirm(`${operation.title}\n\n${lost && `${lost}\n\n`}録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。`)) {
       return null;
     }
 
@@ -160,11 +176,11 @@ export function deleteRecordedFromContext({ key = null, recordedId, fullTitle, t
       if (allowed.recordedId !== String(recordedId)) {
         throw new ProgramDetailError('recording-mismatch', '録画対象が変更されています。画面を更新して確認してください。');
       }
-      return model.title;
+      return { title: model.title, eventKey: model.eventKey };
     }
   });
 }
 
-export function deleteRecordingFromDetail({ recordedId, title, signal, confirmed = false }) {
-  return runDeletion({ recordedId, title, signal, confirmed });
+export function deleteRecordingFromDetail({ recordedId, title, eventKey, signal, confirmed = false }) {
+  return runDeletion({ recordedId, title, eventKey, signal, confirmed });
 }
