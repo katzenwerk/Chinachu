@@ -225,8 +225,8 @@ function taskTarget(item, data) {
 function completedStatus(value, type) {
   // An import's unregistered files wait for nothing, so they are not called held.
   if (value === 'held') return status('held', type === 'folder-import' ? '未登録あり' : '保留あり');
-  return value === 'suspect' ? status('warning', '異常') :
-    value === 'interrupted' ? status('idle', '中断') :
+  // What an analysis found is shown in the TS results; here it only counts as finished.
+  return value === 'interrupted' ? status('idle', '中断') :
     value === 'failed' ? status('failed', '失敗') : status('complete', '完了');
 }
 function renderCompleted(data) {
@@ -242,7 +242,7 @@ function renderCompleted(data) {
     empty('Operator起動後の完了履歴はまだありません。');
 }
 function tsStatus(value) {
-  return value === 'SUSPECT' ? status('warning', '異常') :
+  return value === 'SUSPECT' ? status('warning', '問題あり') :
     value === 'ERROR' ? status('failed', '失敗') : status('complete', 'OK');
 }
 function renderTsResults(data) {
