@@ -6,7 +6,7 @@
 - The rule list shows where each rule records. The tooltips and details of reservations and recordings show it too.
 - Storage warnings now say why they appear, with the forecast and when the free space was last checked.
 - Tuners that Mirakurun reports as faulty no longer count when conflicts are worked out.
-- Fixed recordings sometimes going into the wrong folder after the Operator was restarted, when automatic organizing is on.
+- Fixed automatic organizing not knowing the series of a recording after the Operator was restarted, which could leave it in the wrong folder.
 
 ## Library
 
@@ -14,6 +14,12 @@
 - An MP4 whose file is gone is marked as missing when you play it, run maintenance or import files.
 - TS analysis skips missing recordings.
 - The details of an MP4 show its full path, with a copy button.
+
+## Series
+
+- The lists of missing episodes and complete series now count every episode you have a recording or an MP4 of, even if the recording has problems. Those are still shown on the recording itself. The option for recordings that are too short is gone.
+- The list of duplicates shows every episode with more than one recording. It no longer suggests which one to keep.
+- Episode numbers are also read from MP4 names like "S01E05".
 
 ## Web UI
 
@@ -24,7 +30,8 @@
 
 - `./chinachu upgrade` shows the running and the new version. After a manual `git pull`, it now restarts the services when needed.
 - `./chinachu upgrade` now stops and says why when it cannot read the recordings or reservations. Skipped reservations are no longer shown as the next recording.
-- The WUI and the Operator use less memory.
+- The WUI and the Operator use less memory, and pages load less data when there are many recordings.
+- API: added `GET`/`POST library/:id/maintenance`.
 
 # Chinachu 0.10.7-thorn.55
 
