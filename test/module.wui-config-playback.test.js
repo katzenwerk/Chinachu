@@ -4,11 +4,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { describe, it } = require('node:test');
+const { after, describe, it } = require('node:test');
 const wuiConfig = require('../lib/wui-config');
 
 describe('WUI config playback engines', () => {
-	const temporaryFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-config-')), 'wui-config.json');
+	const directories = [];
+	const temporaryFile = () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-wui-config-'));
+		directories.push(directory);
+		return path.join(directory, 'wui-config.json');
+	};
+	after(() => {
+		for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
+	});
 
 	it('playback settings keep known values and reject the rest', () => {
 		// Defaults to LoTSumi on PC, iPhone/iPad and Android, and transcode on TV.
