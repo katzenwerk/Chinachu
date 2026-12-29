@@ -4,7 +4,7 @@
       "name": "chinachu-wui",
       "script": "app-wui.js",
       "cwd": ".",
-      "node_args" : "",
+      "node_args" : "--optimize-for-size",
       "error_file": "log/chinachu-wui.stderr.log",
       "out_file": "log/chinachu-wui.stdout.log",
       "exec_interpreter": ".nave/node",
