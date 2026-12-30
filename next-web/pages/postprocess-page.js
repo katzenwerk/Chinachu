@@ -227,6 +227,7 @@ function completedStatus(value, type) {
   if (value === 'held') return status('held', type === 'folder-import' ? '未登録あり' : '保留あり');
   // What an analysis found is shown in the TS results; here it only counts as finished.
   return value === 'interrupted' ? status('idle', '中断') :
+    value === 'cancelled' ? status('idle', '中止') :
     value === 'failed' ? status('failed', '失敗') : status('complete', '完了');
 }
 function renderCompleted(data) {

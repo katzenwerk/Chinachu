@@ -657,7 +657,7 @@ function operatorFixture(t, f) {
       context.matchLedgerUpdateReason = 'TS import';
       context.beforeMatch?.();
     },
-    queueImportProbe: context.queueImportProbe
+    queueImportProbe: context.queueImportProbe, recordedExists: () => context.recordedExists?.() ?? null
   });
   context.recordedMaintenance = maintenance;
   context.updateMatchLedger = () => {
@@ -1190,6 +1190,22 @@ test('one WUI start imports all destinations, resumes work and exposes saved res
   const retryId = operation.maintenance.importFollowUpStatus().probes[0].id;
   const initialMonitor = operation.context.postProcessingMonitorStatus();
   assert.equal(initialMonitor.queues.find(item => item.type === 'ffprobe').remaining, 1);
+  // Held while its recording is in the ledger or that cannot be told; ended once it is out, over a restart too.
+  const held = fs.readFileSync(journal);
+  operation.context.recordedExists = () => id => id === retryId;
+  await operation.turn();
+  assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 1);
+  operation.context.recordedExists = () => () => false;
+  await until(() => operation.maintenance.importFollowUpStatus().probes.length === 0);
+  assert.deepEqual(operation.completedTasks.at(-1).filter((_value, index) => [0, 2].includes(index)), ['ffprobe', 'cancelled']);
+  restart();
+  await request('status');
+  assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 0);
+  operation.maintenance.stop();
+  fs.writeFileSync(journal, held);
+  restart();
+  await request('status');
+
   const { id: newer } = await request('start-all');
   await request('pause', { jobId: newer });
   await request('end', { jobId: newer });

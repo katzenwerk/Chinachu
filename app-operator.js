@@ -586,6 +586,13 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 	titleForId: recordedTitleForId,
 	queueImportProbe,
 	cancelImportProbe,
+	// Only told from rows that are still those of the file; null leaves the queue as it is.
+	recordedExists: () => {
+		const rows = heldRecorded();
+		if (!rows) return null;
+		const ids = new Set(rows.map(row => row?.id));
+		return id => ids.has(id);
+	},
 	importDurationKnown: id => recorded.some(row => row?.id === id && row.recordedDurationSeconds > 0),
 	delay: ts => {
 		if (shutdownStarted) return Infinity;
@@ -2091,6 +2098,7 @@ function runPostProcessing() {
 		if (Number.isFinite(recordedMaintenance.nextRequestedAt())) recordedMaintenance.runNext();
 		return;
 	}
+	if (recordedMaintenance.dropGoneProbes?.()) return;
 	const now = Date.now();
 	const delay = postProcessingDelay();
 	const importsBlocked = importRecordingBlocked(delay);
