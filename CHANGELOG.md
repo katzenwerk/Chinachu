@@ -26,6 +26,8 @@
 
 ## Web UI
 
+- When adding or editing a rule, matching programs that another rule already reserves are now marked with that rule's number.
+- A rule that matches 100 or more programs, or every program in the guide, now shows a warning and asks before it is saved.
 - "Delete" now says whether it deletes the recording file or only removes the entry from the ledger.
 - Skipping and cancelling a reservation moved to the end of the menu and the details.
 - Fixed notices appearing behind an open dialog.
