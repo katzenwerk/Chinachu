@@ -37,7 +37,7 @@ export function openRecordedSplitDialog({ id, title, clockReset = false, onReque
   const dialog = node('dialog', 'recorded-split-dialog');
   dialog.setAttribute('aria-labelledby', 'recorded-split-heading');
   const controller = new AbortController();
-  let disposed = false, player = null, playerRequest = 0, rows = [], work = null, program = null, selected = null, shiftLater = true;
+  let disposed = false, player = null, playerRequest = 0, checkRequest = 0, rows = [], work = null, program = null, selected = null, shiftLater = true;
 
   const header = node('header');
   const heading = node('h2', '', '話ごとに分割'); heading.id = 'recorded-split-heading';
@@ -201,30 +201,45 @@ export function openRecordedSplitDialog({ id, title, clockReset = false, onReque
     });
     return { title: work.title, parts };
   }
+  const backButton = () => button('戻る', () => { checkRequest++; say(); editView(); });
+  // What was asked for, shown at once while the names and the exact places are being found.
+  function checkingView(split) {
+    closePlayer();
+    const table = node('ol', 'recorded-split-result');
+    for (const [index, part] of split.parts.entries()) {
+      const item = node('li', part.kind === 'skip' ? 'is-skip' : '');
+      item.append(node('span', '', part.kind === 'skip' ? '（書き出さない）' : rowName(rows[index]) + (part.subtitle ? `「${part.subtitle}」` : '')),
+        node('span', '', `開始 ${formatSplitTime(part.start)}`));
+      table.append(item);
+    }
+    body.replaceChildren(table);
+    const start = button('分割する', () => {}, 'button is-primary'); start.disabled = true;
+    footer.replaceChildren(backButton(), start);
+    say('切れる位置とファイル名を確かめています…');
+  }
   async function confirmPlan() {
     let split;
     try { split = plan(); } catch (error) { return say(error.message, true); }
-    for (const control of footer.children) control.disabled = control !== footer.firstChild;
-    say('切れる位置と名前を確かめています…');
+    const request = ++checkRequest;
+    const left = () => disposed || request !== checkRequest;
+    checkingView(split);
     try {
       let state = await requestRecordedMaintenance(id, { action: 'split-check', split }, controller.signal);
       while (state.job?.action === 'split-check' && ['queued', 'running'].includes(state.job.status)) {
         await new Promise(resolve => setTimeout(resolve, 700));
-        if (disposed) return;
+        if (left()) return;
         state = await loadRecordedMaintenance(id, controller.signal);
       }
+      if (left()) return;
       if (state.job?.action !== 'split-check') throw new Error('この録画の別の処理が動いています。終わってからやり直してください。');
       if (state.job.status !== 'complete' || !state.job.split) throw new Error(state.job.message || '分割の内容を確かめられませんでした。');
       say();
       confirmView(state.job.split);
     } catch (error) {
-      if (disposed) return;
-      for (const control of footer.children) control.disabled = false;
-      say(error.message, true);
+      if (!left()) say(error.message, true);
     }
   }
   function confirmView(split) {
-    closePlayer();
     const table = node('ol', 'recorded-split-result');
     for (const part of split.parts) {
       const item = node('li', part.kind === 'skip' ? 'is-skip' : '');
@@ -253,7 +268,7 @@ export function openRecordedSplitDialog({ id, title, clockReset = false, onReque
       } catch (error) { if (!disposed) { start.disabled = false; say(error.message, true); } }
     }, 'button is-primary');
     start.disabled = !enough || split.conflicts.length > 0;
-    footer.replaceChildren(button('戻る', () => { say(); editView(); }), start);
+    footer.replaceChildren(backButton(), start);
   }
 
   dialog.addEventListener('cancel', event => {

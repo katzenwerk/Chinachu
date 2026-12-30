@@ -108,11 +108,17 @@ test('a split gives way to a recording, and enters every episode or leaves nothi
 	const settle = async () => { while (maintenance.isBusy()) await new Promise(resolve => setTimeout(resolve, 10)); };
 	const status = async () => (await maintenance.request({ action: 'state', id: 'whole' })).split;
 	async function start(second) {
-		await maintenance.request({ action: 'split-check', id: 'whole', split: { title: '架空の作品', parts: [
-			{ start: 0, kind: 'episode', number: 1, subtitle: 'はじまり' }, { start: 30, ...second }] } });
-		maintenance.runNext(); await settle();
-		const { job } = await maintenance.request({ action: 'state', id: 'whole' });
+		const check = at => maintenance.request({ action: 'split-check', id: 'whole', split: { title: '架空の作品', parts: [
+			{ start: 0, kind: 'episode', number: 1, subtitle: 'はじまり' }, { start: at, ...second }] } });
+		// It starts without a turn in the queue, and one asked for later takes the place of the first.
+		await check(20); await check(30);
+		let job;
+		do {
+			await new Promise(resolve => setTimeout(resolve, 10));
+			({ job } = await maintenance.request({ action: 'state', id: 'whole' }));
+		} while (job.status === 'running');
 		assert.equal(job.status, 'complete', job.message);
+		assert.equal(job.split.parts[1].at, 30);
 		await maintenance.request({ action: 'split', id: 'whole', token: job.split.token });
 		return job.split.parts.map(part => part.name);
 	}
