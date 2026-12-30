@@ -27,7 +27,7 @@ case 'GET':
 
 case 'PUT':
 	try {
-		data.recorded = reservationStore.updateArrayAtomic(define.RECORDED_DATA_FILE, function(current) {
+		var remaining = reservationStore.updateArrayAtomic(define.RECORDED_DATA_FILE, function(current) {
 			return current.filter(function(a) { return fs.existsSync(a.recorded); });
 		});
 	} catch (error) {
@@ -36,6 +36,6 @@ case 'PUT':
 	}
 	
 	response.head(200);
-	response.end(JSON.stringify(data.recorded, null, '  '));
+	response.end(JSON.stringify(remaining, null, '  '));
 	break;
 }

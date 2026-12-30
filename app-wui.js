@@ -1426,11 +1426,12 @@ function httpServerMain(req, res, query) {
 				},
 				data: {
 					rules    : rules,
-					schedule : schedule,
+					// Looked up when used: a playback or download lasting hours must not keep the ledgers it began with.
+					get schedule() { return schedule; },
 					reserves : reserves,
 					recording: recording,
 					reservationTimingReady: seriesTimingReady === 3,
-					recorded : recorded,
+					get recorded() { return recorded; },
 					status   : status
 				},
 				setInterval: setInterval,
@@ -1718,7 +1719,8 @@ chinachu.jsonWatcher(
 		ios.emit('notify-match');
 		util.log(mes);
 	},
-	{ create: [], now: false }
+	// The copy the pages use, instead of reading the file once more.
+	{ create: [], now: false, load: matchCache.getItems }
 );
 
 // プロセス監視: PM2の管理先やPIDファイルの配置に依存しない。

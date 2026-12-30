@@ -23,6 +23,7 @@
 - "Delete" now says whether it deletes the recording file or only removes the entry from the ledger.
 - Skipping and cancelling a reservation moved to the end of the menu and the details.
 - Fixed notices appearing behind an open dialog.
+- Fixed the Web UI keeping old copies of the ledgers in memory during long playback and downloads, and after checking file names to rename.
 
 # Chinachu 0.10.7-thorn.56
 

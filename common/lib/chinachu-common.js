@@ -65,6 +65,19 @@ exports.jsonWatcher = function (filepath, callback, option) {
 		// The caller already holds this content: it wrote the file itself.
 		if (option.isCurrent && option.isCurrent()) { return; }
 
+		// The caller reads the file itself and shares what it holds.
+		if (option.load) {
+			var loaded;
+			try {
+				loaded = option.load();
+			} catch (e) {
+				callback('WARN: `' + filepath + '` is invalid. (' + e + ')', null, null);
+				return;
+			}
+			callback(null, loaded, 'READ: `' + filepath + '` is updated.');
+			return;
+		}
+
 		fs.readFile(filepath, { encoding: 'utf8' }, parse);
 	};
 
