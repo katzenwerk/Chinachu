@@ -466,7 +466,10 @@ let pendingRecordedLedgerWrites = 0;
 // The ledger as the last queued transaction left it, and whether a watcher update was
 // skipped while writes were pending. Only a skipped update needs the ledger read again.
 let recordedLedgerLatest = null;
+let recordedLedgerLatestStamp = null;
 let recordedLedgerMissed = false;
+// The file `recorded` was read from or written to. Null while its rows differ from that file.
+let recordedStamp = null;
 const failedRecordingSaves = new Set();
 let lastRecordingTransitionAt = 0;
 let importWasBlocked = false;
@@ -546,6 +549,7 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 	}
 });
 recordedMaintenance = recordedMaintenanceModule.createMaintenance({
+	readRecorded: heldRecorded,
 	root: __dirname, config, thumbnail: recordedThumbnailGenerator, libraryThumbnails,
 	autoEnabled: autoTsAnalysisEnabled,
 	getThumbnailSummary: getAutoThumbnailSummary,
@@ -597,7 +601,7 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 	probe: filePath => new Promise(resolve => startDurationProbe({ filePath, queuedAt: Date.now(), maintenance: true, broadcastTime: true,
 		callback: (duration, _queuedAt, _reason, broadcastTime) => resolve({ duration, broadcastTime }) })),
 	onChanged: () => { if (pendingRecordedLedgerWrites !== 0) return; try {
-		recorded = reservationStore.readArray(RECORDED_DATA_FILE);
+		reloadRecorded();
 		scheduleDlnaThumbnailSync();
 	} catch (error) {
 		operatorLog('WARNING: maintenance ledger reload failed: ' + error.message);
@@ -625,7 +629,7 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 			rememberPostProcessing(fileOrganizeType(job), fileOrganizeTitle(job), counts.failed || job.error ? 'failed' : counts.held ? 'held' : 'complete',
 				job.startedAt, null, [counts.text, job.error?.message].filter(Boolean).join('・'));
 		}
-		try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); scheduleDlnaThumbnailSync(); }
+		try { reloadRecorded(); scheduleDlnaThumbnailSync(); }
 		catch (error) { operatorLog('WARNING: folder organize ledger reload failed: ' + error.message); }
 		wakePostProcessing();
 		wakeRecordedCommandQueue();
@@ -1549,6 +1553,28 @@ function startDurationProbe(job) {
 	}
 }
 
+// Null when it cannot be told: the ledger is then read, which reports any real error.
+function ledgerStamp(file) {
+	try {
+		const stat = fs.statSync(file, { bigint: true });
+		return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+	} catch (_) { return null; }
+}
+
+// The rows held here when recorded.json is still that file, else null.
+function heldRecorded() {
+	return recordedStamp !== null && pendingRecordedLedgerWrites === 0 &&
+		ledgerStamp(RECORDED_DATA_FILE) === recordedStamp ? recorded : null;
+}
+
+function reloadRecorded() {
+	if (heldRecorded()) return;
+	// Taken before reading: a change in between only makes the next look read again.
+	const stamp = ledgerStamp(RECORDED_DATA_FILE);
+	recorded = reservationStore.readArray(RECORDED_DATA_FILE);
+	recordedStamp = stamp;
+}
+
 // Serialize short recorded transactions, not recording streams. Other writers use
 // the same existing recorded lock; no stale in-memory array is written back.
 function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) {
@@ -1563,11 +1589,14 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 		for (let attempt = 0; ; attempt++) {
 			try {
 				return await reservationStore.withLockAsync(RECORDED_DATA_FILE, () => {
+					const stamp = ledgerStamp(RECORDED_DATA_FILE);
 					const current = reservationStore.readArray(RECORDED_DATA_FILE);
 					const next = update(current);
 					recordedLedgerLatest = next === null ? current : next;
+					recordedLedgerLatestStamp = next === null ? stamp : null;
 					if (next === null) return false;
 					reservationStore.writeArrayAtomic(RECORDED_DATA_FILE, next);
+					recordedLedgerLatestStamp = ledgerStamp(RECORDED_DATA_FILE);
 					operatorLog('WRITE: ' + RECORDED_DATA_FILE);
 					return true;
 				}, { timeoutMs: 10000 });
@@ -1593,10 +1622,13 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 			recordedLedgerLatest = null;
 			if (recordedLedgerMissed) {
 				recordedLedgerMissed = false;
-				try { recorded = reservationStore.readArray(RECORDED_DATA_FILE); } catch (error) {
+				try { reloadRecorded(); } catch (error) {
 					operatorLog('WARNING: recorded ledger reload failed: ' + error.message);
 				}
-			} else if (latest) recorded = latest;
+			} else if (latest) {
+				recorded = latest;
+				recordedStamp = recordedLedgerLatestStamp;
+			}
 			scheduleDlnaThumbnailSync();
 		}
 		wakePostProcessing();
@@ -1805,7 +1837,7 @@ function recoverRecordingHistory() {
 	// These are ledger reads only; no recording-file existence checks or probes.
 	try {
 		reserves = reservationStore.readArray(RESERVES_DATA_FILE);
-		recorded = reservationStore.readArray(RECORDED_DATA_FILE);
+		reloadRecorded();
 		const previous = recording;
 		for (const program of previous) {
 			if (!program || typeof program !== 'object' ||
@@ -1989,12 +2021,7 @@ function getAutoThumbnailSummary(remainingIds) {
 // the post-processing status asks for the thumbnail summary every few seconds.
 let thumbnailBlockedCache = null;
 function thumbnailBlockedEntries(resolver) {
-	// Without a stamp the ledger is read as before; reading reports any real error.
-	let stamp = null;
-	try {
-		const stat = fs.statSync(MATCH_DATA_FILE, { bigint: true });
-		stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-	} catch (_) { /* read below */ }
+	const stamp = ledgerStamp(MATCH_DATA_FILE);
 	if (stamp && thumbnailBlockedCache?.stamp === stamp) return thumbnailBlockedCache;
 	const blockedById = new Map(), blockedKeys = new Set();
 	for (const item of reservationStore.readArray(MATCH_DATA_FILE)) {
@@ -4147,6 +4174,7 @@ function doRecord(program, stream) {
 				}
 			}
 			recorded.push(program);
+			recordedStamp = null;
 			historySave = saveCompletedRecording(program, false, recPath, outputClosed);
 		}
 		const finalPath = program.recorded;
@@ -4190,6 +4218,7 @@ function doRecord(program, stream) {
 		enumerable: false, configurable: true,
 		value: identifyRecordingTuner(program, stream, tunerLookup.signal)
 	});
+
 	// 状態更新
 	writeRecordingData();
 
@@ -4263,6 +4292,7 @@ function doRecord(program, stream) {
 					}
 				}
 				recorded.push(program);
+				recordedStamp = null;
 				historySave = saveCompletedRecording(program, false, program.recorded, outputClosed);
 			} else {
 				operatorLog(program._operatorNg + ': ' + printProgram(program));
@@ -5347,7 +5377,7 @@ function handleRecordedThumbnailRequest(request) {
 
 	let entries;
 	try {
-		entries = reservationStore.readArray(RECORDED_DATA_FILE);
+		entries = heldRecorded() || reservationStore.readArray(RECORDED_DATA_FILE);
 	} catch (error) {
 		throw ipcRequestError('recorded_data_unavailable', 503, '録画管理データを読み取れません。');
 	}
@@ -5427,6 +5457,7 @@ chinachu.jsonWatcher(
 );
 
 // ファイル更新監視: ./data/recorded.json
+let watchedRecordedStamp = null;
 chinachu.jsonWatcher(
 	RECORDED_DATA_FILE,
 	(err, data, mes) => {
@@ -5435,12 +5466,18 @@ chinachu.jsonWatcher(
 			return;
 		}
 
-		if (pendingRecordedLedgerWrites === 0) recorded = data;
-		else recordedLedgerMissed = true;
+		if (pendingRecordedLedgerWrites === 0) {
+			recorded = data;
+			recordedStamp = watchedRecordedStamp;
+		} else recordedLedgerMissed = true;
 		operatorLog(mes);
 		wakePostProcessing();
 	},
-	{ create: [], now: false }
+	{ create: [], now: false, isCurrent: () => {
+		watchedRecordedStamp = ledgerStamp(RECORDED_DATA_FILE);
+		return watchedRecordedStamp !== null &&
+			watchedRecordedStamp === (pendingRecordedLedgerWrites === 0 ? recordedStamp : recordedLedgerLatestStamp);
+	} }
 );
 
 // ファイル更新監視: ./data/recording.json

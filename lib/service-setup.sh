@@ -747,7 +747,7 @@ service_setup_upgrade_verify () {
   SERVICE_SETUP_LOCAL_USER=$(service_setup_origin_user) || return 1
   resolve_bootstrap_node && service_setup_validate_runtime "$1" || return 1
   service_setup_refresh_options "$1" ||
-    installer_warning "サービスの起動オプションを更新できませんでした。更新後に pm2 restart processes.json --only chinachu-wui を実行してください。"
+    installer_warning "サービスの起動オプションを更新できませんでした。更新後に pm2 restart processes.json --only chinachu-wui,chinachu-operator を実行してください。"
 }
 
 # Have PM2 take changed node_args from processes.json, in the list it saved for the next boot and for the

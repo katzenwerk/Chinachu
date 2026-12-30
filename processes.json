@@ -23,7 +23,7 @@
       "name": "chinachu-operator",
       "script": "app-operator.js",
       "cwd": ".",
-      "node_args" : "",
+      "node_args" : "--optimize-for-size",
       "error_file": "log/chinachu-operator.stderr.log",
       "out_file": "log/chinachu-operator.stdout.log",
       "exec_interpreter": ".nave/node",

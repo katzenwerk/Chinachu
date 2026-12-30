@@ -131,7 +131,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 			const child = new EventEmitter(); child.pid = children.length + 1;
 			children.push(child); launches.push({ command, args: Array.from(args) }); return child;
 		} },
-		recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, recordedLedgerLatest: null, recordedLedgerMissed: false,
+		recordedLedgerWrites: Promise.resolve(), pendingRecordedLedgerWrites: 0, recordedLedgerLatest: null, recordedLedgerMissed: false, ledgerStamp: () => null,
 		waitForHandoffRequests: async () => {}, RECORDED_DATA_FILE: '/fixture/recorded.json',
 		reservationStore: {
 			withLockAsync: async (file, callback) => { if (failSave) throw new Error('write failed'); return callback(); },
@@ -1125,6 +1125,7 @@ it('finalizes and recovers recording names without claiming a different file', a
 			const context = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
 				fs: { ...fs }, path, clock: now, config: {}, operatorLog() {}, printProgram: row => row.id,
 				recording: [program], reservationStore: store, RESERVES_DATA_FILE: reservesFile, RECORDED_DATA_FILE: recordedFile,
+				reloadRecorded() { context.recorded = store.readArray(recordedFile); },
 				writeRecordingData() { store.writeArrayAtomic(recordingFile, context.recording); },
 				async queueRecordedLedgerUpdate(_purpose, update, afterSave) {
 					store.writeArrayAtomic(recordedFile, update(store.readArray(recordedFile)));

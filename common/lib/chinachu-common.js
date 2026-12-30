@@ -62,6 +62,9 @@ exports.jsonWatcher = function (filepath, callback, option) {
 	var read = function () {
 		timer = null;
 
+		// The caller already holds this content: it wrote the file itself.
+		if (option.isCurrent && option.isCurrent()) { return; }
+
 		fs.readFile(filepath, { encoding: 'utf8' }, parse);
 	};
 

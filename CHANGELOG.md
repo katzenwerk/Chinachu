@@ -15,6 +15,7 @@
 
 ## Operator
 
+- Fixed the Operator keeping old copies of the recording ledgers in memory after maintenance, and reduced its memory use overall.
 - Removed the old drop detection that checked packets while recording (`dropDetectionMode` "ts" and "both"). These now use Mirakurun's drop counts; choose another method in the settings if needed.
 
 ## Web UI

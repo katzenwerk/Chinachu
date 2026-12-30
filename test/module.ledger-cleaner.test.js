@@ -227,7 +227,7 @@ test('cleanup reports without writing, then updates only the recording ledgers',
 			['recorded', 'reserves2'].forEach((name, i) => assert.equal(fs.readFileSync(fixture.files[name], 'utf8'), beforeHistory[i]));
 			// Use Operator's actual selector with no transient failure status: exclusion must be durable.
 			const operator = fs.readFileSync(path.join(__dirname, '../app-operator.js'), 'utf8');
-			const selection = vm.createContext({ folderPendingId: () => null, config: {}, recorded: [retainedProgram], recording: [], activeRecordingOutputs: new Set(),
+			const selection = vm.createContext({ ledgerStamp: () => null, folderPendingId: () => null, config: {}, recorded: [retainedProgram], recording: [], activeRecordingOutputs: new Set(),
 				path, __dirname: fixture.root, MATCH_DATA_FILE: fixture.files.match, RECORDED_THUMBNAIL_DIR: outputDir,
 				reservationStore, recordedThumbnail, libraryThumbnails: { missing: () => ({ remaining: 0, candidate: null }) }, recordedThumbnailGenerator: { getTaskStatus: () => null },
 				require: () => require('../lib/match-detail-resolver') });
@@ -236,6 +236,14 @@ test('cleanup reports without writing, then updates only the recording ledgers',
 			assert.equal(selection.getAutoThumbnailSummary().candidate, null);
 			assert.equal(selection.goneRecordings()(retainedProgram), true);
 			maintenance.stop(); thumbnail.stop();
+			// Rows held in memory only pick the target: a save must keep what others wrote meanwhile.
+			const ledger = () => JSON.parse(fs.readFileSync(fixture.files.recorded, 'utf8'));
+			const held = ledger(), heldFiles = createFiles(fixture.root, { recordedDir: fixture.recordings }, { readRecorded: () => held });
+			const heldTarget = heldFiles.target('normal');
+			reservationStore.writeArrayAtomic(fixture.files.recorded, held.concat({ ...held[0], id: 'written-meanwhile' }));
+			await heldFiles.save(heldTarget, {});
+			assert.ok(ledger().some(row => row.id === 'written-meanwhile'));
+			reservationStore.writeArrayAtomic(fixture.files.recorded, held);
 			fs.writeFileSync(retainedProgram.recorded, 'restored fixture');
 			await cleaner.applyPlan(fixture.root, createPlan(fixture, { missingPolicy: 'keep-history' }));
 			assert.equal(JSON.parse(fs.readFileSync(fixture.files.match, 'utf8')).find(row => row.key === retainedMatch.key).fileMissing, undefined);
