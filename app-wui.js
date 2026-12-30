@@ -471,6 +471,10 @@ const recordedFolderJobs = require('./lib/recorded-folder-service').createServic
 	cleanerBusy: () => ledgerCleanerJobs.get()?.status === 'running',
 	onChanged: () => { seriesService.invalidate({ retain: true }); ios.emit('notify-recorded'); ios.emit('notify-match'); }
 });
+const fileImport = require('./lib/file-import').createFileImport({
+	ledgerJobs: ledgerCleanerJobs, log: util.log,
+	operatorRequest: message => storageRefreshIpc.request({ socketPath: RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, message)
+});
 const mediaDelivery = mediaDeliveryModule.createMediaDelivery({
 	mirakurun: mirakurun,
 	log: util.log,
@@ -1403,6 +1407,7 @@ function httpServerMain(req, res, query) {
 				ledgerRecords: { inspect: target => ledgerCleaner.inspectRecord(__dirname, target),
 					remove: target => ledgerCleaner.removeRecord(__dirname, target) },
 					ledgerCleanerJobs: ledgerCleanerJobs,
+					fileImport: fileImport,
 					recordedFolderJobs: recordedFolderJobs,
 					wuiConfigStore: wuiConfigStore,
 					validateDramaDictionarySettings: validateDramaDictionarySettings,

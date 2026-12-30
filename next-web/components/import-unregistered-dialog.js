@@ -6,6 +6,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ 
 
 // The importer's reasons are written for its API; say the same in terms of the file.
 const REASON_TEXT = new Map([
+  ['既存録画の所在修復候補です。', '登録済みですが、保存場所が変わっています。「台帳整理」で直せます。'],
   ['TS内の情報から終了済みの番組を一意に特定できません。', 'TSの番組情報から、放送済みの番組を1つに特定できませんでした。'],
   ['空でない通常のTSファイルを指定してください。', 'ファイルが空か、通常のファイルではありません。'],
   ['空でない通常のMP4ファイルを指定してください。', 'ファイルが空か、通常のファイルではありません。'],

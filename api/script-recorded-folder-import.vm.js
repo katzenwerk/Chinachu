@@ -22,13 +22,12 @@
         input.destinations.every(function (value) { return typeof value === 'string' && value.length > 0 && value.length <= 4096; })) ||
       input.kinds !== undefined && !(Array.isArray(input.kinds) && input.kinds.length && input.kinds.length <= 2 &&
         input.kinds.every(function (kind) { return kind === 'ts' || kind === 'mp4'; }))) return response.error(400);
-  storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, {
-    maintenance: true,
-    maintenanceAction: 'folder-import-' + action,
-    jobId: input.jobId,
-    kinds: input.kinds,
-    destinations: input.destinations
-  }).then(function (result) {
+  (action === 'start-all' ? fileImport.start({ kinds: input.kinds, destinations: input.destinations }) :
+    storageRefreshIpc.request({ socketPath: define.RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, {
+      maintenance: true,
+      maintenanceAction: 'folder-import-' + action,
+      jobId: input.jobId
+    })).then(function (result) {
     response.head(action === 'start-all' ? 202 : 200);
     response.end(JSON.stringify(result));
   }).catch(function (error) {

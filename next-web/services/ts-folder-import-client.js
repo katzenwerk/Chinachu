@@ -1,4 +1,5 @@
 import { announceTask } from './task-notice.js';
+import { openImportUnregisteredDialog } from '../components/import-unregistered-dialog.js';
 export async function requestTsFolderImport(input, signal) {
   const response = await fetch('/api/recorded-folder-import.json', {
     method: 'POST',
@@ -41,6 +42,7 @@ export function openTsImportDialog(button, scope = null) {
       <div class="cleaner-dialog-body">
         <p>${scope ? `「${escapeText(scope.name)}」の録画先とサブフォルダだけを対象に、未登録のファイルを自動登録します。ほかの録画先は読みません。` :
           '設定済みのすべての録画先とサブフォルダを対象に、未登録のファイルを自動登録します。'}</p>
+        ${scope ? '' : `<p data-ledger-note>先に、移動した録画の保存場所を台帳に反映し、見つからない録画に「行方不明」の印を付けます。録画ファイルは変更しません。</p>`}
         <fieldset class="ts-import-kinds"><legend>取り込む種類</legend>
           <label><input type="checkbox" name="kind" value="ts" checked> TS（番組情報を特定し、録画結果へ登録）</label>
           <label><input type="checkbox" name="kind" value="mp4"> MP4（ライブラリへ登録。録画結果には入りません）</label>
@@ -48,13 +50,19 @@ export function openTsImportDialog(button, scope = null) {
         <p>録画を優先して待機・再開します。進捗は後処理のアイコンから確認できます。</p>
         <p data-feedback role="status" hidden></p>
       </div>
-      <footer class="cleaner-dialog-footer"><button class="button" type="button" data-cancel>キャンセル</button>
+      <footer class="cleaner-dialog-footer"><button class="button" type="button" data-unregistered>前回の未登録の一覧</button><button class="button" type="button" data-cancel>キャンセル</button>
         <button class="button primary" type="button" data-start>取り込み開始</button></footer>`;
     const start = dialog.querySelector('[data-start]');
     const cancel = dialog.querySelector('[data-cancel]');
     const message = dialog.querySelector('[data-feedback]');
     const kinds = () => [...dialog.querySelectorAll('input[name="kind"]:checked')].map(input => input.value);
-    dialog.addEventListener('change', () => { start.disabled = kinds().length === 0; });
+    dialog.addEventListener('change', () => {
+      start.disabled = kinds().length === 0;
+      // Only TS are in the ledger that is checked.
+      const note = dialog.querySelector('[data-ledger-note]');
+      if (note) note.hidden = !kinds().includes('ts');
+    });
+    dialog.querySelector('[data-unregistered]').addEventListener('click', openImportUnregisteredDialog);
     cancel.addEventListener('click', () => dialog.close());
     dialog.addEventListener('cancel', event => { if (start.disabled) event.preventDefault(); });
     dialog.addEventListener('close', () => {

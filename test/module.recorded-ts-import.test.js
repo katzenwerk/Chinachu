@@ -33,6 +33,7 @@ const bitrate = require('../lib/bitrate-stats');
 const { createSeriesService } = require('../lib/series-service');
 const { createSeriesManualStore } = require('../lib/series-manual-store');
 const { candidates } = require('../lib/recorded-series-name');
+const { createFileImport } = require('../lib/file-import');
 const { createMaintenance } = require('../lib/recorded-maintenance');
 const { scanFolder } = require('../lib/recorded-ts-folder-import');
 const forkWorker = childProcess.fork;
@@ -131,10 +132,13 @@ async function get(f, route, id, type, headers = {}, file = f.input) {
 
 function postImport(query, request) {
   const script = fs.readFileSync(path.join(__dirname, '..', 'api/script-recorded-folder-import.vm.js'), 'utf8');
-  return new Promise(resolve => {
+  // The ledger check itself is tested with the cleaner; here it has followed one moved recording.
+  const fileImport = createFileImport({ operatorRequest: request, ledgerJobs: { tidy() {}, finished: async () => {},
+    get: () => ({ status: 'complete', tidy: { done: true, unreadable: [], counts: { pathRepaired: 1, fileMissing: 0 } } }) } });
+  const answered = new Promise(resolve => {
     let status;
     vm.runInNewContext(script, {
-      request: { method: 'POST', query },
+      fileImport, request: { method: 'POST', query },
       define: { RECORDED_THUMBNAIL_SOCKET: '/temporary/operator.sock' },
       storageRefreshIpc: { request: async (_options, input) => request(input) },
       response: {
@@ -143,6 +147,12 @@ function postImport(query, request) {
         error: code => resolve({ status: code })
       }
     });
+  });
+  return answered.then(async result => {
+    const state = () => fileImport.overlay({ queues: [{ type: 'folder-import', state: 'idle' }] }).queues[0].state;
+    while (state() === 'running') await new Promise(setImmediate);
+    assert.equal(state(), 'idle');
+    return result;
   });
 }
 
@@ -156,7 +166,7 @@ function importStartButton(fetch) {
   const document = {
     body: { append() {} },
     createElement() {
-      const controls = new Map(['[data-start]', '[data-cancel]', '[data-feedback]'].map(selector => [selector, element()]));
+      const controls = new Map(['[data-start]', '[data-cancel]', '[data-feedback]', '[data-unregistered]', '[data-ledger-note]'].map(selector => [selector, element()]));
       dialog = { ...element(), setAttribute() {}, querySelector: selector => controls.get(selector), showModal() {},
         querySelectorAll: () => (fetch.kinds ?? ['ts']).map(value => ({ value })),
         remove() {}, close() { this.handlers.close(); } };
@@ -165,7 +175,7 @@ function importStartButton(fetch) {
   };
   const notices = [];
   vm.runInNewContext(source.replace(/^import .*\n/gm, '').replace(/^export /gm, '') + '\nbindTsImportStart(button, feedback);',
-    { fetch, button, feedback, document, window: { location }, announceTask: notice => notices.push(notice) });
+    { fetch, button, feedback, document, window: { location }, announceTask: notice => notices.push(notice), openImportUnregisteredDialog() {} });
   return { click, button, feedback, location, notices,
     confirm: () => dialog.querySelector('[data-start]').handlers.click(),
     cancel: () => dialog.querySelector('[data-cancel]').handlers.click() };
@@ -1104,7 +1114,7 @@ test('one WUI start imports all destinations, resumes work and exposes saved res
     assert.equal(method, 'POST');
     const input = JSON.parse(body);
     submissions.push(input);
-    const response = await postImport(input, ipc => operation.maintenance.request({ action: ipc.maintenanceAction }));
+    const response = await postImport(input, ipc => operation.maintenance.request({ ...ipc, action: ipc.maintenanceAction }));
     assert.equal(response.status, 202);
     return { ok: true, json: async () => response.body };
   });
@@ -1145,7 +1155,7 @@ test('one WUI start imports all destinations, resumes work and exposes saved res
   assert.equal(operation.maintenance.importFollowUpStatus().probes.length, 18);
   const importRow = operation.context.postProcessingMonitorStatus().queues.find(item => item.type === 'folder-import');
   // Unregistered files wait for nothing: the finished import is idle and only counts them.
-  assert.deepEqual([importRow.state, importRow.remaining, importRow.note], ['idle', 0, '前回の取り込みで未登録 3件']);
+  assert.deepEqual([importRow.state, importRow.remaining, importRow.note], ['idle', 0, '']);
   const unregistered = await request('unregistered');
   assert.equal(unregistered.total, 3);
   assert.ok(unregistered.groups.flatMap(group => group.files).every(file => path.isAbsolute(file) && /\.ts$/.test(file)));

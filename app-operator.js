@@ -5118,15 +5118,14 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 	const importing = importStages[importTask?.phase];
 	const importHeld = importTask?.held || 0;
 	// Files an import left unregistered wait for nothing: nothing resumes them, so a finished
-	// import is idle with nothing remaining, and its note only says how many were left out.
+	// import is idle with nothing remaining. The line it left among the finished tasks lists them.
 	const importRemaining = importing && importTask.phase === 'scan' ? null : importing ?
 		Math.max(importHeld, importTask.total - importTask.registered) : 0;
 	const importState = importTask?.error || importTask?.paused && importing ? 'held' :
 		importing ? (importTask.active && !importTask.recordingWait ? 'running' : 'waiting') : 'idle';
 	const importNote = importTask?.error || (importTask?.paused && importing ? '停止中' :
 		importing ? [importTask.recordingWait ? '録画優先' : '', importing,
-			importHeld ? `未登録 ${importHeld}件` : ''].filter(Boolean).join('・') :
-			importHeld ? `前回の取り込みで未登録 ${importHeld}件` : '');
+			importHeld ? `未登録 ${importHeld}件` : ''].filter(Boolean).join('・') : '');
 	if (importing) group('folder-import', importTask.folder || '全録画先', importState, importNote, importTask.startedAt);
 
 	// Renames and moves share one job; the kind shown follows the job.

@@ -23,7 +23,7 @@
         return;
       }
       response.head(200);
-      response.end(JSON.stringify(result));
+      response.end(JSON.stringify(monitor === '1' ? fileImport.overlay(result) : result));
     }).catch(function(error) {
       var status = Number(error.statusCode);
       if (!status || status < 400 || status > 599) status = 503;

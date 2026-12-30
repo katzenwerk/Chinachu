@@ -88,6 +88,14 @@ function actionButton(action, title, jobId) {
   return button;
 }
 
+// View only: which files the last import left out, and why.
+function unregisteredButton() {
+  const list = node('button', 'button', '未登録の一覧');
+  list.type = 'button';
+  list.dataset.importUnregistered = '';
+  return list;
+}
+
 function importControls(task, details, unregistered = 0) {
   if (!task) return;
   const actions = node('div', 'postprocess-action-row');
@@ -103,20 +111,14 @@ function importControls(task, details, unregistered = 0) {
     }
   }
   if (unregistered > 0) {
-    // View only: which files the import left out, and why.
-    const list = node('button', 'button', '未登録の一覧');
-    list.type = 'button';
-    list.dataset.importUnregistered = '';
-    actions.append(list);
+    actions.append(unregisteredButton());
   }
   if (actions.children.length) details.append(actions);
 }
 
 function renderTasks(data) {
-  // Idle kinds with nothing left are not shown. A kind with something to act on
-  // (files left unregistered, a retry) stays even when idle.
+  // Idle kinds with nothing left are not shown. A kind that can be retried stays even when idle.
   const queues = (data.queues || []).filter(item => item.state !== 'idle' || Number(item.remaining) > 0 ||
-    (item.type === 'folder-import' && Number(item.unregistered) > 0) ||
     (item.type === 'ffprobe' && data.importProbeRetry) || (item.type === 'match' && item.retry));
   const rows = queues.map(item => {
     const details = node('div', 'postprocess-task-note', item.note);
@@ -230,11 +232,22 @@ function completedStatus(value, type) {
     value === 'cancelled' ? status('idle', '中止') :
     value === 'failed' ? status('failed', '失敗') : status('complete', '完了');
 }
+function completedTarget(item, data, unregistered) {
+  const target = taskTarget(item, data);
+  if (unregistered) {
+    const actions = node('div', 'postprocess-action-row');
+    actions.append(unregisteredButton());
+    target.append(actions);
+  }
+  return target;
+}
 function renderCompleted(data) {
+  // The list is that of the last import only.
+  const lastImport = Number(data.folderImport?.held) > 0 && (data.completed || []).find(item => item.type === 'folder-import');
   const rows = (data.completed || []).map(item => [
     clock(item.finishedAt),
     typeName(item.type),
-    taskTarget(item, data),
+    completedTarget(item, data, item === lastImport),
     elapsed(item.durationMs),
     completedStatus(item.status, item.type)
   ]);
@@ -359,7 +372,7 @@ export function renderPostprocessPage(container) {
         const snapshot = id === 'tasks' ? [data.queues, data.folderImport, data.importProbeRetry] :
           id === 'thumbnails' ? [data.autoThumbnail, data.programs] :
           id === 'waiting' ? [data.running, data.waiting, data.queuedTotal, data.programs] :
-          id === 'completed' ? [data.completed, data.programs] :
+          id === 'completed' ? [data.completed, data.programs, data.folderImport?.held] :
           id === 'results' ? [data.recentTs, data.programs] : [data.currentTs, data.auto?.state];
         const signature = JSON.stringify(snapshot);
         if (section.signature === signature) continue;

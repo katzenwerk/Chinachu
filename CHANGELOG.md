@@ -13,6 +13,11 @@
 - Fixed titles starting with marks such as 🅊 not being recognised.
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
 
+## Library and Import
+
+- Importing files from all recording folders now first updates the location of recordings that were moved, and marks those that cannot be found as missing.
+- A finished import no longer stays in the task list. The files it left out can be opened from the finished tasks or when starting an import.
+
 ## Operator
 
 - Fixed the Operator keeping old copies of the recording ledgers in memory after maintenance, and reduced its memory use overall.
