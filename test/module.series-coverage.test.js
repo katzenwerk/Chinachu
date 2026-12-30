@@ -40,6 +40,21 @@ test('an episode held only by a recording of several episodes is told apart', as
 	assert.deepEqual(episodesLostWith(series, 'b'), []);
 });
 
+test('a title that names several episodes wins over a ledger row holding only the first', () => {
+	const { completeProgramEpisode, parseEpisodeNumbers } = require('../lib/series-resolver');
+	const numbers = (tail, episode) => parseEpisodeNumbers(completeProgramEpisode({ title: '空想の作品', fullTitle: '空想の作品 ' + tail, episode }).episode).join();
+	assert.equal(numbers('#1-2', 1), '1,2');
+	assert.equal(numbers('#27,28', 27), '27,28');
+	assert.equal(numbers('#01-#04・Ex.01', 1), '1,2,3,4');
+	assert.equal(numbers('#01-04,OVA', 1), '1,2,3,4');
+	assert.equal(numbers('第１話～第４話', 1), '1,2,3,4');
+	assert.equal(numbers('１０話～１２話', 10), '10,11,12');
+	assert.equal(numbers('#00-#03', '00-03'), '1,2,3');
+	// A number outside the title's range was not cut from it.
+	assert.equal(numbers('#1-2', 5), '5');
+	assert.equal(numbers('#3', 3), '3');
+});
+
 test('recording results stay out of the series and are added to its answers', () => {
 	const analysis = checkedAt => ({ checkedAt, result: { completed: true, status: 'SUSPECT' } });
 	const row = (checkedAt, extra = {}) => ({ id: 'a', title: '作品', recordedDurationSeconds: checkedAt, savedTsAnalysis: analysis(checkedAt), ...extra });
