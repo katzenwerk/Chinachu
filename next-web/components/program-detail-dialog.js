@@ -7,7 +7,7 @@ import { playLibraryFile } from '../services/library-playback.js';
 import { buildMp4DetailModel, buildProgramDetailModel, programSeriesContext, reservationActionLabel, seriesCorrectionActions } from '../services/program-detail-model.js';
 import { reserveProgram, setReserveSkip, unreserveProgram } from '../services/timetable-client.js';
 import { openRecordedPlaybackOverlay, openRecordingLiveOverlay, openChasePlaybackOverlay } from '../services/live-player-adapter.js';
-import { copyProgramTitle, programActionItems, programSearchTitle, programSearchUrl } from '../services/program-actions.js';
+import { copyProgramTitle, programActionItems, programActionLabel, programSearchTitle, programSearchUrl, reservationActionGroup } from '../services/program-actions.js';
 import { invalidateResources } from '../services/api-client.js';
 import { subscribeSeriesNotifications, subscribeMatchNotifications, subscribeRecordedNotifications, subscribeRecordingNotifications, subscribeReservationNotifications } from '../services/realtime-client.js';
 import { loadSeriesProjection } from '../services/series-client.js';
@@ -709,9 +709,9 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       if (action === 'reserve' || action === 'reserve-now') {
         if (!await reserveProgram(model.programId, { confirmReservation })) return;
       }
-      if (action === 'unreserve') await unreserveProgram(model.programId);
-      if (action === 'skip') await setReserveSkip(model.programId, true);
-      if (action === 'unskip') await setReserveSkip(model.programId, false);
+      if (action === 'unreserve') await unreserveProgram(model.programId, model.title);
+      if (action === 'skip') await setReserveSkip(model.programId, true, model.title);
+      if (action === 'unskip') await setReserveSkip(model.programId, false, model.title);
       await refreshAfterMutation();
     } catch (cause) {
       showFeedback(errorText(cause), true);
@@ -831,11 +831,12 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
     const normalProgram = model.phase.key === 'program';
     if (model.actions.reservation) {
       const button = document.createElement('button');
-      button.className = 'button primary';
+      const atEnd = reservationActionGroup(model.actions.reservation) === 'danger';
+      button.className = atEnd ? 'button' : 'button primary';
       button.type = 'button';
       button.textContent = reservationActionLabel(model.actions.reservation);
       button.addEventListener('click', () => mutate(model, model.actions.reservation));
-      primary.append(button);
+      (atEnd ? danger : primary).append(button);
     }
     if (model.media.liveModel) {
       const button = document.createElement('button');
@@ -960,7 +961,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       remove.className = 'button is-danger button-with-spinner';
       remove.type = 'button';
       remove.dataset.deleteRecording = '';
-      remove.textContent = '削除';
+      remove.textContent = programActionLabel('delete').replace('…', '');
       remove.addEventListener('click', () => {
         if (busy || disposed) return;
         void deleteRecordingFromDetail({ title: model.title, eventKey: model.eventKey, recordedId: model.actions.deleteRecording.recordedId })

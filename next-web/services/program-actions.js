@@ -142,8 +142,11 @@ const ACTION_LABELS = {
   'series-view': 'シリーズを見る', 'series-change': 'シリーズ・話数を修正', 'series-link': 'シリーズに紐づけ',
   'series-episode': '話数を修正', 'series-remove': '手動指定を解除',
   'copy-title': 'タイトルをコピー', 'copy-path': 'ファイルパスをコピー', 'search-google': 'Google検索',
-  stop: '録画中止', delete: '削除…', 'remove-record': '台帳から削除…'
+  stop: '録画中止', delete: '録画ファイルを削除…', 'remove-record': '台帳から削除…'
 };
+
+// What makes a programme be recorded leads the list; what stops that sits at the end, where deleting is.
+export const reservationActionGroup = action => ['skip', 'unreserve'].includes(action) ? 'danger' : 'primary';
 
 export function programActionLabel(action) {
   return ACTION_LABELS[action] || reservationActionLabel(action) || action;
@@ -166,8 +169,9 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
   const actions = model?.actions || {};
   const media = model?.media || {};
   const normalProgram = model?.phase?.key === 'program';
+  const reservationGroup = reservationActionGroup(actions.reservation);
 
-  if (actions.reservation) add(actions.reservation, 'primary', { label: reservationActionLabel(actions.reservation) });
+  if (actions.reservation && reservationGroup === 'primary') add(actions.reservation, 'primary');
   if (media.liveModel) add('live', 'primary');
   if (media.chaseModel) add('chase', 'primary');
   if (media.playable) add('play', 'primary');
@@ -200,9 +204,10 @@ export function programActionItems({ model = null, seriesContext = null, mp4 = n
     add('search-google', 'search');
   }
 
+  // Both can be undone, so they are not marked as dangerous.
+  if (actions.reservation && reservationGroup === 'danger') add(actions.reservation, 'danger', { danger: false });
   if (actions.stopRecording) add('stop', 'danger', { disabled: actions.stopRecording.requested === true });
   if (actions.deleteRecording) add('delete', 'danger');
-  // A recording whose file is gone is simply deleted, like any other.
-  if (actions.removeRecord) add('remove-record', 'danger', actions.removeRecord.missing ? { label: programActionLabel('delete') } : {});
+  if (actions.removeRecord) add('remove-record', 'danger');
   return items;
 }

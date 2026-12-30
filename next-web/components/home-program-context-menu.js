@@ -22,8 +22,8 @@ async function runReservationAction(item) {
       // The server refuses the change if the reservation is no longer in this state.
       const title = item.actionContext.model.title;
       if (!window.confirm(`${title}\n\n「${reservationActionLabel(action)}」を実行しますか？`)) return;
-      if (action === 'unreserve') await unreserveProgram(item.id);
-      else if (action === 'skip' || action === 'unskip') await setReserveSkip(item.id, action === 'skip');
+      if (action === 'unreserve') await unreserveProgram(item.id, title);
+      else if (action === 'skip' || action === 'unskip') await setReserveSkip(item.id, action === 'skip', title);
     }
     applied = true;
     invalidateResources(['reserves']);

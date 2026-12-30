@@ -749,24 +749,17 @@ export function createAppShell(root) {
   let suppressSidebarToggleHover = desktopSidebar.matches;
   let suppressSidebarToggleFocus = desktopSidebar.matches;
   const toast = root.querySelector('#toast');
-  let toastDialog = null;
-  function restoreToast() {
-    if (!toastDialog) return;
-    toastDialog.removeEventListener('close', restoreToast);
-    toastDialog = null;
-    root.append(toast);
+  // A native modal sits above the shell. The visible toast stays inside the front one, also when
+  // that one closes or another opens, so it is never behind and assistive technology reaches it.
+  function placeToast() {
+    const host = [...document.querySelectorAll('dialog:modal')].at(-1) || root;
+    if (toast.parentElement !== host) host.append(toast);
   }
+  const toastModals = new MutationObserver(placeToast);
   const toastQueue = createToastQueue({
     show({ message, level }) {
-      // A native modal sits above the shell. Keep the same toast visible and
-      // available to assistive technology inside the active modal.
-      const currentModal = [...document.querySelectorAll('dialog:modal')].at(-1);
-      if (currentModal && currentModal !== toastDialog) {
-        restoreToast();
-        toastDialog = currentModal;
-        toastDialog.append(toast);
-        toastDialog.addEventListener('close', restoreToast);
-      }
+      placeToast();
+      toastModals.observe(document.body, { subtree: true, attributeFilter: ['open'] });
       const markerLevel = level === 'warning' ? 'warning' : (level === 'error' || level === 'low' ? 'error' : 'activity');
       toast.replaceChildren();
       toast.classList.remove('has-thumbnail', 'has-task-icon', 'is-clickable');
@@ -829,7 +822,8 @@ export function createAppShell(root) {
     },
     hide() {
       toast.classList.remove('is-visible');
-      restoreToast();
+      toastModals.disconnect();
+      root.append(toast);
     }
   });
   let notificationPulseToken = 0;

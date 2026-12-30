@@ -48,6 +48,18 @@ async function mutate(url, method, label, body = null) {
 
 const pendingReservations = new Set();
 
+// Says that a reservation was changed, whichever screen changed it. The shell shows it as a toast.
+const RESERVATION_RESULTS = { reserve: '録画予約しました', 'reserve-now': '今から録画します',
+  unreserve: '予約を取り消しました', skip: 'この予約をスキップします', unskip: 'スキップを取り消しました' };
+const resultListeners = new Set();
+export function subscribeReservationResults(listener) {
+  resultListeners.add(listener);
+  return () => resultListeners.delete(listener);
+}
+function announceReservation(action, title) {
+  for (const listener of resultListeners) listener({ heading: RESERVATION_RESULTS[action], title: title || '' });
+}
+
 export async function reserveProgram(id, { confirmReservation = false } = {}) {
   if (pendingReservations.has(id)) return false;
   pendingReservations.add(id);
@@ -82,11 +94,19 @@ export async function reserveProgram(id, { confirmReservation = false } = {}) {
       return false;
     }
     await mutate(`/api/program/${encodeURIComponent(id)}.json`, 'PUT', '録画予約');
+    announceReservation(program && programRecordingAction(program) === 'reserve-now' ? 'reserve-now' : 'reserve', program?.fullTitle || program?.title);
     return true;
   } finally {
     pendingReservations.delete(id);
   }
 }
-export const unreserveProgram = id => mutate(`/api/reserves/${encodeURIComponent(id)}.json`, 'DELETE', '予約取消');
-export const setReserveSkip = (id, skip) => mutate(`/api/reserves/${encodeURIComponent(id)}/${skip ? 'skip' : 'unskip'}.json`, 'PUT', skip ? 'スキップ' : 'スキップ取消');
+export async function unreserveProgram(id, title) {
+  await mutate(`/api/reserves/${encodeURIComponent(id)}.json`, 'DELETE', '予約取消');
+  announceReservation('unreserve', title);
+}
+export async function setReserveSkip(id, skip, title) {
+  const action = skip ? 'skip' : 'unskip';
+  await mutate(`/api/reserves/${encodeURIComponent(id)}/${action}.json`, 'PUT', skip ? 'スキップ' : 'スキップ取消');
+  announceReservation(action, title);
+}
 export const createRule = rule => mutate('/api/rules.json', 'POST', 'ルール作成', rule);

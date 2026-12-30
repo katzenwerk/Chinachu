@@ -44,6 +44,7 @@ import { serviceGeneration, serviceGenerationChanged } from './services/service-
 import { completePendingRestart, subscribePendingRestart } from './services/service-restart-store.js';
 import { initializeAuthentication, logout } from './services/auth-client.js';
 import { refreshBroadcastClock, subscribeBroadcastClock } from './services/broadcast-clock-store.js';
+import { subscribeReservationResults } from './services/timetable-client.js';
 import { loadSeriesTitleDisplay } from './services/wui-config-client.js';
 
 const appRoot = document.querySelector('#app');
@@ -59,6 +60,7 @@ const unsubscribeDeletions = subscribeRecordedDeletions(shell.setRecordedDeletio
 const unsubscribeDeletionResults = subscribeRecordedDeletionResults(({ message, level }) => {
   shell.showToast(message, level === 'activity' ? 4000 : 7000, level);
 });
+const unsubscribeReservationResults = subscribeReservationResults(result => shell.showToast(result, 4000, 'activity'));
 shell.setAuthentication(authentication.enabled === true, logout);
 const unsubscribeBroadcastClock = subscribeBroadcastClock(state => shell.setServerClockState(state));
 let autoTsActive = true;
@@ -523,6 +525,7 @@ window.addEventListener('pagehide', event => {
   unsubscribeDeletionProgress();
   unsubscribeDeletions();
   unsubscribeDeletionResults();
+  unsubscribeReservationResults();
   unsubscribeReservationCount();
   unsubscribeRecordedCount();
   unsubscribeRecordedCountReconnect();

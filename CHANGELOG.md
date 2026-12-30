@@ -1,3 +1,24 @@
+# Chinachu 0.10.7-thorn.57
+
+## Recording
+
+- (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept.
+- Reserving, cancelling and skipping now show a notice when done.
+
+## Series
+
+- Later seasons are now found when the broadcast uses only the name of the series, or a title such as "Season 3" that the dictionary does not have.
+- Episodes are also found by their subtitle when the broadcast gives no episode number.
+- Recordings in the unconfirmed list now have the same context menu as elsewhere.
+- Fixed titles starting with marks such as 🅊 not being recognised.
+- Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
+
+## Web UI
+
+- "Delete" now says whether it deletes the recording file or only removes the entry from the ledger.
+- Skipping and cancelling a reservation moved to the end of the menu and the details.
+- Fixed notices appearing behind an open dialog.
+
 # Chinachu 0.10.7-thorn.56
 
 ## Recording

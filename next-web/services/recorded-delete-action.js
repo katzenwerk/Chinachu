@@ -139,7 +139,7 @@ export async function removeProgramRecord({ recordedId = null, key = null, libra
     const url = `/api/${libraryId ? 'library' : 'recorded'}/${encodeURIComponent(id)}/ledger.json`;
     const target = key ? { key } : {};
     const state = libraryId ? 'mp4' : (await requestLedger(`${url}?${new URLSearchParams(target)}`)).file;
-    if (state === 'present') throw new Error('録画ファイルが残っています。「削除」でファイルを削除してください。');
+    if (state === 'present') throw new Error('録画ファイルが残っています。「録画ファイルを削除」を使ってください。');
     if (!window.confirm(`${operation.title}\n\n${RECORD_REMOVAL_NOTES[state]}`)) return false;
     await requestLedger(url, 'DELETE', libraryId ? undefined : { ...target, file: state });
     invalidateResources(['recorded']);

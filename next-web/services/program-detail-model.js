@@ -400,7 +400,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
       } : null,
       // No file to delete, only the record of it.
       removeRecord: recordedState && recordedId !== null && !(playable && hasRecordingPath)
-        ? { recordedId, key: validText(match.key), missing: file.key === 'file-missing' } : null
+        ? { recordedId, key: validText(match.key) } : null
     },
     programId,
     broadcast: { start, end },

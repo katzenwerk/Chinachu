@@ -1260,7 +1260,8 @@ function renderAttentionDetail(host, group, context) {
         card.append(title, meta, subtitle);
         const logoHost = document.createElement('div');
         logoHost.className = 'series-recording-logos';
-        appendEventLogo(logoHost, event, eventContext);
+        appendEventLogo(logoHost, event, eventContext,
+          { kind: event.recordings?.length ? 'recording' : event.reservation ? 'reservation' : undefined });
         card.append(logoHost);
       }
       card.dataset.seriesKey = key;
@@ -1382,6 +1383,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
         updateHidden(context.tid, !context.hidden);
       }
   }
+  const eventTitleModel = context => ({ title: context?.event?.fullTitle || context?.event?.title || '' });
   // Events without a single recording, and whole series: the series items of the shared list.
   const contextMenu = createActionContextMenu({
     label: 'シリーズの操作',
@@ -1392,9 +1394,12 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           ? [{ action: 'series-hidden', label: context.hidden ? 'シリーズを再表示' : 'シリーズを非表示', group: 'series' }] : [];
       }
       return [{ action: 'detail', label: '詳細', group: 'manage', disabled: !context?.event?.key },
-        ...programActionItems({ seriesContext: context })];
+        ...programActionItems({ model: eventTitleModel(context), seriesContext: context })];
     },
-    onAction: handleSeriesAction
+    onAction(action, context) {
+      if (action !== 'copy-title' && action !== 'search-google') return handleSeriesAction(action, context);
+      runProgramAction(action, { model: eventTitleModel(context), seriesContext: context }, { onError: showMenuError });
+    }
   });
   const showMenuError = error => window.alert(String(error?.message || error));
   let detailRequest = 0;
