@@ -445,6 +445,18 @@ function noteMissingRecording(id) {
 		.finally(() => missingRecordingChecks.delete(id));
 }
 
+// Splits are kept by the Operator only: one that is stopped, or does not know the question, has none.
+async function isRecordingSplitting(id) {
+	try {
+		const { splitting } = await storageRefreshIpc.request({ socketPath: RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 },
+			{ maintenance: true, maintenanceAction: 'split-active', id: String(id) });
+		return splitting === true;
+	} catch (error) {
+		util.log('WARNING: split check before deletion: #' + id + ' ' + error.message);
+		return false;
+	}
+}
+
 const ledgerCleanerJobs = ledgerCleanerJobsModule.createLedgerCleanerJobs({ rootDir: __dirname, rename: () => recordedFolderJobs.renameAll() });
 const recordedFolderJobs = require('./lib/recorded-folder-service').createService({
 	root: __dirname,
@@ -1373,6 +1385,7 @@ function httpServerMain(req, res, query) {
 				recordedThumbnail: recordedThumbnail,
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
 				noteMissingRecording: noteMissingRecording,
+				isRecordingSplitting: isRecordingSplitting,
 				scheduleResponse: getScheduleResponse,
 				sendJsonArray: sendJsonArray,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,

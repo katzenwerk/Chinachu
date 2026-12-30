@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { openTsSplitter } = require('../lib/ts-split');
 const { createMaintenance } = require('../lib/recorded-maintenance');
 
@@ -124,6 +125,15 @@ test('a split gives way to a recording, and enters every episode or leaves nothi
 	assert.deepEqual(fs.readdirSync(recordings).sort(), [taken[1], 'whole.ts'].sort());
 	assert.equal(read().length, 1);
 
+	// The recording is gone after the first part: it is said so, and the part does not stay as a hidden file.
+	await start({ kind: 'episode', number: 2, subtitle: 'おわり' });
+	assert.equal(maintenance.runNextSplit(), true); await settle();
+	fs.writeFileSync(ledger, '[]');
+	while (maintenance.runNextSplit()) await settle();
+	fs.writeFileSync(ledger, JSON.stringify([program]));
+	assert.match((await status()).message, /元の録画を確認できない.*1 \/ 2本まで書いた分は片付けました/);
+	assert.deepEqual(fs.readdirSync(recordings).sort(), [taken[1], 'whole.ts'].sort());
+
 	const names = await start({ kind: 'episode', number: 2, subtitle: 'おわり' });
 	assert.equal(maintenance.runNextSplit(), true);
 	maintenance.interruptImportForRecording(); await settle();
@@ -136,4 +146,18 @@ test('a split gives way to a recording, and enters every episode or leaves nothi
 	assert.deepEqual(episodes.map(row => [row.episode, row.subTitle, row.start, row.seconds, path.basename(row.recorded)]),
 		[[1, 'はじまり', 1700000000000, 30, names[0]], [2, 'おわり', 1700000030000, 30, names[1]]]);
 	assert.equal(fs.statSync(source).size, broadcast(0, 600, 0).length);
+});
+
+test('a recording being split is not deleted', async () => {
+	for (const name of ['recorded-program', 'recorded-program-file']) {
+		const answer = {}, program = { id: 'whole', recorded: '/fixture/whole.ts' };
+		await new Promise(resolve => vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../api/script-${name}.vm.js`), 'utf8'), {
+			request: { method: 'DELETE', type: 'json', param: { id: 'whole' }, headers: {} }, define: {}, data: {}, util: { log() {} },
+			response: { setHeader() {}, head(code) { answer.code = code; }, error: assert.fail, end(body) { answer.body = JSON.parse(body); resolve(); } },
+			matchCache: { getItems: () => [] }, matchDetailResolver: { resolveRecordedProgram: () => ({ program }) },
+			reservationStore: { withRecordedDeletionLocks: () => assert.fail('must not touch the ledgers') },
+			isRecordingSplitting: async id => id === 'whole'
+		}));
+		assert.deepEqual([answer.code, answer.body.code, answer.body.fileDeleted], [409, 'recording-splitting', false]);
+	}
 });

@@ -4385,6 +4385,8 @@ function getCleanupRoots(group) {
 
 function cleanupScanOptions(group, limit) {
 	const protectedPaths = getRecordingPathSet();
+	const splitting = new Set(recordedMaintenance.splitStatus().map(split => split.id));
+	for (const row of recorded) if (splitting.has(String(row?.id)) && row.recorded) protectedPaths.add(path.resolve(row.recorded));
 	let pending;
 	try {
 		const maintenance = require('./lib/recorded-folder-maintenance');
@@ -5339,6 +5341,10 @@ function handleRecordedThumbnailRequest(request) {
 	// Allowed while a rename runs: holding is how the user stops the rest of the pipeline.
 	if (request?.maintenance === true && ['postprocess-hold', 'postprocess-release'].includes(request.maintenanceAction)) {
 		return setPostProcessingHold(request.maintenanceAction === 'postprocess-hold');
+	}
+	// Asked before a recording is deleted: without it, a split loses the parts already written too.
+	if (request?.maintenance === true && request.maintenanceAction === 'split-active') {
+		return { splitting: recordedMaintenance.splitStatus().some(split => split.id === String(request.id)) };
 	}
 	if (isFolderOrganizing() && !request?.organizerIndex && !(request?.maintenance === true ?
 		['state', 'monitor-status', 'folder-import-destinations', 'folder-import-unregistered',

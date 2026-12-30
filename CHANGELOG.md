@@ -2,7 +2,7 @@
 
 ## Recording
 
-- (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept.
+- (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept, and cannot be deleted until the split is done.
 - Reserving, cancelling and skipping now show a notice when done.
 
 ## Series

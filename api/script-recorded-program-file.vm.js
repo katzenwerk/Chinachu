@@ -70,6 +70,10 @@ async function deleteRecordedProgram(id) {
 	var recordedPath = '';
 
 	try {
+		// Checked first: deleting it now would lose the parts already written as well.
+		if (typeof isRecordingSplitting === 'function' && await isRecordingSplitting(program && program.id || id)) {
+			throw deletionFailure('recording-splitting', 'この録画は分割中です。終わってから削除するか、分割を中止してください。', 409, result);
+		}
 		await reservationStore.withRecordedDeletionLocks(recordedFile, matchFile, function() {
 			if (response.destroyed || response.writableEnded) return;
 
