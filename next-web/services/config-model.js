@@ -113,7 +113,7 @@ const CONFIG_APPLICATION = {
   handoffPrepSeconds: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) >= 0 ? Math.min(Number(value), 60) : 10),
   dropDetectionMode: application(['operator'], value => {
     const mode = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    return ['mirakurun', 'ts', 'both', 'file', 'mirakurun-file', 'off'].includes(mode) ? mode : 'mirakurun';
+    return ['mirakurun', 'file', 'mirakurun-file', 'off'].includes(mode) ? mode : 'mirakurun';
   }),
   autoTsMaxRecordings: application(['operator'], value => Number.isInteger(value) && value >= 0 ? value : 0),
   recordedStorageWakeupBeforeSec: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.floor(Number(value)) : 0),
@@ -284,8 +284,7 @@ export function validateConfig(config) {
     errors.push('チューナー不足時の優先が不正です。');
   }
   if (config.dropDetectionMode !== undefined && config.dropDetectionMode !== null &&
-      !DROP_DETECTION_MODES.some(option => option.value === config.dropDetectionMode) &&
-      !['ts', 'both'].includes(config.dropDetectionMode)) {
+      !DROP_DETECTION_MODES.some(option => option.value === config.dropDetectionMode)) {
     errors.push('DROP検出方式の設定値が不正です。');
   }
   if (config.autoTsMaxRecordings !== undefined && (!Number.isInteger(config.autoTsMaxRecordings) || config.autoTsMaxRecordings < 0)) {

@@ -680,12 +680,6 @@ export function renderSettingsPage(container) {
     const dropMode = bindValueField('dropDetectionMode', '録画の映像が欠けていないかを調べる方法です。');
     if (draft.dropDetectionMode === undefined || draft.dropDetectionMode === null) {
       dropMode.input.value = 'mirakurun';
-    } else if (['ts', 'both'].includes(draft.dropDetectionMode)) {
-      const legacy = document.createElement('option');
-      legacy.value = draft.dropDetectionMode;
-      legacy.textContent = draft.dropDetectionMode === 'ts' ? '現在の設定：旧TSストリーム解析' : '現在の設定：旧Mirakurun＋ストリーム解析';
-      dropMode.input.prepend(legacy);
-      dropMode.input.value = draft.dropDetectionMode;
     } else if (!DROP_DETECTION_MODES.some(option => option.value === draft.dropDetectionMode)) {
       const current = document.createElement('option');
       current.value = '';
@@ -698,8 +692,7 @@ export function renderSettingsPage(container) {
     dropDescription.className = 'settings-muted';
     dependentUpdates.push(() => {
       dropDescription.textContent = DROP_DETECTION_MODES.find(option => option.value === dropMode.input.value)?.description ||
-        (['ts', 'both'].includes(dropMode.input.value) ? '以前の方式の設定をそのまま使っています。新しい方式にするには、選び直してください。' :
-          '保存するにはDROP検出方式を選び直してください。現在の設定値は自動では変更しません。');
+        '保存するにはDROP検出方式を選び直してください。現在の設定値は自動では変更しません。';
     });
     dropMode.wrap.querySelector('.settings-field-help').append(dropDescription);
     const autoControls = document.createElement('div');

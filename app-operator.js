@@ -96,7 +96,6 @@ const schedulerState = require('./lib/scheduler-state');
 const reservationStore = require('./lib/reservation-store');
 const matchV2 = require('./lib/match-v2');
 const bitrateStats = require('./lib/bitrate-stats');
-const { TsDropAnalyzer } = require('./lib/ts-drop-analyzer');
 const tsBroadcastTime = require('./lib/ts-broadcast-time');
 const chinachu = require('chinachu-common');
 const mirakurun = new (require("mirakurun").default)();
@@ -169,8 +168,7 @@ const sendNotification = notification.createNotificationQueue(
 const recordedStorageWakeupBeforeSec = getRecordedStorageWakeupBeforeSec();// 録画開始前HDD起動秒数。0/null/未指定は無効
 const recordedStorageWakeupBeforeTime = recordedStorageWakeupBeforeSec * 1000;
 const dropDetectionMode = getDropDetectionMode();// 未指定時は既存Mirakurun方式
-const mirakurunDropDetectionEnabled = ['mirakurun', 'both', 'mirakurun-file'].includes(dropDetectionMode);
-const tsDropDetectionEnabled = dropDetectionMode === 'ts' || dropDetectionMode === 'both';
+const mirakurunDropDetectionEnabled = ['mirakurun', 'mirakurun-file'].includes(dropDetectionMode);
 const autoTsAnalysisEnabled = dropDetectionMode === 'file' || dropDetectionMode === 'mirakurun-file';
 const autoTsMaxRecordings = Number.isInteger(config.autoTsMaxRecordings) && config.autoTsMaxRecordings >= 0
 	? config.autoTsMaxRecordings : 0;
@@ -178,8 +176,6 @@ const mirakurunDropCheckIntervalTime = getMirakurunDropCheckIntervalTime();// �
 const reserveCheckIntervalTime = getReserveCheckIntervalTime();// 通常時の予約チェック間隔
 const prepReserveCheckIntervalTime = getPrepReserveCheckIntervalTime();// 準備期間内の予約チェック間隔。通常間隔以上なら高速化なし
 const recordedDurationProbeTimeoutMs = getRecordedDurationProbeTimeoutMs();// 録画済みTSのffprobe timeout
-const TS_DROP_LOG_INTERVAL_MS = 30 * 1000;
-const TS_DROP_OVERLOAD_RATIO = 0.25;
 const BROADCAST_CLOCK_RESERVE_GUARD_MS = 10 * 60 * 1000;
 const BROADCAST_CLOCK_TIMEOUT_MS = 60 * 1000;
 const BROADCAST_CLOCK_WARNING_MS = 3000;
@@ -253,7 +249,7 @@ function getDropDetectionMode() {
 	}
 
 	const mode = typeof config.dropDetectionMode === 'string' ? config.dropDetectionMode.trim().toLowerCase() : '';
-	if (['mirakurun', 'ts', 'both', 'off', 'file', 'mirakurun-file'].includes(mode)) return mode;
+	if (['mirakurun', 'off', 'file', 'mirakurun-file'].includes(mode)) return mode;
 
 	operatorLog('WARNING: invalid dropDetectionMode=' + JSON.stringify(config.dropDetectionMode) +
 		'; fallback to mirakurun');
@@ -4089,96 +4085,6 @@ function doRecord(program, stream) {
 	let outputFailed = false;
 	let resolveOutputClosed;
 	const outputClosed = new Promise(resolve => { resolveOutputClosed = resolve; });
-	const tsDropAnalyzer = tsDropDetectionEnabled ? new TsDropAnalyzer() : null;
-	let tsDropLogTimer = null;
-	let tsDropLoggedSampleCount = 0;
-	let tsDropPreviousCcErrorsByPid = {};
-
-	function getTsDropLogDetails(summary) {
-		const ccErrorsByPid = summary.ccErrorsByPid || {};
-		const ccErrorsByPidInterval = {};
-		Object.keys(ccErrorsByPid).forEach(pid => {
-			const count = Number(ccErrorsByPid[pid]) || 0;
-			const previous = Number(tsDropPreviousCcErrorsByPid[pid]) || 0;
-			if (count > previous) ccErrorsByPidInterval[pid] = count - previous;
-		});
-		tsDropPreviousCcErrorsByPid = { ...ccErrorsByPid };
-
-		const samples = Array.isArray(summary.ccErrorSamples) ?
-			summary.ccErrorSamples.slice(tsDropLoggedSampleCount) : [];
-		tsDropLoggedSampleCount += samples.length;
-		return { ccErrorsByPidInterval, samples };
-	}
-
-	function tsDropLogText(label, summary, details) {
-		details = details || { ccErrorsByPidInterval: {}, samples: [] };
-		return 'TS DROP: ' + label +
-			' complete=' + (summary.completed === true) +
-			' packet=' + summary.packetTotal +
-			' cc-events=' + summary.ccErrorEvents +
-			' cc-pids=' + JSON.stringify(summary.ccErrorsByPid) +
-			' cc-pids-interval=' + JSON.stringify(details.ccErrorsByPidInterval) +
-			(details.samples.length > 0 ? ' cc-samples=' + JSON.stringify(details.samples) : '') +
-			' tei=' + summary.teiPackets +
-			' scrambled=' + summary.scrambledPackets +
-			' sync-events=' + summary.syncErrorEvents +
-			' cpu-ms=' + summary.processingTimeMs.toFixed(1) +
-			' cpu-ratio=' + (summary.processingRatio * 100).toFixed(2) + '%' +
-			(summary.stopReason ? ' reason=' + summary.stopReason : '') +
-			': ' + printProgram(program);
-	}
-
-	function stopTsDropObservation(reason) {
-		if (!tsDropAnalyzer || tsDropAnalyzer.stopped) return;
-		tsDropAnalyzer.stop(reason);
-		stream.removeListener('data', onTsDropData);
-		if (tsDropLogTimer !== null) {
-			clearInterval(tsDropLogTimer);
-			tsDropLogTimer = null;
-		}
-		const summary = tsDropAnalyzer.snapshot();
-		operatorLog(tsDropLogText('stopped', summary, getTsDropLogDetails(summary)));
-	}
-
-	function onTsDropData(chunk) {
-		try {
-			tsDropAnalyzer.push(chunk);
-		} catch (error) {
-			stopTsDropObservation('parser-error: ' + (error && error.message || error));
-		}
-	}
-
-	function logTsDropProgress() {
-		if (!tsDropAnalyzer || tsDropAnalyzer.stopped) return;
-		const summary = tsDropAnalyzer.snapshot();
-		operatorLog(tsDropLogText('progress', summary, getTsDropLogDetails(summary)));
-		// 単一chunkの所要時間はchunk sizeやGCに左右されるため停止根拠にしない。
-		// 30秒以上の累積で解析が1 CPUの25%以上を占有した場合だけ観測を停止する。
-		if (summary.wallTimeMs >= TS_DROP_LOG_INTERVAL_MS && summary.processingRatio > TS_DROP_OVERLOAD_RATIO) {
-			stopTsDropObservation('processing-load-ratio-exceeded');
-		}
-	}
-
-	function finalizeTsDropObservation() {
-		if (!tsDropAnalyzer) return;
-		stream.removeListener('data', onTsDropData);
-		if (tsDropLogTimer !== null) {
-			clearInterval(tsDropLogTimer);
-			tsDropLogTimer = null;
-		}
-		const reason = program._operatorNg ? 'recording-ng' :
-			program.operatorResumePending === true ? 'recording-interrupted-for-resume' :
-			program._operatorEndLack ? 'recording-ended-early' :
-			program._operatorAbort ? 'recording-aborted' : 'input-stream-not-ended';
-		const summary = tsDropAnalyzer.finish({ complete: inputEnded, reason });
-		summary.coverage = isResumedRecording ? 'resumed-segment' : inputEnded ? 'recording' : 'partial-recording';
-		program.tsDrop = summary;
-		operatorLog(tsDropLogText('final', summary, getTsDropLogDetails(summary)));
-		if (dropDetectionMode === 'both' && program.mirakurunDrop) {
-			operatorLog('DROP COMPARE: mirakurun=' + Number(program.mirakurunDrop.dropTotal || 0) +
-				' ts-cc-events=' + summary.ccErrorEvents + ' (different metrics): ' + printProgram(program));
-		}
-	}
 
 	function finalizeNg(reason, error) {
 		if (finalized) {
@@ -4284,14 +4190,6 @@ function doRecord(program, stream) {
 		enumerable: false, configurable: true,
 		value: identifyRecordingTuner(program, stream, tunerLookup.signal)
 	});
-	if (tsDropAnalyzer) {
-		// 録画pipeを先に接続し、同じchunkを読み取り専用で観測する。
-		// Transformを録画経路へ挟まないため、recFile側のbackpressure経路は維持される。
-		stream.on('data', onTsDropData);
-		tsDropLogTimer = setInterval(logTsDropProgress, TS_DROP_LOG_INTERVAL_MS);
-		if (typeof tsDropLogTimer.unref === 'function') tsDropLogTimer.unref();
-	}
-
 	// 状態更新
 	writeRecordingData();
 
@@ -4309,7 +4207,6 @@ function doRecord(program, stream) {
 
 		tunerLookup.abort();
 		applyMirakurunDropSnapshot(program);
-		finalizeTsDropObservation();
 
 		safeAbortStream(stream, 'recording finalize');
 

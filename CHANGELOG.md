@@ -13,6 +13,10 @@
 - Fixed titles starting with marks such as 🅊 not being recognised.
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
 
+## Operator
+
+- Removed the old drop detection that checked packets while recording (`dropDetectionMode` "ts" and "both"). These now use Mirakurun's drop counts; choose another method in the settings if needed.
+
 ## Web UI
 
 - "Delete" now says whether it deletes the recording file or only removes the entry from the ledger.
