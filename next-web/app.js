@@ -20,7 +20,7 @@ import { renderRulesPage } from './pages/rules-page.js';
 import { renderSeriesPage } from './pages/series-page.js';
 import { renderLibraryPage } from './pages/library-page.js';
 import { invalidateResources, loadResource, subscribeResourceInvalidation } from './services/api-client.js';
-import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications, subscribeSeriesNotifications } from './services/realtime-client.js';
+import { refreshRealtimeData, subscribeMatchNotifications, subscribeRealtimeConnection, subscribeReservationNotifications, subscribeRecordedDeletionProgress, subscribeRecordedNotifications, subscribeScheduleNotifications, subscribeSeriesNotifications } from './services/realtime-client.js';
 import { watchReleases } from './services/release-store.js';
 import { openReleaseDialog } from './components/release-dialog.js';
 import { loadSeriesStatus } from './services/series-client.js';
@@ -271,6 +271,8 @@ const refreshRuleCount = queuedRefresh(async () => {
 });
 // New recordings reach the library through the match; rule edits invalidate the rules resource.
 const unsubscribeLibraryCount = subscribeMatchNotifications(refreshLibraryCount);
+// Kept between screens, so an update must drop it on any of them. The next screen to need it reads it.
+const unsubscribeSchedule = subscribeScheduleNotifications(() => invalidateResources(['schedule']));
 const unsubscribeRuleCount = subscribeResourceInvalidation(names => {
   if (names.includes('rules')) refreshRuleCount();
 });
@@ -531,6 +533,7 @@ window.addEventListener('pagehide', event => {
   unsubscribeRecordedCountReconnect();
   unsubscribeSeriesAttention();
   unsubscribeLibraryCount();
+  unsubscribeSchedule();
   unsubscribeRuleCount();
   unsubscribeCountsReconnect();
   unsubscribeTaskNotices();
