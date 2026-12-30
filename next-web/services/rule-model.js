@@ -102,3 +102,15 @@ export function filterRuleRows(rows, options = {}) {
     return search === '' || row.searchText.includes(search);
   });
 }
+
+// Programme id -> the other rule that has it reserved, by list number and name.
+export function otherRuleReservations(reserves, rules, ownUid = '') {
+  const others = new Map(rules.map((rule, index) => [text(rule?.ruleUid), { number: index + 1, name: ruleSummary(rule) }]));
+  const result = new Map();
+  reserves.forEach(reserve => {
+    const uid = text(reserve?.ruleUid);
+    if (!uid || uid === ownUid || !others.has(uid) || reserve.isManualReserved || reserve.isSkip) return;
+    result.set(reserve.id, others.get(uid));
+  });
+  return result;
+}

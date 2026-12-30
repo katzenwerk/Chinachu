@@ -1,6 +1,6 @@
 import { createChannelLogo } from './channel-logo.js';
 import { openChannelSelector } from './channel-selector-dialog.js';
-import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, ruleSummary, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
+import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, otherRuleReservations, ruleSummary, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
 import { createRule, deleteRule, loadRuleEditorData, runScheduler, updateRule } from '../services/rules-client.js';
 import { previewRuleMatches, schedulePrograms } from '../services/rule-match-preview.js';
 import { programState, programTitlePresentation } from '../services/timetable-model.js';
@@ -419,7 +419,9 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
     matchIntro.className = 'rule-match-intro';
     matchIntro.innerHTML = '<div><strong>編集中の条件による一致番組</strong><p>現在の番組表を保存せずに照合します。ルールへの一致と予約成立は別に表示します。</p></div><span>計算中</span>';
     const matchList = document.createElement('div'); matchList.className = 'rule-match-list'; matchList.setAttribute('aria-live', 'polite');
-    matches.append(matchIntro, matchList);
+    const overlapNote = document.createElement('p'); overlapNote.className = 'rule-overlap-note'; overlapNote.hidden = true;
+    overlapNote.textContent = '別のルールでも予約中の番組があります。ルールの適用は、あとから作ったほうが優先になります。';
+    matches.append(matchIntro, overlapNote, matchList);
 
     scroll.append(basic, advanced, matches); form.append(tabs, scroll);
     const feedback = document.createElement('p'); feedback.className = 'rule-form-feedback'; feedback.hidden = true;
@@ -446,12 +448,21 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
       if (button) setTab(button.dataset.tab);
     });
     const programs = schedulePrograms(editorData.schedule);
+    const reservedByOthers = otherRuleReservations(editorData.reserves, editorData.rules, text(original.ruleUid));
+    function showMatchCount(result) {
+      const matchTab = tabs.querySelector('[data-tab="matches"]');
+      matchTab.textContent = `一致番組（${result.count}件）`;
+      matchIntro.querySelector('span').textContent = `${result.count}件`;
+      const overlaps = result.programs.some(program => reservedByOthers.has(program.id));
+      overlapNote.hidden = !overlaps;
+      if (!overlaps) return;
+      const tag = document.createElement('span'); tag.className = 'rule-overlap-tag'; tag.textContent = '重複あり';
+      matchTab.append(tag);
+    }
     let previewRevision = 0; let previewSignature = ''; let composing = false;
     function renderMatchList(result) {
       const count = Number(result?.count) || 0;
-      const matchTab = tabs.querySelector('[data-tab="matches"]');
-      matchTab.textContent = `一致番組（${count}件）`;
-      matchIntro.querySelector('span').textContent = `${count}件`;
+      showMatchCount(result);
       matchList.replaceChildren();
       if (count === 0) {
         const empty = document.createElement('p'); empty.className = 'rule-match-empty'; empty.textContent = '現在の番組表に一致する番組はありません。'; matchList.append(empty); return;
@@ -474,6 +485,11 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
           date.textContent = formatProgramTime(program);
           const channel = document.createElement('span'); channel.textContent = text(program.channel?.name) || text(program.channel?.id) || '放送局不明';
           const titleNode = document.createElement('strong'); titleNode.textContent = programTitlePresentation(text(program.fullTitle) || text(program.title) || 'タイトル不明');
+          const otherRule = reservedByOthers.get(program.id);
+          if (otherRule) {
+            const tag = document.createElement('span'); tag.className = 'rule-overlap-tag'; tag.textContent = `ルール #${otherRule.number}`; tag.title = otherRule.name;
+            titleNode.append(tag);
+          }
           const stateNode = document.createElement('span'); stateNode.className = `rule-match-state is-${state.key}`; stateNode.textContent = state.label;
           item.append(date, channel, titleNode, stateNode); fragment.append(item);
         });
@@ -506,8 +522,7 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
         Promise.resolve().then(() => previewRuleMatches(payload, programs, editorData.config?.normalizationForm, editorData.config?.epgTitleHalfWidthEnabled)).then(result => {
           if (revision !== previewRevision) return;
           latestMatchResult = result;
-          tabs.querySelector('[data-tab="matches"]').textContent = `一致番組（${result.count}件）`;
-          matchIntro.querySelector('span').textContent = `${result.count}件`;
+          showMatchCount(result);
           if (activeTab === 'matches') renderMatchList(result);
         }).catch(error => { if (revision !== previewRevision) return; renderPreviewError(error); });
       }, immediate ? 0 : 300);

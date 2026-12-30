@@ -41,13 +41,14 @@ export async function loadRulesPageData(options = {}) {
 
 export async function loadRuleEditorData(options = {}) {
   const [resources, config] = await Promise.all([
-    loadResources(['schedule', 'reserves', 'recording']),
+    loadResources(['schedule', 'reserves', 'recording', 'rules']),
     loadConfig(options.signal)
   ]);
   return {
     schedule: Array.isArray(resources.schedule) ? resources.schedule : [],
     reserves: Array.isArray(resources.reserves) ? resources.reserves : [],
     recording: Array.isArray(resources.recording) ? resources.recording : [],
+    rules: Array.isArray(resources.rules) ? resources.rules : [],
     config
   };
 }
