@@ -1367,7 +1367,7 @@ test('renaming waits for recordings between files, and the import API keeps appr
   const monitorState = vm.createContext({
     postProcessingHold: { held: () => false, status: () => ({ postProcessingHoldVersion: 1, held: false, since: null }) },
     path, recorded: [], recentPostProcessing: [], recordedFolderApply: manager,
-    recordedMaintenance: {
+    recordedMaintenance: { splitStatus: () => [],
       monitorState: () => ({ pendingJobs: [{ id: 'both', type: 'ts' }, { id: 'redo', type: 'thumbnail' }] }),
       autoStatus: ids => { ids.add('both').add('ts-only'); return { enabled: true, current: { id: 'both' } }; },
       autoThumbnailStatus: ids => { ids.add('blank').add('generating'); return { remaining: 2 }; },

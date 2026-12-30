@@ -3,6 +3,7 @@ import { invalidateResources } from '../services/api-client.js';
 import { notifyRecordedThumbnailReady } from '../services/recorded-thumbnail-client.js';
 import { formatRecordingSeconds, savedTsResultInfo, tsAnalysisState, tsStopReasonText } from '../services/recorded-result-warnings.js';
 import { getAutoTsStatus } from '../services/auto-ts-analysis-client.js';
+import { openRecordedSplitDialog } from './recorded-split-dialog.js';
 import { tsIssueState, reviewFingerprint, TAIL_BOUNDARY_SECONDS } from '../services/ts-analysis-review.js';
 
 const STEP_LABELS = { checking: '対象確認中', running: '実行中', failed: '失敗', interrupted: '中断' };
@@ -264,8 +265,10 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
   let disposed = false, pending = false, pendingInput = null, state = null, timer = null, error = '', refreshError = '', manualPath = '', announced = '';
   let selectedRoots = null, confirmed = false, confirmedToken = null;
   let analysisOpen = null, searchOpen = false, manualOpen = false, recoveryRequested = false;
+  let splitDialog = null;
   let thumbnailPercentText = '', thumbnailPercentInvalid = false, thumbnailPercentError = '';
   const failures = {};
+  const splitting = () => ['queued', 'running'].includes(state?.split?.status);
   const busy = () => pending || ['queued', 'running'].includes(state?.job?.status);
   function button(label, fn, disabled = false) {
     const element = document.createElement('button');
@@ -317,7 +320,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
   }
   function planPoll() {
     window.clearTimeout(timer);
-    if (!disposed && (error || ['queued', 'running'].includes(state?.job?.status))) timer = window.setTimeout(poll, 1500);
+    if (!disposed && (error || splitting() || ['queued', 'running'].includes(state?.job?.status))) timer = window.setTimeout(poll, 1500);
   }
   async function poll() {
     try {
@@ -484,6 +487,25 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     if (failures.thumbnail) {
       const reason = document.createElement('p'); reason.className = 'recorded-maintenance-row-note'; reason.textContent = failures.thumbnail; body.append(reason);
     }
+    if (!mp4) {
+      const split = state?.split;
+      const narrow = window.matchMedia('(max-width: 760px)').matches;
+      const progressText = split && `${split.done} / ${split.total}本`;
+      const splitText = splitting() ? (split.waitReason === 'recording' ? `録画の終了待ち（${progressText}）` : split.waitReason ? `実行待ち（${progressText}）` : `分割中（${progressText}）`) :
+        split?.status === 'complete' ? `分割しました（${split.total}本）` : split?.status === 'cancelled' ? '中止しました' : split?.status === 'failed' ? '分割できませんでした' :
+          narrow ? 'パソコンの画面で行えます' : '指定された時間で分割します';
+      const action = splitting() ? button('中止', () => perform({ action: 'split-cancel' }), pending) : button('分割…', () => {
+        if (splitDialog?.open) return;
+        splitDialog = openRecordedSplitDialog({ id, title, 
+          clockReset: state.analysis?.result?.pcrResets > 0 || state.analysis?.result?.pcrBackwards > 0,
+          onRequested: next => { accept(next); render(); planPoll(); } });
+      }, !canProcess);
+      if (narrow && !splitting()) action.hidden = true;
+      row('split', '話ごとに分割', splitText, action, { warning: split?.status === 'failed' });
+      if (split?.status === 'failed' && split.message) {
+        const reason = document.createElement('p'); reason.className = 'recorded-maintenance-row-note'; reason.textContent = split.message; body.append(reason);
+      }
+    }
     const analysisInfo = savedTsResultInfo(analysis);
     const incompleteTs = stages.ts?.state === 'interrupted' || analysis?.lastAttempt?.status === 'INCOMPLETE' || analysis?.result?.status === 'INCOMPLETE';
     const autoTs = analysis ? null : tsAnalysisState({ id }, getAutoTsStatus());
@@ -510,7 +532,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
       }
       body.append(warnings);
     }
-    if (error || state?.job?.status === 'failed' && state.job.message) {
+    if (error || state?.job?.status === 'failed' && state.job.message && state.job.action !== 'split-check') {
       const message = document.createElement('p'); message.setAttribute('role', 'alert'); message.textContent = error || state.job.message; body.append(message);
       if (error) body.append(button('表示を更新', poll, pending));
     }
@@ -571,16 +593,13 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
     }
   }
   dialog.addEventListener('close', () => {
-    disposed = true; window.clearTimeout(timer); controller.abort(); dialog.remove();
+    disposed = true; window.clearTimeout(timer); controller.abort(); splitDialog?.close(); dialog.remove();
   }, { once: true });
   document.body.append(dialog); render(); dialog.showModal();
   loadRecordedMaintenance(id, controller.signal).then(next => {
     if (disposed) return;
     accept(next); render();
-    if (['queued', 'running'].includes(next.job?.status)) {
-      planPoll();
-    }
-
+    planPoll();
   }).catch(cause => { if (!disposed) { error = cause.message; render(); planPoll(); } });
   return dialog;
 }

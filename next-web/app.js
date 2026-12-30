@@ -66,7 +66,7 @@ let taskPollTimer = null;
 let taskPolling = false;
 // Post-processing the user started. Its completion is announced even when the
 // dialog that registered it was closed.
-const USER_TASK_TYPES = new Set(['rename', 'move']);
+const USER_TASK_TYPES = new Set(['rename', 'move', 'split']);
 let seenCompletedTasks = null;
 let lastTaskMonitor = null;
 let lastFolderImport;

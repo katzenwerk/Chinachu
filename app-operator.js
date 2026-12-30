@@ -2133,6 +2133,7 @@ function runPostProcessing() {
 			// File organizing the user queued goes before automatic full-file reads (TS analysis, thumbnails, imports).
 			if (!importsBlocked && startQueuedFileOrganize()) return;
 			if (!importsBlocked && recordedMaintenance.runNextImportMatch?.()) return;
+			if (!importsBlocked && recordedMaintenance.runNextSplit()) return;
 			const { candidate: thumbnail, library: libraryThumbnail } = recordedMaintenance.thumbnailSummary();
 			const ts = autoTsAnalysisEnabled ? nextAutoTsCandidate() : null;
 			const candidates = { thumbnail, ts };
@@ -5203,6 +5204,12 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		group(fileOrganizeType(rename), fileOrganizeTitle(rename), renameWaiting ? 'waiting' : 'running',
 			renameNote, rename.startedAt || rename.queuedAt, fileOrganizeCancel(rename));
 	}
+	const splitting = recordedMaintenance.splitStatus();
+	const splitRunning = splitting.some(split => split.status === 'running' && !split.waitReason);
+	const splitNote = split => [split.waitReason === 'recording' ? '録画優先' : '', `${split.done} / ${split.total}本`].filter(Boolean).join('・');
+	for (const split of splitting) {
+		group('split', split.title, split.waitReason ? 'waiting' : 'running', splitNote(split), split.waitReason ? split.queuedAt : split.startedAt, { id: split.id });
+	}
 	// Count the same target only once across planned, queued and running work.
 	const key = item => item.type + ':' + (item.id ?? item.file);
 	const seen = new Set();
@@ -5257,6 +5264,8 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 				auto.state === 'recording-transition' ? '録画優先' : auto.state === 'recording-limit' ? '録画本数の上限' : '',
 			...(batch?.kind === 'ts' ? batchCancel : {}) },
 		{ type: 'folder-import', state: importState, remaining: importRemaining, note: importNote, unregistered: importHeld },
+		{ type: 'split', state: splitRunning ? 'running' : splitting.length ? 'waiting' : 'idle', remaining: splitting.length,
+			note: splitting.length ? splitNote(splitting[0]) : '' },
 		{ type: fileOrganizeType(rename), state: renaming ? renameWaiting ? 'waiting' : 'running' : 'idle',
 			remaining: renameRemaining, note: renameNote, ...fileOrganizeCancel(rename) }
 	];

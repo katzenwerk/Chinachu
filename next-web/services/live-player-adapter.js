@@ -139,7 +139,8 @@ export async function mountRecordedPlayback(frame, model, { mode = 'standard', o
   const encodedId = encodeURIComponent(model.recordedId);
   const player = module.createRecordedPlayer(frame, {
     variant: 'inline',
-    recordedId: model.recordedId,
+    // Without an ID the player neither uses nor changes where the viewer left off.
+    recordedId: model.rememberPosition === false ? undefined : model.recordedId,
     category: model.category || null,
     startSeconds: model.startSeconds,
     compatUrl: `/api/recorded/${encodedId}/watch.mp4?profile=compat`,

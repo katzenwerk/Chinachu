@@ -7,6 +7,7 @@ export const POSTPROCESS_TYPES = [
   ['thumbnail', 'サムネイル'],
   ['ts', 'TS解析'],
   ['folder-import', 'ファイル取り込み'],
+  ['split', '分割'],
   ['rename', 'リネーム'],
   ['move', '移動']
 ];
