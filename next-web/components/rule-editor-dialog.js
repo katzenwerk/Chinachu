@@ -5,6 +5,8 @@ import { createRule, deleteRule, loadRuleEditorData, runScheduler, updateRule } 
 import { previewRuleMatches, schedulePrograms } from '../services/rule-match-preview.js';
 import { programState, programTitlePresentation } from '../services/timetable-model.js';
 
+// In a week of programmes hardly any single title reaches this; whole genres do.
+const MANY_MATCHES = 100;
 const TEXT_ARRAY_FIELDS = ['reserve_titles', 'ignore_titles', 'reserve_descriptions', 'ignore_descriptions'];
 const KNOWN_KEYS = new Set([
   'ruleUid', 'name', 'isDisabled', 'sid', 'category', 'types', 'categories', 'channels', 'ignore_channels',
@@ -419,9 +421,8 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
     matchIntro.className = 'rule-match-intro';
     matchIntro.innerHTML = '<div><strong>編集中の条件による一致番組</strong><p>現在の番組表を保存せずに照合します。ルールへの一致と予約成立は別に表示します。</p></div><span>計算中</span>';
     const matchList = document.createElement('div'); matchList.className = 'rule-match-list'; matchList.setAttribute('aria-live', 'polite');
-    const overlapNote = document.createElement('p'); overlapNote.className = 'rule-overlap-note'; overlapNote.hidden = true;
-    overlapNote.textContent = '別のルールでも予約中の番組があります。ルールの適用は、あとから作ったほうが優先になります。';
-    matches.append(matchIntro, overlapNote, matchList);
+    const matchNote = document.createElement('p'); matchNote.className = 'rule-match-note'; matchNote.hidden = true;
+    matches.append(matchIntro, matchNote, matchList);
 
     scroll.append(basic, advanced, matches); form.append(tabs, scroll);
     const feedback = document.createElement('p'); feedback.className = 'rule-form-feedback'; feedback.hidden = true;
@@ -453,10 +454,19 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
       const matchTab = tabs.querySelector('[data-tab="matches"]');
       matchTab.textContent = `一致番組（${result.count}件）`;
       matchIntro.querySelector('span').textContent = `${result.count}件`;
-      const overlaps = result.programs.some(program => reservedByOthers.has(program.id));
-      overlapNote.hidden = !overlaps;
-      if (!overlaps) return;
-      const tag = document.createElement('span'); tag.className = 'rule-overlap-tag'; tag.textContent = '重複あり';
+      const all = result.count > 0 && result.count === programs.length;
+      const many = !all && result.count >= MANY_MATCHES;
+      // A rule without conditions takes every programme; overlaps say nothing then.
+      const overlaps = !all && result.programs.some(program => reservedByOthers.has(program.id));
+      const notes = [];
+      if (all) notes.push('今の番組表のすべての番組に一致しています。このまま保存すると、すべての番組が予約の対象になります。');
+      if (many) notes.push(`一致する番組が${result.count}件あります。このまま保存すると、すべて予約の対象になります。`);
+      if (overlaps) notes.push('別のルールでも予約中の番組があります。ルールの適用は、あとから作ったほうが優先になります。');
+      matchNote.hidden = notes.length === 0;
+      if (matchNote.hidden) return;
+      matchNote.textContent = notes.join('\n');
+      const tag = document.createElement('span'); tag.className = 'rule-match-tag';
+      tag.textContent = all ? '全番組が対象' : many ? '対象が多数' : '重複あり';
       matchTab.append(tag);
     }
     let previewRevision = 0; let previewSignature = ''; let composing = false;
@@ -485,12 +495,12 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
           date.textContent = formatProgramTime(program);
           const channel = document.createElement('span'); channel.textContent = text(program.channel?.name) || text(program.channel?.id) || '放送局不明';
           const titleNode = document.createElement('strong'); titleNode.textContent = programTitlePresentation(text(program.fullTitle) || text(program.title) || 'タイトル不明');
+          const stateNode = document.createElement('span'); stateNode.className = `rule-match-state is-${state.key}`; stateNode.textContent = state.label;
           const otherRule = reservedByOthers.get(program.id);
           if (otherRule) {
-            const tag = document.createElement('span'); tag.className = 'rule-overlap-tag'; tag.textContent = `ルール #${otherRule.number}`; tag.title = otherRule.name;
-            titleNode.append(tag);
+            stateNode.classList.add('is-other-rule'); stateNode.title = otherRule.name;
+            stateNode.textContent = state.key === 'rule' ? `ルール #${otherRule.number}で予約` : `${state.label}・ルール #${otherRule.number}`;
           }
-          const stateNode = document.createElement('span'); stateNode.className = `rule-match-state is-${state.key}`; stateNode.textContent = state.label;
           item.append(date, channel, titleNode, stateNode); fragment.append(item);
         });
         rendered = Math.min(rendered + 100, sorted.length);
@@ -577,6 +587,24 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
       await onSaved?.({ mode: savedMode, index: savedIndex, rule: savedResult, ...extra });
     }
 
+    // Asks before a rule starts to reserve very many programmes. A rule that was
+    // already this broad when opened is not asked about again.
+    function confirmManyMatches() {
+      let count = 0;
+      let previous = 0;
+      try {
+        const matchCount = rule => rule.isDisabled ? 0 : previewRuleMatches(rule, programs,
+          editorData.config?.normalizationForm, editorData.config?.epgTitleHalfWidthEnabled).count;
+        count = matchCount(buildPayload(form, original));
+        if (row) previous = matchCount(row.rule);
+      } catch (_) { return true; } // An unreadable condition is reported in the matching programmes tab.
+      const all = count > 0 && count === programs.length;
+      if ((!all && count < MANY_MATCHES) || count <= previous) return true;
+      const lastStart = programs.reduce((latest, program) => Math.max(latest, Number(program.start) || 0), 0);
+      const days = Math.max(1, Math.round((lastStart - Date.now()) / 86400000));
+      return window.confirm(`${all ? '番組表のすべての番組に一致しています。\n' : ''}約${days}日分の番組表で、${count}件の番組が予約の対象になります。\n\nこのまま続けますか？`);
+    }
+
     cancelButton.addEventListener('click', requestClose);
     form.querySelector('.rule-delete')?.addEventListener('click', async event => {
       if (mutating || !window.confirm(`ルール #${row.index + 1} を削除しますか？`)) return;
@@ -607,6 +635,7 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
       const button = event.submitter?.classList.contains('rule-submit-schedule') ? scheduleButton : saveOnlyButton;
       // After a successful save, a retry must never POST the same new rule again.
       if (saveWasCommitted && button !== scheduleButton) return;
+      if (!saveWasCommitted && !confirmManyMatches()) return;
       setBusy(button, saveWasCommitted ? '予約情報を更新しています…' : 'ルールを保存しています…');
       let schedulerResult = null;
       let savedThisTime = false;

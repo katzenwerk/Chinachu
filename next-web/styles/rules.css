@@ -173,17 +173,19 @@ html:has(.rules-page) { min-width: 0; }
 .rule-match-intro strong { font-size: 13px; }
 .rule-match-intro p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
 .rule-match-intro > span { flex: 0 0 auto; color: var(--brand-text); font-size: 15px; font-weight: var(--font-title-weight); font-variant-numeric: tabular-nums; }
-.rule-match-list { display: grid; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.rule-match-row { display: grid; grid-template-columns: 164px 120px minmax(0,1fr) 88px; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 11px; }
+/* Date, channel and state take only what they need; the title gets the rest. */
+.rule-match-list { display: grid; grid-template-columns: max-content fit-content(130px) minmax(0,1fr) max-content; column-gap: 14px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.rule-match-list > * { grid-column: 1 / -1; }
+.rule-match-row { display: grid; grid-template-columns: subgrid; align-items: center; min-width: 0; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 11px; }
 .rule-match-row:last-child { border-bottom: 0; }
 .rule-match-row.is-heading { background: var(--panel-subtle); color: var(--muted); font-size: 10px; font-weight: var(--font-title-weight); }
 .rule-match-row time,.rule-match-row > span,.rule-match-row strong { min-width: 0; overflow-wrap: anywhere; }
 .rule-match-row strong { font-size: 12px; font-weight: var(--font-body-weight); }
 .rule-match-state { justify-self: start; padding: 3px 7px; border-radius: 999px; background: var(--panel-subtle); color: var(--muted); white-space: nowrap; }
 .rule-match-state.is-rule,.rule-match-state.is-manual,.rule-match-state.is-recording { background: var(--brand-soft); color: var(--brand-text); }
-.rule-match-state.is-skip,.rule-match-state.is-conflict { background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }
-.rule-overlap-note { margin: 0; color: var(--warning); font-size: 12px; }
-.rule-overlap-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); font-size: 11px; white-space: nowrap; }
+.rule-match-state.is-skip,.rule-match-state.is-conflict,.rule-match-state.is-other-rule { background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); }
+.rule-match-note { margin: 0; white-space: pre-line; color: var(--warning); font-size: 12px; }
+.rule-match-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb,var(--warning) 12%,transparent); color: var(--warning); font-size: 11px; white-space: nowrap; }
 .rule-match-empty { margin: 0; padding: 36px 16px; color: var(--muted); text-align: center; }
 .rule-match-empty.is-error { color: var(--danger); }
 .rule-match-more { justify-self: center; margin: 12px; }
@@ -228,7 +230,6 @@ html:has(.rules-page) { min-width: 0; }
 @media (max-width:820px) {
   .channel-selector-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .rule-editor-grid,.rule-editor-grid.is-broadcast { grid-template-columns: 1fr; }
-  .rule-match-row { grid-template-columns: 142px 100px minmax(0,1fr) 80px; }
 }
 @media (max-width:640px) {
   html:has(.rules-page) .header-page-title { display: none; }
@@ -250,6 +251,7 @@ html:has(.rules-page) { min-width: 0; }
   .rule-editor-tabs button { min-width: 0; padding-inline: 8px; font-size: 10px; }
   .rule-compact-range { align-items: flex-start; flex-wrap: wrap; }
   .rule-match-intro { align-items: flex-start; }
+  .rule-match-list { grid-template-columns: minmax(0,1fr); }
   .rule-match-row { grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; }
   .rule-match-row.is-heading { display: none; }
   .rule-match-row time,.rule-match-row > span:first-of-type { color: var(--muted); }
