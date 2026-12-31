@@ -506,6 +506,8 @@ const recordedFolderJobs = require('./lib/recorded-folder-service').createServic
 		const snapshot = seriesService.getSnapshot();
 		return !snapshot.building && !snapshot.manualPending && recordedFolderSeries?.generation === snapshot.generation ? recordedFolderSeries : null;
 	},
+	getRules: () => rules,
+	storageStateFile: STORAGE_STATE_FILE,
 	getSeriesDetail: id => seriesService.getCurrentSeries(id),
 	getRenameCandidates: () => seriesService.getCurrentRenameCandidates(),
 	getMp4RenameCandidates: seriesId => seriesService.getCurrentMp4RenameCandidates(seriesId),

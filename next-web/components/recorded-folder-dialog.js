@@ -1,7 +1,7 @@
 import { announceFileOrganize } from '../services/task-notice.js';
 let currentDialog = null;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-const ACTIONS = { move: 'ファイル移動', repair: '録画履歴のパス修正', rename: 'ファイル名整理の復旧' };
+const ACTIONS = { move: 'ファイル移動', repair: '録画履歴のパス修正', rename: 'ファイル名整理の復旧', gather: 'フォルダをまとめる処理の復旧' };
 
 export function openRecordedFolderDialog() {
   if (currentDialog?.isConnected) { currentDialog.focus(); return currentDialog; }
@@ -65,6 +65,7 @@ export function openRecordedFolderDialog() {
       ['ファイル移動', actions.filter(row => row.status === 'complete' && row.action === 'move')],
       ['録画履歴のパス修正', actions.filter(row => row.status === 'complete' && row.action === 'repair')],
       ['ファイル名整理の復旧', actions.filter(row => row.status === 'complete' && row.action === 'rename')],
+      ['フォルダをまとめる処理の復旧', actions.filter(row => row.status === 'complete' && row.action === 'gather')],
       ['処理エラー', actions.filter((row, index) => ['failed', 'recovery'].includes(row.status) ||
         row.status === 'unapplied' && (recoveryIndex < 0 || index < recoveryIndex))]
     ];

@@ -5128,7 +5128,8 @@ function postProcessingMonitorStatus(recordingJobsOnly = false) {
 		Math.max(0, rename.progress.total - rename.progress.processed) : renaming ? null : 0;
 	const renameWaiting = renaming && (rename.status === 'queued' || rename.waiting);
 	const renameNote = !renaming ? '' : renameWaiting ? fileOrganizeWaitReason() :
-		Number.isFinite(rename.progress.total) ? `${rename.progress.processed} / ${rename.progress.total}件` :
+		Number.isFinite(rename.progress.total) ? `${rename.progress.processed} / ${rename.progress.total}件` +
+			(rename.progress.totalBytes ? `・${Math.floor(rename.progress.bytes / rename.progress.totalBytes * 100)}%` : '') :
 			rename.progress.phase || '';
 	if (renaming) {
 		group(fileOrganizeType(rename), fileOrganizeTitle(rename), renameWaiting ? 'waiting' : 'running',
@@ -5271,16 +5272,17 @@ function fileOrganizeWaitReason() {
 
 // Kinds of post-processing: 'rename' (series file names) and 'move' (sorting into folders).
 function fileOrganizeType(job) {
-	return job?.action === 'run' ? 'move' : 'rename';
+	return job?.action === 'rename' ? 'rename' : 'move';
 }
 
-// Only a job that has not started can be cancelled; the panel offers it there.
+// A job that has not started can be cancelled, and gathering, which may copy for long, can be stopped.
 function fileOrganizeCancel(job) {
+	if (job?.status === 'running' && job.action === 'gather') return job.aborted ? {} : { jobId: job.id, cancellable: true, running: true };
 	return job?.status === 'queued' ? { jobId: job.id, cancellable: true } : {};
 }
 
 function fileOrganizeTitle(job) {
-	return job?.action === 'rename' ? job.title || 'ファイル名整理' : '録画ファイルの振り分け';
+	return job?.action === 'rename' ? job.title || 'ファイル名整理' : job?.action === 'gather' ? `${job.title || '作品'}のフォルダ` : '録画ファイルの振り分け';
 }
 
 // One line of counts for the task panel, the history and notifications:
@@ -5288,11 +5290,12 @@ function fileOrganizeTitle(job) {
 function fileOrganizeCounts(job) {
 	const rows = job?.result?.results || [];
 	const done = action => rows.filter(row => row.status === 'complete' && row.action === action).length;
-	const counts = { move: done('move'), repair: done('repair'), rename: done('rename'),
+	const stopped = job?.aborted ? rows.filter(row => row.status === 'unapplied').length : 0;
+	const counts = { move: done('move') + done('gather'), repair: done('repair'), rename: done('rename'),
 		held: rows.filter(row => row.status === 'excluded').length,
-		failed: rows.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length };
+		failed: rows.filter(row => ['failed', 'recovery', 'unapplied'].includes(row.status)).length - stopped };
 	if (job?.error && job.action === 'rename') counts.failed = Math.max(counts.failed, (job.progress?.total || 0) - counts.rename);
-	counts.text = [['移動', counts.move], ['パス修正', counts.repair], ['リネーム', counts.rename], ['保留', counts.held], ['失敗', counts.failed]]
+	counts.text = [['移動', counts.move], ['パス修正', counts.repair], ['リネーム', counts.rename], ['保留', counts.held], ['中止', stopped], ['失敗', counts.failed]]
 		.filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count}件`).join('・') ||
 		(job?.status === 'complete' ? '変更なし' : '');
 	return counts;
@@ -5323,14 +5326,14 @@ function handleRecordedThumbnailRequest(request) {
 		return { accepted: true, status: 'stopping' };
 	}
 	if (request && request.folderOrganize === true) {
-		if (request.action === 'state') return { version: 1, seriesRename: true, renameQueue: true, organizeQueue: true, busy: isFolderOrganizing(),
+		if (request.action === 'state') return { version: 1, seriesRename: true, renameQueue: true, organizeQueue: true, gather: true, busy: isFolderOrganizing(),
 			queued: recordedFolderApply.queued(), job: fileOrganizeJobView(recordedFolderApply.get()), pending: recordedFolderApply.pending() };
 		if (request.action === 'rename-cancel') {
 			const job = recordedFolderApply.cancel(String(request.jobId || ''));
 			wakePostProcessing();
 			return { version: 1, job };
 		}
-		if (!['run', 'rename'].includes(request.action)) throw ipcRequestError('invalid_request', 400, '振り分け操作が不正です。');
+		if (!['run', 'rename', 'gather'].includes(request.action)) throw ipcRequestError('invalid_request', 400, '振り分け操作が不正です。');
 		const input = { requestId: request.requestId,
 			title: typeof request.title === 'string' ? request.title.slice(0, 200) : undefined,
 			total: Number.isSafeInteger(request.total) && request.total >= 0 ? request.total : undefined };

@@ -1,4 +1,4 @@
-import { loadSeriesStatus, requestSeriesRename } from '../services/series-client.js';
+import { requestSeriesFiles, requestSeriesRename } from '../services/series-client.js';
 import { announceFileOrganize, announceTask } from '../services/task-notice.js';
 
 // The rename itself is a post-processing task in the Operator. Once registered the dialog closes and
@@ -133,15 +133,7 @@ export function openSeriesRenameDialog(series, trigger) {
       updateButtons();
     }
   }
-  // The server holds a preview or registration until a series rebuild ends. Say so when it takes a while.
-  async function requestWhenReady(input, waitingText) {
-    const timer = window.setTimeout(async () => {
-      const state = await loadSeriesStatus().catch(() => null);
-      if (requesting && !closed && (state?.building || state?.manualPending)) status.textContent = waitingText;
-    }, 1000);
-    try { return await requestSeriesRename(input); }
-    finally { window.clearTimeout(timer); }
-  }
+  const requestWhenReady = (input, waitingText) => requestSeriesFiles(input, () => { if (!closed) status.textContent = waitingText; });
   async function loadPreview() {
     retry.hidden = true;
     preview = null;

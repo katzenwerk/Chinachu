@@ -124,11 +124,12 @@ function renderTasks(data) {
     const details = node('div', 'postprocess-task-note', item.note);
     if (item.type === 'folder-import') importControls(data.folderImport, details, item.unregistered);
     if (item.cancellable && (item.jobId || item.batchId)) {
-      // Work the user registered that has not started yet.
+      // Work the user registered that has not started yet, or that can be stopped.
       const actions = node('div', 'postprocess-action-row');
-      const cancel = node('button', 'button', '取り消す');
+      const cancel = node('button', 'button', item.running ? '中止' : '取り消す');
       cancel.type = 'button';
       cancel.dataset.taskCancel = item.type;
+      if (item.running) cancel.dataset.running = '';
       if (item.jobId) cancel.dataset.jobId = item.jobId;
       if (item.batchId) cancel.dataset.batchId = item.batchId;
       actions.append(cancel);
@@ -331,7 +332,7 @@ export function renderPostprocessPage(container) {
       acting = cancel.disabled = true;
       actionFeedback.hidden = true;
       try {
-        await cancelTask({ type: cancel.dataset.taskCancel, jobId: cancel.dataset.jobId, batchId: cancel.dataset.batchId });
+        await cancelTask({ type: cancel.dataset.taskCancel, running: 'running' in cancel.dataset, jobId: cancel.dataset.jobId, batchId: cancel.dataset.batchId });
         await refresh();
       }
       catch (failure) { if (!disposed) { actionFeedback.textContent = failure.message; actionFeedback.hidden = false; } }

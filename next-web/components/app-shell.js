@@ -453,7 +453,7 @@ export function createAppShell(root) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button header-task-cancel';
-    button.textContent = '取り消す';
+    button.textContent = row.running ? '中止' : '取り消す';
     button.addEventListener('click', async event => {
       event.stopPropagation();
       button.disabled = true;

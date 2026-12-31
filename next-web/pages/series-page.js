@@ -7,6 +7,7 @@ import { createProgramHover, programHoverInfo, setProgramHover } from '../compon
 import { headerCompactMedia, MOBILE_QUERY } from '../components/mobile-layout.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { openSeriesBulkCorrectionDialog, openSeriesCorrectionDialog } from '../components/series-correction-dialog.js';
+import { openSeriesGatherDialog } from '../components/series-gather-dialog.js';
 import { openSeriesRenameDialog } from '../components/series-rename-dialog.js';
 import { bindContextMenu, createActionContextMenu } from '../components/action-context-menu.js';
 import { programMenuItems, runProgramAction } from '../components/program-action-runner.js';
@@ -1175,6 +1176,11 @@ function renderSeriesDetail(host, series, tab, context) {
   renameButton.className = 'button series-data-button button-with-spinner';
   renameButton.textContent = 'ファイル名整理';
   renameButton.addEventListener('click', () => openSeriesRenameDialog(currentSeries, renameButton));
+  const gatherButton = document.createElement('button');
+  gatherButton.type = 'button';
+  gatherButton.className = 'button series-data-button';
+  gatherButton.textContent = 'フォルダをまとめる';
+  gatherButton.addEventListener('click', () => openSeriesGatherDialog(currentSeries, gatherButton));
   const hiddenButton = document.createElement('button');
   hiddenButton.type = 'button';
   hiddenButton.className = 'button series-data-button';
@@ -1231,7 +1237,7 @@ function renderSeriesDetail(host, series, tab, context) {
     }
     hiddenButton.textContent = currentSeries.hidden ? 'シリーズを再表示' : 'シリーズを非表示';
     hiddenButton.hidden = currentSeries.libraryOnly || !Number.isInteger(Number(currentSeries.tid)) || Number(currentSeries.tid) <= 0;
-    renameButton.hidden = currentSeries.counts.currentRecordings === 0;
+    renameButton.hidden = gatherButton.hidden = currentSeries.counts.currentRecordings === 0;
     selectButton.textContent = selecting ? '選択を終わる' : '録画を選択';
     selectButton.setAttribute('aria-pressed', String(selecting));
     selectButton.hidden = !selecting && currentSeries.counts.currentRecordings === 0;
@@ -1321,7 +1327,7 @@ function renderSeriesDetail(host, series, tab, context) {
   renderGrid(true);
   host.append(back, header, grid, selectionBar);
   return {
-    root: grid, seriesId: series.id, columnSelect, mobileColumnSelect, skippedSelect, selectButton, renameButton, hiddenButton,
+    root: grid, seriesId: series.id, columnSelect, mobileColumnSelect, skippedSelect, selectButton, renameButton, gatherButton, hiddenButton,
     update(nextSeries, nextContext) {
       const anchor = seriesScrollAnchor(grid);
       currentSeries = nextSeries;
@@ -1984,7 +1990,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           detailView = renderSeriesDetail(container, selected, tab, eventContext);
           installHeader(data, {
             showTabs: false,
-            detailControls: [...(eventContext.duplicatesOnly ? [] : [detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.selectButton]), detailView.renameButton, detailView.hiddenButton]
+            detailControls: [...(eventContext.duplicatesOnly ? [] : [detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.selectButton]), detailView.renameButton, detailView.gatherButton, detailView.hiddenButton]
           });
         }
         return;

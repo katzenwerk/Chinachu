@@ -213,6 +213,17 @@ export async function setSeriesHidden(tid, hidden, { signal, generation } = {}) 
 export function requestSeriesRename(input) {
   return requestJson('/api/series/rename.json', { method: 'POST', body: JSON.stringify(input) });
 }
+// Renaming and gathering the files of a series. The server holds a preview or registration until a
+// series rebuild ends; onWaiting is called when that takes a while.
+export async function requestSeriesFiles(input, onWaiting) {
+  let done = false;
+  const timer = window.setTimeout(async () => {
+    const state = await loadSeriesStatus().catch(() => null);
+    if (!done && (state?.building || state?.manualPending)) onWaiting?.();
+  }, 1000);
+  try { return await requestSeriesRename(input); }
+  finally { done = true; window.clearTimeout(timer); }
+}
 
 export function listLocalSeries(q = '', { signal } = {}) {
   return requestJson('/api/series/local.json?q=' + encodeURIComponent(q), { method: 'GET', signal });

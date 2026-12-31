@@ -18,8 +18,9 @@ export function announceFileOrganize(job) {
   const held = job?.waitReason === '後処理の一時停止中';
   const total = Number(job?.progress?.total);
   const rename = job?.action === 'rename';
+  const named = rename || job?.action === 'gather';
   const detail = held ? '一時停止中のため、再開後に始まります' :
-    rename ? [job?.title, Number.isFinite(total) && total > 0 ? `${total}件` : ''].filter(Boolean).join('・') : '録画ファイルの振り分け';
+    named ? [job?.title, Number.isFinite(total) && total > 0 ? `${total}件` : ''].filter(Boolean).join('・') : '録画ファイルの振り分け';
   announceTask({ heading: `${rename ? 'リネーム' : '移動'}を後処理に登録しました`, detail, level: held ? 'warning' : 'activity' });
 }
 
@@ -40,6 +41,10 @@ const TASK_NAMES = { rename: 'リネーム', move: '移動', ts: 'TS解析', thu
 export async function cancelTask(row) {
   const result = row.batchId ? await post('/api/recorded-batch.json', { action: 'cancel', batchId: row.batchId }) :
     await post('/api/recorded-folder.json', { action: 'cancel', jobId: row.jobId });
+  if (row.running) {
+    announceTask({ heading: `${TASK_NAMES[row.type] || '処理'}を中止します`, detail: '移し終えたファイルは移動先に、残りは元の場所にあります' });
+    return result;
+  }
   announceTask({ heading: `${TASK_NAMES[row.type] || '処理'}の登録を取り消しました`,
     detail: row.batchId ? 'まとめて依頼' : 'ファイルは変更していません' });
   return result;
