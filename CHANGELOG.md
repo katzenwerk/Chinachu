@@ -5,6 +5,7 @@
 - (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept, and cannot be deleted until the split is done.
 - Reserving, cancelling and skipping now show a notice when done.
 - Rules can now skip episodes already recorded without problems on the same channel. A notice is shown when one is skipped.
+- Fixed the series title and subtitle often being left out of the file name when a recording starts.
 
 ## Series
 
@@ -14,7 +15,7 @@
 - Fixed titles starting with marks such as 🅊 not being recognised.
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
 - Recordings whose file is missing are now marked in the series.
-- Duplicate recordings can now be selected and deleted together.
+- Recordings of a series can now be selected and deleted together, including those whose file is gone.
 
 ## Library and Import
 
