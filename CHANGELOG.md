@@ -3,35 +3,29 @@
 ## Recording
 
 - (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept, and cannot be deleted until the split is done.
-- Reserving, cancelling and skipping now show a notice when done.
 - Rules can now skip episodes already recorded without problems on the same channel. A notice is shown when one is skipped.
+- Reserving, cancelling and skipping now show a notice when done.
 - Fixed the series title and subtitle often being left out of the file name when a recording starts.
+- Removed the old drop detection that checked packets while recording (`dropDetectionMode` "ts" and "both"). These now use Mirakurun's drop counts; choose another method in the settings if needed.
 
 ## Series
 
+- The files of a series can now be tidied up from its page: delete selected recordings together, or gather the recordings and MP4s into one folder, also on another disk (BETA). Recordings whose file is missing are marked, and can be deleted the same way.
 - Later seasons are now found when the broadcast uses only the name of the series, or a title such as "Season 3" that the dictionary does not have.
 - Episodes are also found by their subtitle when the broadcast gives no episode number.
 - Recordings in the unconfirmed list now have the same context menu as elsewhere.
 - Fixed titles starting with marks such as 🅊 not being recognised.
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
-- Recordings whose file is missing are now marked in the series.
-- Recordings of a series can now be selected and deleted together, including those whose file is gone.
-- (BETA) The recordings and MP4s of a series can now be gathered into one folder, also on another disk.
 
 ## Library and Import
 
 - Importing files from all recording folders now first updates the location of recordings that were moved, and marks those that cannot be found as missing.
-- A finished import no longer stays in the task list. The files it left out can be opened from the finished tasks or when starting an import.
 - Files split from one broadcast are now imported as separate recordings.
-- The ledger cleanup now continues when a recording folder cannot be read, and leaves its recordings unchanged.
+- A finished import no longer stays in the task list. The files it left out can be opened from the finished tasks or when starting an import.
 - Recordings on a disconnected disk are now shown as missing until it is connected again.
+- The ledger cleanup now continues when a recording folder cannot be read, and leaves its recordings unchanged.
 - (BETA) Reworked how thumbnails are provided to Gerbera. If you already use this, set up Gerbera again as described in the help.
-
-## Operator
-
-- Fixed the Operator keeping old copies of the recording ledgers in memory after maintenance, and reduced its memory use overall.
-- Fixed deleted recordings staying in the task list as waiting for a retry.
-- Removed the old drop detection that checked packets while recording (`dropDetectionMode` "ts" and "both"). These now use Mirakurun's drop counts; choose another method in the settings if needed.
+- Fixed the thumbnails of MP4s being made again after the files were renamed.
 
 ## Web UI
 
@@ -39,9 +33,20 @@
 - A rule that matches 100 or more programs, or every program in the guide, now shows a warning and asks before it is saved.
 - "Delete" now says whether it deletes the recording file or only removes the entry from the ledger.
 - Skipping and cancelling a reservation moved to the end of the menu and the details.
+- Added a help page about using Chinachu offline.
 - Fixed notices appearing behind an open dialog.
 - Fixed the guide showing old programs when it was updated while another screen was open.
+- Fixed deleted recordings staying in the task list as waiting for a retry.
+
+## Performance
+
+- The Operator uses less memory, and no longer keeps old copies of the recording ledgers after maintenance.
 - Fixed the Web UI keeping old copies of the ledgers in memory during long playback and downloads, and after checking file names to rename.
+
+## API
+
+- Added `GET`/`POST recorded-deletion.json` to delete the files of many recordings at once.
+- `DELETE recorded/:id` and `recorded/:id/file` now return 409 while the recording is being split. `DELETE recorded/:id` no longer fails when the recording has no history.
 
 # Chinachu 0.10.7-thorn.56
 
