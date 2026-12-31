@@ -13,7 +13,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { createRequire } = require('node:module');
 const { TsCrc32 } = createRequire(require.resolve('mirakurun'))('@chinachu/aribts');
-const { extractTs, registerTsBatch, reflectTsBatch } = require('../lib/recorded-ts-import');
+const { extractTs, registerTsBatch, reflectTsBatch, reviewTsFolder } = require('../lib/recorded-ts-import');
 
 // Folder import registers through the batch API and adds MATCH rows afterwards.
 async function registerOne(root, receipt) {
@@ -552,6 +552,37 @@ test('batch registers each file once after rechecking it', async t => {
       assert.equal(retry.results[0].status, ledger === 'recorded' ? 'skipped' : 'held');
     }
   }
+});
+
+test('files of one broadcast at different times are separate recordings, also when added later; copies are not', async t => {
+  const f = fixture(t);
+  fs.rmSync(f.input);
+  const put = async (name, offset) => {
+    const filename = path.join(path.dirname(f.input), name + '.ts');
+    fs.writeFileSync(filename, testTransport({ clockOffset: offset }));
+    return extractTs(f.root, filename);
+  };
+  const add = async receipts => {
+    const decisions = await reviewTsFolder(f.root, receipts);
+    const ready = receipts.flatMap((receipt, index) => decisions[index].status !== 'ready' ? [] :
+      [{ ...receipt, ...(decisions[index].program ? { program: decisions[index].program } : {}) }]);
+    for (const receipt of ready) assert.equal((await registerWithMatch(f.root, receipt)).status, 'registered');
+    return decisions.map(decision => decision.reason || decision.status);
+  };
+  const clash = 'フォルダ内の候補が番組キーまたはファイル実体で競合しています。';
+  const known = '同じ番組の別の録画ファイルが登録されています。';
+  assert.deepEqual(await add([await put('架空の旅 #01「朝」 CS1[2024-02-02 0900]', 0), await put('架空の旅 #02 CS1[2024-02-02 0905]', 300),
+    await put('架空の旅 #03「夜」 CS1[2024-02-02 0910]', 600), await put('コピー #03', 600)]), ['ready', 'ready', clash, clash]);
+  // Added on another day, one of them a copy of a registered part.
+  assert.deepEqual(await add([await put('後から #03「夜」', 600), await put('架空の旅 EX CS1[2024-02-02 0915]', 900),
+    await put('コピー #01', 0)]), ['ready', 'ready', known]);
+  // One alone is still compared with what is registered.
+  assert.deepEqual(await add([await put('架空の旅 #13', 1200)]), ['ready']);
+
+  const rows = f.read('recorded');
+  assert.deepEqual(rows.map(row => [row.fullTitle, row.episode, row.start - start]), [['Fixture series #01「朝」', 1, 0],
+    ['Fixture series #02', 2, 300000], ['Fixture series #03「夜」', 3, 600000], ['架空の旅 EX', null, 900000], ['Fixture series #13', 13, 1200000]]);
+  assert.equal(new Set(f.read('match').map(row => row.key)).size, 5);
 });
 
 test('isolates imported rows from rule, outcome, bitrate and CSV statistics', async t => {
