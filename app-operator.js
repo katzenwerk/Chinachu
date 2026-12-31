@@ -112,7 +112,7 @@ const config = require(CONFIG_FILE);
 // settings
 const schedulerIntervalTime = 1000 * 60 * 10;// 最長10分毎
 const prepTime = getHandoffPrepMillis();// 録画開始前の準備猶予・末尾短縮の共通上限（ms）
-const recordingExpireGraceTime = 1000 * 60 * 5;// 終了後5分で録画中固着を掃除
+const recordingExpireGraceTime = 1000 * 60 * 5;// 終了後、データが5分届かなければ録画中固着として掃除
 const recordingPriority = config.recordingPriority || 2;
 const storageThresholds = storageLow.resolveStorageThresholds(config);
 const storageLowSpaceThresholdMB = storageThresholds.cleanupThresholdMB;
@@ -3834,7 +3834,9 @@ function finishRecordingForEndLack(currentProgram, nextProgram) {
 	return false;
 }
 
-// 録画中のまま固着した番組を掃除する
+// 録画中のまま固着した番組を掃除する。
+// 延長や放送時間未定では台帳の終了時刻が古いまま放送が続くので、データが届いている間は切らない。
+// 番組の終わりはMirakurunが判断してstreamを閉じる。
 function recordingStaleChecker() {
 	for (let i = recording.length - 1; i >= 0; i--) {
 		const program = recording[i];
@@ -3843,7 +3845,7 @@ function recordingStaleChecker() {
 			continue;
 		}
 
-		if (clock <= program.end + recordingExpireGraceTime) {
+		if (clock <= Math.max(program.end, program._operatorLastDataAt || 0) + recordingExpireGraceTime) {
 			continue;
 		}
 
@@ -4209,8 +4211,12 @@ function doRecord(program, stream) {
 		configurable: true,
 		value: finalize
 	});
+	Object.defineProperty(program, '_operatorLastDataAt', {
+		enumerable: false, configurable: true, writable: true, value: Date.now()
+	});
 
 	stream.pipe(recFile);
+	stream.on('data', () => { program._operatorLastDataAt = Date.now(); });
 	recFile.once('open', () => externalNotifier.notify('start', program, '録画出力を開始しました。'));
 	Object.defineProperty(program, '_operatorTunerInfoPromise', {
 		enumerable: false, configurable: true,
