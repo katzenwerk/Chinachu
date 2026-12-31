@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const test = require('node:test');
 const table = require('../lib/dlna-table');
 
@@ -16,22 +17,22 @@ test('the DLNA table names the work, episode and thumbnail of each video, and fo
 	const file = (kind, id) => ({ kind, [kind === 'ts' ? 'recordedId' : 'id']: id, start, channelName: '架空局' });
 	const episode = (number, subtitle, files) => [number, { number, subtitle, confirmed: true, label: '第' + number + '話', files }];
 	const works = new Map([
-		['w', { id: 'w', title: '架空の\t旅', episodes: new Map([episode(1, '出発', [file('ts', 'a'), file('ts', 'both')]), episode(2, '峠', [file('ts', 'both'), file('mp4', 'm')])]) }],
+		['w', { id: 'w', title: '架空の\t旅', lastEpisode: 2, episodes: new Map([episode(1, '出発', [file('ts', 'a'), file('ts', 'both')]), episode(2, '峠', [file('ts', 'both'), file('mp4', 'm')])]) }],
 		['none', { id: 'none', title: '未分類', episodes: new Map([episode(null, null, [file('mp4', 'x')])]) }]
 	]);
 	const rows = table.placements(works, 'none');
 	assert.equal(rows.length, 3);
 	const recorded = [
-		{ id: 'a', recorded: './rec/a.ts', end: now - 1000 }, { id: 'both', recorded: '/rec/一挙.ts', end: now - 1000 },
+		{ id: 'a', recorded: './rec/a.ts', end: now - 1000, savedTsAnalysis: { result: { ccErrorEvents: 12 } } }, { id: 'both', recorded: '/rec/一挙.ts', end: now - 1000 },
 		{ id: 'c', recorded: '/other/a.ts', end: 0 }, { id: 'gone', recorded: '/rec/gone.ts', deleted: true }];
 	const library = [{ id: 'm', path: '/mp4/m.mp4' }];
-	const { text, waiting } = table.build(root, { recorded, library, rows, now });
+	const { text, waiting } = table.build(root, { recorded, library, rows, now, hasIssues: row => row.id === 'a' });
 	const lines = text.trimEnd().split('\n').map(line => line.split('\t'));
 	const key = '00001-' + String(start).padStart(14, '0');
-	assert.deepEqual(lines[0], [path.join(root, 'rec/a.ts'), '', 'a', '1', '架空の 旅', key, '#01 出発 (01/02 架空局)']);
-	assert.deepEqual(lines[1], ['/rec/一挙.ts', '一挙.ts', 'both', '0', '架空の 旅', key, '#01-02 (01/02 架空局)']);
+	assert.deepEqual(lines[0], [path.join(root, 'rec/a.ts'), '', 'a', '1', '架空の 旅', key, '#01「出発」[DROP 12] 架空局 2026/01/02']);
+	assert.deepEqual(lines[1], ['/rec/一挙.ts', '一挙.ts', 'both', '0', '架空の 旅', key, '#01-02[終] 架空局 2026/01/02']);
 	assert.deepEqual(lines[2], ['/other/a.ts', '', 'c', '0']);
-	assert.deepEqual([lines[3][0], lines[3][3], lines[3][6]], ['/mp4/m.mp4', '0', '#02 峠 (01/02 架空局)']);
+	assert.deepEqual([lines[3][0], lines[3][3], lines[3][6]], ['/mp4/m.mp4', '0', '#02「峠」[終] 架空局 2026/01/02']);
 	assert.equal(lines.length, 4);
 	assert.equal(waiting, true);
 
@@ -61,6 +62,15 @@ test('the settings for Gerbera follow the recording destinations, and old thumbn
 	const read = name => fs.readFileSync(path.join(root, 'data/gerbera', name), 'utf8');
 	const roots = JSON.parse(/CHINACHU_ROOTS = (.*);/u.exec(read('js/chinachu.js'))[1]);
 	assert.deepEqual(roots, [['/hdd & 2/in/', '内側'], ['/hdd & 2/', '予備 "2"'], ['/rec/', 'Default']]);
+	// A folder added to config.xml by hand is shown under its own name, and marks a PS3 cannot show are replaced.
+	const shown = [];
+	const context = vm.createContext({ OBJECT_TYPE_CONTAINER: 1, UPNP_CLASS_CONTAINER: '', M_COMPOSER: '',
+		addContainerTree: list => list.map(item => item.title).join('/'), addCdsObject: (obj, tree) => shown.push(tree + '/' + obj.title) });
+	vm.runInContext(read('js/chinachu.js'), context);
+	const add = (location, top) => context.importChinachu({ location, res: {}, metaData: {} }, null, top);
+	add('/hdd & 2/in/旅.ts', '/hdd & 2');
+	add('/other/動画/旅🈟/架空ㇼ🈑♥.ts', '/other/動画/');
+	assert.deepEqual(shown.filter(name => !name.includes('[トランスコード]')), ['フォルダ/内側/[TS] 旅.ts', 'フォルダ/動画/旅[新]/[TS] 架空リ[字]♥.ts']);
 	const config = read('config.xml');
 	assert.deepEqual([...config.matchAll(/<directory location="([^"]*)"/gu)].map(match => match[1]), ['/rec', '/hdd &amp; 2']);
 	assert.ok(config.includes(root + '/data/dlna-table.tsv') && !/__[A-Z]+__/u.test(config));

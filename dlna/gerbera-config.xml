@@ -4,7 +4,7 @@
 <config version="2" xmlns="http://gerbera.io/config/2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://gerbera.io/config/2 http://gerbera.io/config/2.xsd">
   <server>
     <ui enabled="yes" />
-    <name>Chinachu</name>
+    <name>__NAME__ (Chinachu)</name>
     <udn>uuid:__UDN__</udn>
     <home>/var/lib/gerbera/</home>
     <webroot>/usr/share/gerbera/web</webroot>

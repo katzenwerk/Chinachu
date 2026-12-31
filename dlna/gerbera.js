@@ -1,13 +1,25 @@
 // Gerbera の一覧用スクリプト。Chinachu が data/gerbera に書き出す（ここを直しても、WUI の起動で元に戻る）。
-//   フォルダ：録画先の名前 → フォルダ → 動画
+//   フォルダ：録画先の名前 → フォルダ → 動画（config.xml に足した別のフォルダは、そのフォルダの名前）
 //   シリーズ：作品名 → 動画（data/dlna-table.tsv にある作品名・話数）
 // 動画のあるところには、変換して再生する [トランスコード] も出す。
 
 // 録画先：パスの先頭と、一覧に出す名前。長いパスを先に見る
 const CHINACHU_ROOTS = __CHINACHU_ROOTS__;
+// PS3 などで出ない文字と、代わりに出す文字（🈑 → [字]、ㇼ → リ）
+const CHINACHU_MARKS = __CHINACHU_MARKS__;
+function cShown(text) {
+  var out = '';
+  for (var i = 0; i < text.length; i++) {
+    const start = i;
+    var code = text.charCodeAt(i);
+    if (code >= 0xD800 && code < 0xDC00) code = 0x10000 + (code - 0xD800) * 0x400 + (text.charCodeAt(++i) - 0xDC00);
+    out += CHINACHU_MARKS[code] || text.substring(start, i + 1);
+  }
+  return out.replace(/フ\u309A/g, 'プ');
+}
 function cMeta(obj, key) { const v = obj.metaData[key]; return v && v[0] ? String(v[0]) : ''; }
 function cBox(title, sortKey) {
-  const b = { title: title, objectType: OBJECT_TYPE_CONTAINER, searchable: true, upnpclass: UPNP_CLASS_CONTAINER, metaData: {} };
+  const b = { title: cShown(title), objectType: OBJECT_TYPE_CONTAINER, searchable: true, upnpclass: UPNP_CLASS_CONTAINER, metaData: {} };
   if (sortKey) b.sortKey = sortKey;
   return b;
 }
@@ -39,15 +51,20 @@ function importMetadata(meta, cont, rootPath, autoscanId, containerType) {
   return [meta.id];
 }
 function importChinachu(obj, cont, rootPath, autoscanId, containerType) {
-  const root = CHINACHU_ROOTS.filter(function (r) { return obj.location.indexOf(r[0]) === 0; })[0];
-  if (!root) return [];
+  var root = CHINACHU_ROOTS.filter(function (r) { return obj.location.indexOf(r[0]) === 0; })[0];
+  if (!root) {
+    // 録画先でないフォルダ。config.xml に足した場所の名前で出す
+    const top = String(rootPath).replace(/\/+$/, '');
+    if (obj.location.indexOf(top + '/') !== 0) return [];
+    root = [top + '/', top.substring(top.lastIndexOf('/') + 1)];
+  }
   // 録画中のファイル。録画が終わって名前が変わると、次の見直しで出る
   if (/\/【録画中】[^/]*$/.test(obj.location)) return [];
   const result = [], mime = obj.mimetype, kind = cKind(obj);
   obj.upnpclass = 'object.item.videoItem';
   // 選ぶ前に種類が分かるよう、題名の先頭に印を付ける（並び順には入れない）
   function put(path, title, key) {
-    obj.title = '[' + kind + '] ' + title; obj.sortKey = key;
+    obj.title = '[' + kind + '] ' + cShown(title); obj.sortKey = key;
     obj.mimetype = mime; result.push(addCdsObject(obj, addContainerTree(path), rootPath));
     obj.mimetype = 'video/x-chinachu-transcode';
     result.push(addCdsObject(obj, addContainerTree(path.concat([cBox('[トランスコード]', '!')])), rootPath));
