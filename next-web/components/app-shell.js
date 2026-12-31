@@ -1251,7 +1251,7 @@ export function createAppShell(root) {
         const program = document.createElement('strong');
         program.textContent = title;
         const state = document.createElement('span');
-        state.textContent = phase === 'deleting' ? '削除実行中' : phase === 'lock-waiting' ? 'ロック待機中' : '要求送信中';
+        state.textContent = phase === 'deleting' ? '削除実行中' : phase === 'lock-waiting' ? 'ロック待機中' : phase === 'queued' ? '順番待ち' : '要求送信中';
         row.append(program, state);
         return row;
       }));

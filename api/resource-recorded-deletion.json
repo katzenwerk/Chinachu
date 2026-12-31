@@ -1,0 +1,3 @@
+{
+  "/": { "script": "recorded-deletion", "methods": ["get", "post"], "types": ["json"] }
+}

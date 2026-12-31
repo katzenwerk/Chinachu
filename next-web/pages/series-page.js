@@ -1059,6 +1059,7 @@ function renderSeriesDetail(host, series, tab, context) {
   const duplicateSelection = new Set();
   let deletingDuplicates = false;
   let duplicateFailures = 0;
+  const removedDuplicates = new Set();
   const duplicateBar = document.createElement('div');
   duplicateBar.className = 'series-duplicate-bar';
   const duplicateStatus = document.createElement('span');
@@ -1076,7 +1077,7 @@ function renderSeriesDetail(host, series, tab, context) {
   function selectedDuplicates() {
     const found = new Map();
     for (const episode of currentSeries.episodes) for (const event of episode.events || []) for (const recording of event.recordings || []) {
-      if (!duplicateSelection.has(recording.recordedId) || !recording.current || recording.deleted || fileAway(recording)) continue;
+      if (!duplicateSelection.has(recording.recordedId) || !recording.current || recording.deleted || fileAway(recording) || removedDuplicates.has(recording.recordedId)) continue;
       const known = found.get(recording.recordedId);
       if (known) known.episodes.push(episode.number);
       else found.set(recording.recordedId, { event, recording, episodes: [episode.number] });
@@ -1086,7 +1087,12 @@ function renderSeriesDetail(host, series, tab, context) {
   function updateDuplicateBar() {
     const selected = selectedDuplicates();
     duplicateBar.hidden = !eventContext.duplicatesOnly || !selected.length && !deletingDuplicates;
-    for (const check of grid.querySelectorAll('[data-duplicate-recording]')) check.checked = duplicateSelection.has(check.dataset.duplicateRecording);
+    for (const check of grid.querySelectorAll('[data-duplicate-recording]')) {
+      const id = check.dataset.duplicateRecording;
+      check.checked = duplicateSelection.has(id);
+      if (removedDuplicates.has(id)) check.disabled = true;
+      check.closest('.series-duplicate-row').classList.toggle('is-removed', removedDuplicates.has(id));
+    }
     clearDuplicates.disabled = deleteDuplicates.disabled = deletingDuplicates;
     if (deletingDuplicates) return;
     const size = selected.reduce((total, { recording }) => total + recordingSize(recording), 0);
@@ -1101,8 +1107,9 @@ function renderSeriesDetail(host, series, tab, context) {
     deletingDuplicates = true;
     duplicateFailures = 0;
     try {
-      const removed = await deleteRecordings(currentSeries, targets, count => {
-        duplicateStatus.textContent = `削除しています… ${count} / ${targets.length}件`;
+      const removed = await deleteRecordings(currentSeries, targets, job => {
+        job.removed.forEach(id => removedDuplicates.add(id));
+        duplicateStatus.textContent = `削除しています… ${job.removed.length + job.failed.length} / ${job.total}件`;
         updateDuplicateBar();
       });
       // Those that failed stay selected.

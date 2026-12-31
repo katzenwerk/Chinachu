@@ -118,6 +118,7 @@
 .series-duplicate-row { display: grid; grid-template-columns: 50px minmax(0,1fr); gap: 8px; align-items: center; min-width: 0; padding: 3px 0; font-size: 12px; }
 .series-duplicate-row > label { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; cursor: pointer; }
 .series-duplicate-row > label > input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; }
+.series-duplicate-row.is-removed { opacity: .45; text-decoration: line-through; }
 .series-duplicate-bar { position: sticky; bottom: 12px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); font-size: 13px; }
 .series-duplicate-bar[hidden] { display: none; }
 .series-duplicate-bar > span { flex: 1 1 auto; }

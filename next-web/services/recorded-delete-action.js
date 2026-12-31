@@ -1,9 +1,11 @@
 import { deleteRecordedProgram } from './program-detail-client.js';
 import { invalidateResources } from './api-client.js';
+import { refreshStorageCapacity } from './storage-store.js';
 import { loadSeriesProjection } from './series-client.js';
 import { episodeRanges, episodesLostWith, episodesLostWithAll } from './series-multi-episode.js';
 
 const DELETE_NOTE = '録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。';
+const BATCH_URL = '/api/recorded-deletion.json';
 const deleting = new Map();
 const listeners = new Set();
 const resultListeners = new Set();
@@ -116,7 +118,7 @@ async function requestLedger(url, method = 'GET', body = undefined) {
   const response = await fetch(url, { method, body: body && JSON.stringify(body),
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, cache: 'no-store', credentials: 'same-origin' });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error?.message || `台帳から削除できませんでした (HTTP ${response.status})`);
+  if (!response.ok || !result) throw new Error(result?.error?.message || result?.message || `台帳から削除できませんでした (HTTP ${response.status})`);
   return result;
 }
 
@@ -158,8 +160,9 @@ export function deleteRecordedFromContext({ key = null, recordedId, title }, { s
   return runDeletion({ recordedId, title, eventKey: key, signal });
 }
 
-// Several recordings of one series after a single confirmation, one after another.
-// targets: [{ recordedId, title, label }]. onProgress(done) runs before each one.
+// Several recordings of one series after a single confirmation. The server deletes them as one job, and
+// the series and the storage are updated once at its end (lib/recorded-batch-delete.js).
+// targets: [{ recordedId, title, label }]. onProgress(job) gets { total, removed, failed }.
 // Resolves to the ids whose file is gone, or null when declined.
 export async function deleteRecordings(series, targets, onProgress = () => {}) {
   const lost = episodesLostWithAll(series, new Set(targets.map(target => target.recordedId)));
@@ -167,13 +170,44 @@ export async function deleteRecordings(series, targets, onProgress = () => {}) {
   if (targets.length > lines.length) lines.push(`・ほか ${targets.length - lines.length}件`);
   if (!window.confirm(`${series.title}\n選択した録画 ${targets.length}件\n\n${lines.join('\n')}\n\n${
     lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}`)) return null;
-  const removed = new Set();
-  for (const [index, { recordedId, title }] of targets.entries()) {
-    onProgress(index);
-    const result = await runDeletion({ recordedId, title, confirmed: true });
-    if (result === true || result?.fileDeleted === true) removed.add(recordedId);
+  const operations = targets.map(target => ({ recordedId: target.recordedId, title: target.title, phase: 'queued', token: null }));
+  operations.forEach(operation => deleting.set(operation.recordedId, operation));
+  notifyPending();
+  let job = null;
+  try {
+    job = (await requestLedger(BATCH_URL, 'POST', { ids: targets.map(target => target.recordedId) })).job;
+    for (let misses = 0; job.status === 'running';) {
+      onProgress(job);
+      const settled = new Set([...job.removed, ...job.failed.map(item => item.id)]);
+      operations.forEach(operation => {
+        if (settled.has(operation.recordedId)) deleting.delete(operation.recordedId);
+      });
+      const current = operations.find(operation => !settled.has(operation.recordedId));
+      if (current) current.phase = 'deleting';
+      notifyPending();
+      await new Promise(resolve => window.setTimeout(resolve, 1000));
+      const next = await requestLedger(BATCH_URL).then(result => result.job, () => undefined);
+      if (next === undefined && ++misses < 10) continue;
+      if (next?.id !== job.id) throw new Error('削除結果を受信できませんでした。録画一覧で結果を確認してください。');
+      misses = 0;
+      job = next;
+    }
+    onProgress(job);
+    const failed = job.failed.length ? ` ${job.failed.length}件は削除できませんでした。${[...new Set(job.failed.map(item => item.message))].join(' ')}` : '';
+    notifyResult({ recordedId: null, title: series.title }, `録画ファイルを${job.removed.length}件削除しました。${failed}${job.error || ''}`,
+      failed || job.error ? 'warning' : 'activity');
+  } catch (error) {
+    notifyResult({ recordedId: null, title: series.title }, String(error?.message || error), 'error');
+  } finally {
+    operations.forEach(operation => { if (deleting.get(operation.recordedId) === operation) deleting.delete(operation.recordedId); });
+    notifyPending();
   }
-  return removed;
+  if (job?.removed.length) {
+    invalidateResources(['recorded', 'storage']);
+    void (async () => { for (const id of job.storageIds) await refreshStorageCapacity(id); })()
+      .catch(error => notifyResult({ recordedId: null, title: series.title }, `削除後の容量表示を更新できませんでした。 ${error.message}`, 'warning'));
+  }
+  return new Set(job?.removed);
 }
 
 export function deleteRecordingFromDetail({ recordedId, title, eventKey, signal, confirmed = false }) {

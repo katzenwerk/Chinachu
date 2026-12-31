@@ -459,6 +459,12 @@ async function isRecordingSplitting(id) {
 	}
 }
 
+const recordedBatchDeletion = require('./lib/recorded-batch-delete').createBatchDeletion({
+	root: __dirname, getConfig: () => config, isSplitting: isRecordingSplitting, log: util.log,
+	onRemoved: id => storageRefreshIpc.request({ socketPath: RECORDED_THUMBNAIL_SOCKET, timeoutMs: 5000 }, { id, action: 'cancel' })
+		.catch(error => util.log('WARNING: thumbnail cancellation after deletion: #' + id + ' ' + error.message)),
+	onFinished: () => releaseLedgers()
+});
 const ledgerCleanerJobs = ledgerCleanerJobsModule.createLedgerCleanerJobs({ rootDir: __dirname, rename: () => recordedFolderJobs.renameAll() });
 const recordedFolderJobs = require('./lib/recorded-folder-service').createService({
 	root: __dirname,
@@ -1393,6 +1399,7 @@ function httpServerMain(req, res, query) {
 				recordedMaintenanceFiles: recordedMaintenanceFiles,
 				noteMissingRecording: noteMissingRecording,
 				isRecordingSplitting: isRecordingSplitting,
+				recordedBatchDeletion: recordedBatchDeletion,
 				scheduleResponse: getScheduleResponse,
 				sendJsonArray: sendJsonArray,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
@@ -1709,40 +1716,52 @@ chinachu.jsonWatcher(
 	{ create: [], now: true }
 );
 
-// ファイル更新監視: ./data/recorded.json
-chinachu.jsonWatcher(
-	RECORDED_DATA_FILE,
-	function _onUpdated(err, data, mes) {
-		if (err) {
-			console.error(err);
-			return;
-		}
+// A batch deletion saves the ledgers several times: they are read once, after it (isCurrent skips a read).
+const heldLedgers = new Set();
+const holdLedger = name => () => {
+	if (!recordedBatchDeletion.holding()) { heldLedgers.delete(name); return false; }
+	heldLedgers.add(name);
+	return true;
+};
+// The last save is normally read by its watcher; this covers one that was skipped just before the end.
+function releaseLedgers() {
+	setTimeout(async () => {
+		if (recordedBatchDeletion.holding()) return;
+		try {
+			if (heldLedgers.delete('recorded')) onRecordedUpdated(null, JSON.parse(await fs.promises.readFile(RECORDED_DATA_FILE, 'utf8')), 'READ: recorded.json after a batch deletion.');
+			if (heldLedgers.delete('match')) onMatchUpdated(null, matchCache.getItems(), 'READ: match.json after a batch deletion.');
+		} catch (error) { util.log('WARNING: ledgers after a batch deletion: ' + error.message); }
+	}, 1500);
+}
 
-		if (ledgerPlacements.read(RECORDED_DATA_FILE, data)) seriesService.invalidate({ retain: true });
-		recorded = data;
-		ios.emit('notify-recorded');
-		util.log(mes);
-	},
-	{ create: [], now: true }
-);
+// ファイル更新監視: ./data/recorded.json
+function onRecordedUpdated(err, data, mes) {
+	if (err) {
+		console.error(err);
+		return;
+	}
+
+	if (ledgerPlacements.read(RECORDED_DATA_FILE, data)) seriesService.invalidate({ retain: true });
+	recorded = data;
+	ios.emit('notify-recorded');
+	util.log(mes);
+}
+chinachu.jsonWatcher(RECORDED_DATA_FILE, onRecordedUpdated, { create: [], now: true, isCurrent: holdLedger('recorded') });
 
 // ファイル更新監視: ./data/match.json
 // recorded.json の通知より後に確定する録画結果一覧を、書き込み完了後に更新する。
-chinachu.jsonWatcher(
-	MATCH_DATA_FILE,
-	function _onUpdated(err, data, mes) {
-		if (err) {
-			console.error(err);
-			return;
-		}
+function onMatchUpdated(err, data, mes) {
+	if (err) {
+		console.error(err);
+		return;
+	}
 
-		if (ledgerPlacements.read(MATCH_DATA_FILE, data)) seriesService.invalidate({ retain: true });
-		ios.emit('notify-match');
-		util.log(mes);
-	},
-	// The copy the pages use, instead of reading the file once more.
-	{ create: [], now: false, load: matchCache.getItems }
-);
+	if (ledgerPlacements.read(MATCH_DATA_FILE, data)) seriesService.invalidate({ retain: true });
+	ios.emit('notify-match');
+	util.log(mes);
+}
+// The copy the pages use, instead of reading the file once more.
+chinachu.jsonWatcher(MATCH_DATA_FILE, onMatchUpdated, { create: [], now: false, load: matchCache.getItems, isCurrent: holdLedger('match') });
 
 // プロセス監視: PM2の管理先やPIDファイルの配置に依存しない。
 function isOperatorPid(pid) {
