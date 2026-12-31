@@ -17,6 +17,10 @@
 - Places with drops found by the TS analysis are now marked in red on the seek bar.
 - Fixed playback not starting again after watching a transcoded video to the end.
 
+## Documentation
+
+- Added an API reference for using Chinachu from other apps and scripts. It can be opened from the help.
+
 # Chinachu 0.10.7-thorn.57
 
 ## Recording
