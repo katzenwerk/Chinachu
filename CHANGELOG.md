@@ -4,6 +4,7 @@
 
 - (BETA) A recording of several episodes can now be split into one file per episode from maintenance, on a PC. The original is kept, and cannot be deleted until the split is done.
 - Reserving, cancelling and skipping now show a notice when done.
+- Rules can now skip episodes already recorded without problems on the same channel. A notice is shown when one is skipped.
 
 ## Series
 
@@ -12,11 +13,16 @@
 - Recordings in the unconfirmed list now have the same context menu as elsewhere.
 - Fixed titles starting with marks such as 🅊 not being recognised.
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
+- Recordings whose file is missing are now marked in the series.
+- Duplicate recordings can now be selected and deleted together.
 
 ## Library and Import
 
 - Importing files from all recording folders now first updates the location of recordings that were moved, and marks those that cannot be found as missing.
 - A finished import no longer stays in the task list. The files it left out can be opened from the finished tasks or when starting an import.
+- Files split from one broadcast are now imported as separate recordings.
+- The ledger cleanup now continues when a recording folder cannot be read, and leaves its recordings unchanged.
+- Recordings on a disconnected disk are now shown as missing until it is connected again.
 - (BETA) Reworked how thumbnails are provided to Gerbera. If you already use this, set up Gerbera again as described in the help.
 
 ## Operator
