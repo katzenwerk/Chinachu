@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { plan } = require('../lib/recorded-gather');
 const maintenance = require('../lib/recorded-folder-maintenance');
+const { thumbnailKey } = require('../lib/library-mp4-import');
 
 test('gathers recordings and MP4s, also on another disk, and a stopped copy leaves the file where it was', async t => {
 	const base = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-gather-'));
@@ -34,7 +35,11 @@ test('gathers recordings and MP4s, also on another disk, and a stopped copy leav
 	write('data/recorded.json', recorded);
 	write('data/match.json', []);
 	write('data/recording.json', []);
-	write('data/library-mp4.json', [{ id: 'mp4', path: mp4.path, fingerprint: mp4 }]);
+	const library = [{ id: 'mp4', path: mp4.path, fingerprint: mp4 }];
+	write('data/library-mp4.json', library);
+	const thumbnails = path.join(root, 'data', 'library-thumbnails');
+	fs.mkdirSync(thumbnails);
+	fs.writeFileSync(path.join(thumbnails, thumbnailKey(library[0]) + '.jpg'), 'jpg');
 	const input = { series: { tid: null, title: 'Work', episodes: recorded.map(({ id }) => ({ events: [{ recordings: [{ recordedId: id, current: true }] }] })) },
 		mp4Entries: [{ id: 'mp4' }], getSeriesIndex: () => new Map(), storageStateFile: path.join(root, 'none'),
 		// The last matching rule decides, as for a reservation.
@@ -56,5 +61,7 @@ test('gathers recordings and MP4s, also on another disk, and a stopped copy leav
 		const { dev, ino, size, mtimeMs } = fs.statSync(filename);
 		assert.deepEqual(fingerprint, { path: filename, dev, ino, size, mtimeMs });
 	}
+	// The thumbnail of an MP4 is named after its path and follows it.
+	assert.deepEqual(fs.readdirSync(thumbnails), [thumbnailKey(read('library-mp4.json')[0]) + '.jpg']);
 	assert.equal(maintenance.pendingId(root), null);
 });

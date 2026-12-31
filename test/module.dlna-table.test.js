@@ -41,12 +41,8 @@ test('the DLNA table names the work, episode and thumbnail of each video, and fo
 	assert.equal(table.willRename(root, '/rec/一挙.ts', '/rec/架空の旅 #1-2.ts'), true);
 	assert.deepEqual(fs.readFileSync(table.tableFile(root), 'utf8').trimEnd().split('\n').at(-1).split('\t'),
 		['/rec/架空の旅 #1-2.ts', '', ...lines[1].slice(2)]);
-	// The thumbnail of an MP4 is named after its path and moves with it.
-	const thumbnail = name => path.join(root, 'data/library-thumbnails', name + '.jpg');
-	fs.mkdirSync(path.dirname(thumbnail('x')));
-	fs.writeFileSync(thumbnail(lines[3][2]), 'jpg');
 	assert.equal(table.willRename(root, '/mp4/m.mp4', '/mp4/n.mp4', 'new'), true);
-	assert.deepEqual([fs.existsSync(thumbnail(lines[3][2])), fs.existsSync(thumbnail('new'))], [false, true]);
+	assert.equal(fs.readFileSync(table.tableFile(root), 'utf8').trimEnd().split('\n').at(-1).split('\t')[2], 'new');
 	assert.equal(table.willRename(root, '/rec/unknown.ts', '/rec/x.ts'), false);
 });
 
