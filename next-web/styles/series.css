@@ -115,7 +115,12 @@
 .series-episode-absence { font-size: 11px; }
 .series-event-rows { display: flex; flex-direction: column; gap: 0; min-width: 0; margin-top: 2px; }
 .series-event-row { display: grid; grid-template-columns: 48px minmax(0,1fr); gap: 4px; align-items: center; min-width: 0; }
-.series-duplicate-row { display: grid; grid-template-columns: 50px minmax(0,1fr) auto; gap: 8px; align-items: center; min-width: 0; padding: 3px 0; font-size: 12px; }
+.series-duplicate-row { display: grid; grid-template-columns: 50px minmax(0,1fr); gap: 8px; align-items: center; min-width: 0; padding: 3px 0; font-size: 12px; }
+.series-duplicate-row > label { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; cursor: pointer; }
+.series-duplicate-row > label > input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; }
+.series-duplicate-bar { position: sticky; bottom: 12px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); font-size: 13px; }
+.series-duplicate-bar[hidden] { display: none; }
+.series-duplicate-bar > span { flex: 1 1 auto; }
 .series-duplicate-note { display: block; color: var(--text); font-size: 11px; }
 .series-no-duplicates { grid-column: 1 / -1; margin: 0; color: var(--muted); }
 .series-multi-only { color: var(--warning); font-size: 10px; white-space: nowrap; }
@@ -129,6 +134,7 @@
 .series-recording-logo .channel-logo.is-thumbnail .channel-logo-image { max-width: min(100%,50px); }
 .series-event-logo-entry.is-selected :is(.channel-logo-image,.channel-logo-fallback):not([hidden]) { border-radius: 5px; outline: 2px solid var(--focus); }
 .series-recording-logo.is-deleted { opacity: .48; filter: grayscale(.75); }
+.series-recording-logo.is-missing .channel-logo { opacity: .48; filter: grayscale(.75); }
 .series-recording-logo.is-skipped { opacity: .55; filter: grayscale(1); outline: 1px dashed var(--muted); outline-offset: 1px; }
 .series-recording-logo:focus-visible { border-radius: 5px; outline: 2px solid var(--focus); outline-offset: 2px; }
 .series-recording-warning { position: absolute; top: -7px; right: -3px; z-index: 2; color: var(--warning); pointer-events: none; }

@@ -53,6 +53,14 @@ export function duplicateEpisodes(episodes) {
     episode.multiOnly && [...currentIds(episode)].some(id => listed.has(id)));
 }
 
+// The episodes left without a recording or an MP4 when all of these recordings are deleted.
+export function episodesLostWithAll(series, recordedIds) {
+  return series.episodes.filter(episode => {
+    const ids = [...currentIds(episode)];
+    return isNumbered(episode) && ids.length > 0 && ids.every(id => recordedIds.has(id)) && !heldByMp4(episode);
+  }).map(episode => episode.number);
+}
+
 // The episodes left without a recording or an MP4 when this multi-episode recording is deleted.
 export function episodesLostWith(series, recordedId) {
   return !multiEpisodeRecordings(series).has(recordedId) ? [] : series.episodes.filter(episode => {

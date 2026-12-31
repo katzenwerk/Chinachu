@@ -7,7 +7,7 @@ let seenResult = null;
 // The options of the cleanup. All are off each time the dialog opens.
 const OPTIONS = [
   ['removeSkipped', 'スキップと失敗を台帳から削除', 'スキップした予約と、停電や容量不足などで録画できなかった過去の予約の履歴を削除します。元に戻せません。'],
-  ['removeMissing', '所在不明の録画済みを台帳から削除', '見つからない録画と、削除した録画の履歴を削除します。HDDを外して保管している録画も含みます。元に戻せません。'],
+  ['removeMissing', '所在不明の録画済みを台帳から削除', '見つからない録画と、削除した録画の履歴を削除します。録画先の登録を外したフォルダの録画も含みます。元に戻せません。'],
   ['rename', '作品辞書に合わせてリネーム（TS・MP4）', 'シリーズと話数が確定したファイルの名前を、設定した書式に変えます。変更前後の名前を見てから決めたいときは「ファイル名整理のみ」を使ってください。']
 ];
 
@@ -26,7 +26,7 @@ const HISTORY_HELD = '番組を1つに特定できないか、放送の終了を
 const HELD = {
   ambiguous: '同じ名前のファイルか、同じ保存場所の記録が複数あります。',
   review: '台帳の記録を1つに特定できないか、放送中・録画中の番組と関係しています。',
-  uninspected: '保存先を調べきれなかったか、台帳の記録を1つに特定できません。',
+  uninspected: 'ファイルが見つかりませんが、対応する予約の記録を1つに絞れないなどの理由で、「行方不明」にできません。不要なら録画の詳細から削除してください。',
   'deleted-match-held': HISTORY_HELD, 'recorded-missing-history-held': HISTORY_HELD, 'recorded-missing-uninspected': HISTORY_HELD,
   'skipped-history-held': HISTORY_HELD, 'missed-history-held': HISTORY_HELD
 };
@@ -140,7 +140,7 @@ export function openCleanerDialog() {
     </div><footer class="cleaner-dialog-footer"><button class="button" data-cleaner-close type="button">閉じる</button><button class="button" data-cleaner-batch-rename type="button" ${starting ? 'disabled' : ''}>ファイル名整理のみ</button><button class="button primary" data-cleaner-scan type="button" ${starting || roots.length === 0 ? 'disabled' : ''}>${starting ? '開始中…' : '台帳整理を始める'}</button></footer>`;
   }
 
-  const progressTitle = job => job?.type === 'apply' ? '台帳を整理しています' :
+  const progressTitle = job => job?.type === 'apply' || job?.progress?.phase === 'applying' ? '台帳を整理しています' :
     job?.tidy?.checked ? '予約の履歴を確認しています' : '録画ファイルを確認しています';
   const progressDetail = job => job?.progress?.files || job?.progress?.visitedDirectories ?
     `${countText(job.progress.files)}ファイル・${countText(job.progress.visitedDirectories)}フォルダを確認しました` : '準備しています…';
@@ -180,6 +180,8 @@ export function openCleanerDialog() {
       <p class="cleaner-dialog-danger">次の録画フォルダを調べられなかったため、台帳は変更していません。HDDの接続を確かめてから、もう一度始めてください。</p>
       <ul>${tidy.unreadable.map(root => `<li><code>${escapeHtml(root)}</code></li>`).join('')}</ul></div>${footer}`;
     return `<div class="cleaner-dialog-body"><h3>台帳整理が終わりました</h3>
+      ${tidy.unreadable.length ? `<p class="cleaner-dialog-note">次の録画フォルダは読めなかったため、中の録画は変更していません。</p>
+        <ul>${tidy.unreadable.map(root => `<li><code>${escapeHtml(root)}</code></li>`).join('')}</ul>` : ''}
       ${done.length ? countList(done) : '<p>台帳に変更はありませんでした。</p>'}
       ${renameResult(tidy.rename)}
       ${resultGroup('判断できないため変更しなかったもの', tidy.held, item => HELD[item.classification], 'cleaner-dialog-held')}

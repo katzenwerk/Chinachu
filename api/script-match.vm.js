@@ -234,7 +234,12 @@
 				return;
 			}
 			response.head(200);
-			response.end(JSON.stringify(itemResolver.resolve(found)));
+			var resolvedItem = itemResolver.resolve(found);
+			var itemAway = typeof storageAway === 'function' ? storageAway() : null;
+			if (itemAway && resolvedItem.match && resolvedItem.program && itemAway(resolvedItem.program.recorded)) {
+				resolvedItem.match = Object.assign({}, resolvedItem.match, { storageAway: true });
+			}
+			response.end(JSON.stringify(resolvedItem));
 			return;
 		}
 		response.head(200);
@@ -282,6 +287,8 @@
 				storage: request.query && request.query.storage,
 				storages: request.query && request.query.storage ? storageHealth.getDestinations(config) : []
 			});
+			var pageAway = typeof storageAway === 'function' ? storageAway() : null;
+			if (pageAway) pageResult.items.forEach(function(item) { if (pageAway(item.recordingPath)) item.storageAway = true; });
 			response.head(200);
 			response.end(JSON.stringify(pageResult));
 		} catch (e) {

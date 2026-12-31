@@ -4997,11 +4997,13 @@ const storageSavedMounts = (() => {
 	});
 	return mounts;
 })();
-const storagePresenceWatch = require('./lib/storage-presence').createPresenceWatch({
+const storagePresence = require('./lib/storage-presence');
+const storageAwayMounts = new Map(storagePresence.readAway(__dirname).map(row => [row.path, row.mountPoint]));
+const storagePresenceWatch = storagePresence.createPresenceWatch({
 	getDestinations: () => storageHealth.getDestinations(config),
 	getObservedMount: destination => storageMonitor.getByDestination(destination)?.mountPoint ||
 		storageDisplaySnapshots.get(storageRuntimeState.destinationToken(destination))?.mountPoint ||
-		storageSavedMounts.get(storageRuntimeState.destinationToken(destination)) || null,
+		storageSavedMounts.get(storageRuntimeState.destinationToken(destination)) || storageAwayMounts.get(destination.path) || null,
 	onConfirmed: (destination, result, previous) => {
 		const now = Date.now();
 		const upcoming = reserves.filter(program => program && !program.isSkip && program.end > now &&
@@ -5010,6 +5012,8 @@ const storagePresenceWatch = require('./lib/storage-presence').createPresenceWat
 			upcoming: { count: upcoming.length, firstStart: Math.min(...upcoming.map(program => program.start)) }
 		});
 		if (previous === result.status) return;
+		try { storagePresence.noteAway(__dirname, destination, result); }
+		catch (error) { operatorLog('WARNING: storage presence could not be saved: ' + error.message); }
 		operatorLog((result.status === 'ok' ? 'STORAGE PRESENCE: ok ' : 'WARNING: STORAGE PRESENCE: ' + result.status + ' ') +
 			destination.path + ' (mount ' + result.mountPoint + ')');
 		// Nothing has changed for the screen when the first check after startup finds it ok.

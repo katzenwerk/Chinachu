@@ -46,9 +46,12 @@ export function operatorRecordingInfo(program) {
     fileStartLabel: file.start === null ? null : format(file.start), fileEndLabel: file.end === null ? null : format(file.end) };
 }
 
+export const STORAGE_AWAY_TEXT = '保存先のHDDが外れています。つなぐと元に戻ります。';
+
+// storageAway: the disk is unplugged. Shown as missing, though the ledger does not say so.
 export function recordedFileState(item) {
   if (item?.deletionKind === 'explicit' || item?.deletion && item.deletion.reason !== 'recorded-missing') return 'deleted';
-  if (item?.fileMissing || item?.deletionKind === 'file-missing') return 'missing';
+  if (item?.fileMissing || item?.storageAway || item?.deletionKind === 'file-missing') return 'missing';
   if (item?.deletionKind === 'missing' || item?.deletion?.reason === 'recorded-missing') return 'ledger';
   return 'normal';
 }
@@ -190,7 +193,7 @@ export function recordedResultWarnings(item) {
   if (recordedFileState(item) === 'deleted') {
     warnings.push(warning('deleted', '削除済み', '削除済みです', 'confirmed', 'danger'));
   } else if (recordedFileState(item) === 'missing') {
-    warnings.push(warning('file-missing', '行方不明', '正常に捜索を完了しましたが、録画ファイルが見つかりませんでした。明示的に再捜索できます。', 'confirmed', 'warning'));
+    warnings.push(warning('file-missing', '行方不明', item.storageAway ? STORAGE_AWAY_TEXT : '録画フォルダの中にファイルが見つかりません。', 'confirmed', 'warning'));
   }
   if (item?.deletionKind === 'missing' || item?.deletion?.reason === 'recorded-missing') {
     warnings.push(warning('recorded-unknown', '台帳不整合', item?.fileMissing ? '録画ファイルの行方不明に加え、録画管理情報にも対応する項目がありません。' : '録画管理台帳に対応する項目がありません。', 'confirmed', 'muted'));

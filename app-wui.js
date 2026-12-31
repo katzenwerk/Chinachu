@@ -345,10 +345,12 @@ const seriesService = seriesServiceModule.createSeriesService({
 	}
 });
 // The series only links episodes to recordings; the results of the recordings shown are added from the ledger.
+// Recordings on a disk that is away are shown as missing; the ledgers stay as they are.
+const storageAway = require('./lib/storage-presence').createAwayLookup(__dirname, () => storageHealth.getDestinations(config));
 const seriesResponses = { ...seriesService, async request(command, input = {}) {
 	const body = await seriesService.request(command, input);
 	return command === 'view' && input.mode !== 'overview' || command === 'library' && input.id ?
-		seriesRecordingResults.attachRecordingResults(body, recorded || []) : body;
+		seriesRecordingResults.attachRecordingResults(body, recorded || [], storageAway()) : body;
 } };
 const syobocalChannelMapManager = syobocalChannelMapManagerModule.createSyobocalChannelMapManager({
 	request: officialRequests && officialRequests.request,
@@ -683,7 +685,7 @@ function createMatchCache(file) {
 }
 
 const matchCache = createMatchCache(MATCH_DATA_FILE);
-const libraryCatalog = createLibraryCatalog(__dirname, config);
+const libraryCatalog = createLibraryCatalog(__dirname, config, () => storageAway());
 const libraryThumbnails = libraryMedia.createMp4Thumbnails(__dirname, config, { log: util.log, getRunDelay: seriesBackgroundDelay });
 const libraryMaintenance = libraryMedia.createMp4Maintenance(__dirname, libraryThumbnails);
 fs.watchFile(libraryMp4File, { interval: 1500, persistent: false }, () => seriesService.invalidate());
@@ -1362,6 +1364,7 @@ function httpServerMain(req, res, query) {
 				wuiRuntime   : wuiRuntime,
 				mediaDelivery: mediaDelivery,
 				storageHealth: storageHealth,
+				storageAway: storageAway,
 				storageLow   : storageLow,
 				storageRuntimeState: storageRuntimeState,
 				storageRefreshIpc: storageRefreshIpc,

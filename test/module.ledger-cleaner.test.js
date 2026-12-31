@@ -592,11 +592,15 @@ test('cleanup survives concurrent changes, locks and write failures', async t =>
 			})]);
 			const incomplete = createPlan(fixture);
 			assert.strictEqual(incomplete.index.complete, false);
-			// History eligibility needs no match path; incomplete scans still block apply.
+			// History eligibility needs no match path. Only the recordings of the folder that cannot be read are left alone.
 			assert.strictEqual(incomplete.summary.recordedMissingHistory, 1);
 			assert.strictEqual(incomplete.summary.recordedMissingHistoryHeld, 0);
 			assert.strictEqual(incomplete.results.find(item => item.id === 'recorded-missing-uninspected').automatic, true);
-			await assert.rejects(cleaner.applyPlan(fixture.root, incomplete), /Every registered recording root/);
+			const ledgers = cleaner.loadLedgers(fixture.root);
+			const away = program('away', path.join(fixture.root, 'not-mounted', 'away.m2ts'));
+			const partial = cleaner.buildPlan({ ...ledgers, recorded: [...ledgers.recorded, away], missingPolicy: 'remove-history' });
+			const found = id => partial.results.find(item => item.id === id);
+			assert.deepStrictEqual([found('away').classification, found('away').automatic, found('expanded').automatic], ['unreadable', false, true]);
 
 			const files = createFiles(fixture.root, { recordedDir: fixture.recordings });
 			const absent = fixture.programs.find(row => row.id === 'missing');

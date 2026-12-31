@@ -1,8 +1,9 @@
 import { deleteRecordedProgram } from './program-detail-client.js';
 import { invalidateResources } from './api-client.js';
 import { loadSeriesProjection } from './series-client.js';
-import { episodeRanges, episodesLostWith } from './series-multi-episode.js';
+import { episodeRanges, episodesLostWith, episodesLostWithAll } from './series-multi-episode.js';
 
+const DELETE_NOTE = '録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。';
 const deleting = new Map();
 const listeners = new Set();
 const resultListeners = new Set();
@@ -79,7 +80,7 @@ async function runDeletion({ recordedId, title, eventKey, signal, confirmed }) {
   try {
     const lost = confirmed ? '' : await lostEpisodesNote(id, eventKey);
     if (abandoned()) return null;
-    if (!confirmed && !window.confirm(`${operation.title}\n\n${lost && `${lost}\n\n`}録画ファイルを削除します。録画履歴・元の保存先・保存済みサムネイルは台帳整理まで保持されます。この操作は元に戻せません。`)) {
+    if (!confirmed && !window.confirm(`${operation.title}\n\n${lost && `${lost}\n\n`}${DELETE_NOTE}`)) {
       return null;
     }
 
@@ -155,6 +156,24 @@ export async function removeProgramRecord({ recordedId = null, key = null, libra
 
 export function deleteRecordedFromContext({ key = null, recordedId, title }, { signal } = {}) {
   return runDeletion({ recordedId, title, eventKey: key, signal });
+}
+
+// Several recordings of one series after a single confirmation, one after another.
+// targets: [{ recordedId, title, label }]. onProgress(done) runs before each one.
+// Resolves to the ids whose file is gone, or null when declined.
+export async function deleteRecordings(series, targets, onProgress = () => {}) {
+  const lost = episodesLostWithAll(series, new Set(targets.map(target => target.recordedId)));
+  const lines = targets.slice(0, 15).map(target => `・${target.label}`);
+  if (targets.length > lines.length) lines.push(`・ほか ${targets.length - lines.length}件`);
+  if (!window.confirm(`${series.title}\n選択した録画 ${targets.length}件\n\n${lines.join('\n')}\n\n${
+    lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}`)) return null;
+  const removed = new Set();
+  for (const [index, { recordedId, title }] of targets.entries()) {
+    onProgress(index);
+    const result = await runDeletion({ recordedId, title, confirmed: true });
+    if (result === true || result?.fileDeleted === true) removed.add(recordedId);
+  }
+  return removed;
 }
 
 export function deleteRecordingFromDetail({ recordedId, title, eventKey, signal, confirmed = false }) {

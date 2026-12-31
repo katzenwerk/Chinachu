@@ -9,7 +9,8 @@ import {
   recordedFileState,
   recordingDurationInfo,
   tsDropPidSummary,
-  operatorRecordingInfo
+  operatorRecordingInfo,
+  STORAGE_AWAY_TEXT
 } from './recorded-result-warnings.js';
 
 export const CONFLICT_DESCRIPTION = 'チューナー不足が予測されています。録画を試みますが、録画できない可能性があります。';
@@ -86,7 +87,7 @@ function programState(detail) {
 
 function fileState(detail, state) {
   const deletion = detail.match?.deletion;
-  if (recordedFileState(detail.match) === 'missing') return { key: 'file-missing', label: '行方不明', description: '捜索完了後に不在が確認された録画です。' };
+  if (recordedFileState(detail.match) === 'missing') return { key: 'file-missing', label: '行方不明', description: detail.match.storageAway ? STORAGE_AWAY_TEXT : '録画フォルダの中にファイルが見つかりません。' };
   if (deletion) {
     return deletion.reason === 'recorded-missing'
       ? { key: 'recorded-unknown', label: null, description: null }
@@ -243,7 +244,7 @@ export function buildMp4DetailModel(file, context = null) {
     // Without details of its own, those of a TS of the same episode.
     ...programDescription(validText(program.detail) || validText(program.description) ? program : context?.program || program),
     overlappingReservations: null,
-    phase: file.fileMissing ? { key: 'file-missing', label: '行方不明' } : { key: 'mp4', label: 'MP4' },
+    phase: file.fileMissing || file.storageAway ? { key: 'file-missing', label: '行方不明' } : { key: 'mp4', label: 'MP4' },
     channel: { name: file.channel || '放送局未取得', logoUrl: null, badge: 'MP4' },
     dateTime: start ? formatDateTime(start, finitePositive(program.end))
       : file.createdAt ? '作成 ' + stamp(file.createdAt) : file.modifiedAt ? '更新 ' + stamp(file.modifiedAt) : '日時未取得',
@@ -298,6 +299,7 @@ export function buildProgramDetailModel(detail, now = Date.now()) {
   const recordingItem = {
     ...program,
     fileMissing: match.fileMissing || null,
+    storageAway: match.storageAway === true,
     deletion: match.deletion || null,
     status: validText(match.status) || (['recorded', 'aborted', 'deleted'].includes(state.key) ? 'RECORDED' : null),
     start,

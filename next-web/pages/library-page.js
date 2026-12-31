@@ -1,3 +1,4 @@
+import { STORAGE_AWAY_TEXT } from '../services/recorded-result-warnings.js';
 import { createMp4SeriesActions } from '../components/mp4-series-actions.js';
 import { openProgramDetailDialog } from '../components/program-detail-dialog.js';
 import { createActionContextMenu } from '../components/action-context-menu.js';
@@ -74,7 +75,7 @@ function fileModel(file) {
     key: `${file.kind}:${file.id}`, recordedId: ts ? file.id : null,
     title: file.title, displayTitle: file.title, file,
     // Still playable: that looks for the file, and one that is back is no longer marked missing.
-    fileState: 'normal', stateLabel: file.fileMissing ? '行方不明' : null, playable: true, detailUrl: null,
+    fileState: 'normal', stateLabel: file.fileMissing || file.storageAway ? '行方不明' : null, playable: true, detailUrl: null,
     channelName, compactChannelName: ts || channelLogoUrl ? channelName : '', channelFallbackText: fallback,
     channelTooltip: channelName, channelLogoUrl, channelBadge: !ts,
     thumbnailUrl: currentThumbnailUrl(file.id, file.thumbnailUrl) || null,
@@ -83,7 +84,7 @@ function fileModel(file) {
     durationText: formatRecordedCardDuration(file.duration), durationLabel: ts ? '実録画時間' : '再生時間',
     // Where the file sits is shown by the folder view and the detail dialog, not in the list.
     category: [file.category, formatRecordedListDuration(file.duration, ts ? '実録画' : '再生')].filter(Boolean).join(' · '),
-    recordingWarnings: file.fileMissing ? [{ key: 'file-missing', label: '行方不明', tone: 'danger',
+    recordingWarnings: file.storageAway ? [{ key: 'file-missing', label: '行方不明', tone: 'danger', description: STORAGE_AWAY_TEXT }] : file.fileMissing ? [{ key: 'file-missing', label: '行方不明', tone: 'danger',
       description: 'ファイルが見つかりません。元の場所に戻して再生するか、もう一度取り込むと解除されます。' }] : [],
     tags: [], storageTag: null, storageNotice: null
   };
