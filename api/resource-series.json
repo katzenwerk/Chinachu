@@ -74,6 +74,11 @@
     "methods": ["post"],
     "types": ["json"]
   },
+  "/repeats": {
+    "script": "series",
+    "methods": ["get"],
+    "types": ["json"]
+  },
   "/status": {
     "script": "series",
     "methods": ["get"],

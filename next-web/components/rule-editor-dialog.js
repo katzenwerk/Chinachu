@@ -12,7 +12,7 @@ const KNOWN_KEYS = new Set([
   'ruleUid', 'name', 'isDisabled', 'sid', 'category', 'types', 'categories', 'channels', 'ignore_channels',
   'reserve_flags', 'ignore_flags', 'hour', 'duration', 'reserve_titles', 'reserve_titles_mode',
   'ignore_titles', 'reserve_descriptions', 'ignore_descriptions', 'recordedDirId',
-  'recorded_format', 'allowEndLack', 'recordingBoundaryPolicy', 'recordingHandoffProtected'
+  'recorded_format', 'allowEndLack', 'recordingBoundaryPolicy', 'recordingHandoffProtected', 'skipRecorded'
 ]);
 const FLAG_TITLES = Object.freeze({
   '新': '新番組', '終': '最終回', '再': '再放送', '字': '字幕放送', 'デ': 'データ放送',
@@ -132,6 +132,7 @@ function buildPayload(form, original) {
   const recordedFormat = text(form.elements.recorded_format.value);
   if (recordedFormat) payload.recorded_format = recordedFormat; else delete payload.recorded_format;
   payload.recordingHandoffProtected = form.elements.recordingHandoffProtected.checked;
+  if (form.elements.skipRecorded.checked) payload.skipRecorded = true; else if (original?.skipRecorded !== undefined) payload.skipRecorded = false;
   delete payload.recordingBoundaryPolicy;
   delete payload.allowEndLack;
   return payload;
@@ -404,8 +405,16 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
     protectionLabel.append(protection, document.createTextNode('優先保護する'));
     boundary.append(protectionLabel);
     const boundaryNote = document.createElement('p'); boundaryNote.className = 'rule-field-note';
-    boundaryNote.textContent = 'この番組の先頭と末尾を、通常の番組よりできる限り優先します。';
-    outputGrid.append(format, boundary); output.append(outputGrid, boundaryNote); advanced.append(output);
+    boundaryNote.textContent = '優先保護：この番組の先頭と末尾を、通常の番組よりできる限り優先します。';
+    const repeat = document.createElement('label'); repeat.textContent = '録画済みの話';
+    const repeatLabel = document.createElement('span'); repeatLabel.className = 'rule-switch';
+    const repeatInput = document.createElement('input'); repeatInput.type = 'checkbox'; repeatInput.name = 'skipRecorded';
+    repeatInput.checked = original.skipRecorded === true;
+    repeatLabel.append(repeatInput, document.createTextNode('自動でスキップする'));
+    repeat.append(repeatLabel);
+    const repeatNote = document.createElement('p'); repeatNote.className = 'rule-field-note';
+    repeatNote.textContent = '自動スキップ：同じチャンネルの同じ話を、問題のないTSで録画済みのときだけスキップします。スキップが決まると通知します。はっきりしないときは録画します。';
+    outputGrid.append(format, boundary, repeat); output.append(outputGrid, boundaryNote, repeatNote); advanced.append(output);
 
     const compatibility = Object.keys(original).filter(key => !KNOWN_KEYS.has(key));
     if (compatibility.length || original.sid !== undefined || original.category !== undefined) {

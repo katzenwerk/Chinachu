@@ -310,6 +310,7 @@ const EVENT_NOTICES = {
   failure: ['録画に失敗しました', 'error'],
   missed: ['未録画を検出しました', 'error'],
   abort: ['録画を中止しました', 'warning'],
+  autoSkip: ['録画済みの話を自動でスキップします', 'warning'],
   analysis: ['録画に異常の疑いがあります', 'warning'],
   disk: ['ディスクの異常を検知しました', 'error'],
   destination: ['録画先の異常を検知しました', 'error']
@@ -335,6 +336,14 @@ function announceEvent(entry) {
     pushActivity('storage-destination', `${heading}：${lines[1] || ''}`, '#storage', `${heading}：${lines[1] || ''}`,
       { level, toastObject: { heading, title: lines[1] || '', subtitle: level === 'activity' ? '' : lines[0] || '', href: '#storage' } });
     retryStorageData();
+    return;
+  }
+  if (entry.event === 'autoSkip') {
+    // Several at once come as one event without a programme.
+    const title = String(entry.title || String(entry.detail || '').split('\n')[0]);
+    const href = entry.programId ? programDetailUrl({ id: entry.programId }) : '#reserves?status=skip';
+    pushActivity('auto-skip', `${heading}：${title}`, href, `${heading}：${title}`,
+      { level, toastObject: { heading, title, subtitle: String(entry.channel || ''), href } });
     return;
   }
   const title = String(entry.title || 'タイトル未取得');

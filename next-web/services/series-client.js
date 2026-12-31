@@ -29,6 +29,11 @@ export function loadSeriesStatus({ signal } = {}) {
     return state;
   });
 }
+// Reservations of an episode already held as a sound recording, by reservation ID.
+export async function loadRepeatRecordings() {
+  const data = await sharedRead('/api/series/repeats.json', { method: 'GET' });
+  return new Map(data.repeats.map(item => [item.id, item]));
+}
 export async function loadSeriesRecordingJobs(signal) {
   const value = await sharedRead('/api/recorded/auto-analysis.json?monitor=series', { method: 'GET' }, signal);
   if (value?.recordingJobsVersion !== 1 || !Array.isArray(value.waiting) || !Array.isArray(value.running)) {

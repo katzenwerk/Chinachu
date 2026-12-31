@@ -88,6 +88,15 @@ export function reservationTags(program) {
   return tags;
 }
 
+function repeatTag(program, repeat) {
+  const skipped = program?.isSkip === true && program.repeatSkip;
+  const held = skipped || repeat;
+  if (!held) return [];
+  const date = finite(held.start) ? `${formatListDate(held.start)}に` : '';
+  return [{ key: 'repeat', label: skipped ? '自動：録画済み' : '録画済みあり',
+    description: `同じ話を${date}録画済みです。${skipped ? '自動でスキップします。違う話なら「スキップを取消（録画する）」を選んでください。' : 'この予約も録画します。'}` }];
+}
+
 export function isReservationDisplayTarget(program, now = Date.now()) {
   return finite(program?.start) && finite(now) && program.start - now >= RESERVATION_DISPLAY_LEAD_MS;
 }
@@ -118,6 +127,7 @@ export function buildReservationListModels(programs, options = {}) {
       : 0;
     const durationNotice = longDurationDays > 0 ? `（+${longDurationDays}日）` : '';
     const id = validText(program?.id);
+    const repeat = repeatTag(program, options.repeatIndex?.get(id));
     const category = validText(program?.category) || 'ジャンル未取得';
     const storageDisplay = buildReservationStorageDisplay(options.storageData, program);
     const searchText = [
@@ -135,7 +145,7 @@ export function buildReservationListModels(programs, options = {}) {
       id,
       detailUrl: programDetailUrl({ id }),
       fullTitle,
-      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: [...reservationTags(program), storageHoverTag(storageDisplay)], statusTones: true, seriesTitle }),
+      hover: programHoverInfo(program, { channelLogoUrl: channelLogoUrl(channel), statuses: [...reservationTags(program), ...repeat, storageHoverTag(storageDisplay)], statusTones: true, seriesTitle }),
       displayTitle: showSeriesTitles('reserves') && seriesTitle || fullTitle,
       detail: normalizeDisplayText(program?.detail, true),
       category,
@@ -151,7 +161,7 @@ export function buildReservationListModels(programs, options = {}) {
       channelTooltip: channelDetailText(channel),
       searchText,
       // Rule reservations are the norm; the row tags only exceptions (hover keeps the full set).
-      tags: reservationTags(program).filter(tag => tag.key !== 'rule'),
+      tags: [...repeat, ...reservationTags(program).filter(tag => tag.key !== 'rule')],
       seriesTag: options.seriesIdentificationIndex?.get(canonicalProgramKey(program)) || null,
       storageTag: storageDisplay.tag,
       storageNotice: storageDisplay.notice,

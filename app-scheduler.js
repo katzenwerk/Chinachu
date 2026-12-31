@@ -28,6 +28,7 @@ const util = require('util');
 const schedulerState = require('./lib/scheduler-state');
 const schedulerPreflight = require('./lib/operator-scheduler-preflight');
 const reservationStore = require('./lib/reservation-store');
+const repeatRecording = require('./lib/repeat-recording');
 const runtimePathsModule = require('./lib/runtime-paths');
 const schedulerStartedAt = Date.now();
 
@@ -508,10 +509,10 @@ function scheduler() {
 			}
 			return;
 		}
-		if (reserve.isSkip) {
+		if (reserve.isSkip || reserve.recordRepeat) {
 			for (i = 0, l = matches.length; i < l; i++) {
 				if (matches[i].id === reserve.id) {
-					matches[i].isSkip = true;
+					repeatRecording.carryChoices(matches[i], reserve);
 					break;
 				}
 			}

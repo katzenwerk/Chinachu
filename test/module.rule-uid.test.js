@@ -187,7 +187,7 @@ describe('Stable rule UID lifecycle', function() {
 				assert.strictEqual(model.ruleHandoffProtected(legacy), expected);
 				assert.strictEqual(reservationStore.isRecordingHandoffProtected(legacy), expected);
 				const form = { elements: { isEnabled: { checked: true }, reserve_titles_mode: { value: 'or' },
-					recordedDirId: { value: '' }, recorded_format: { value: '' }, recordingHandoffProtected: { checked: expected } },
+					recordedDirId: { value: '' }, recorded_format: { value: '' }, recordingHandoffProtected: { checked: expected }, skipRecorded: { checked: false } },
 					querySelectorAll: () => [] };
 				const payload = editor.buildPayload(form, { ...legacy, ruleUid: 'handoff-rule', customSetting: { keep: true } });
 				assert.strictEqual(payload.recordingHandoffProtected, expected);

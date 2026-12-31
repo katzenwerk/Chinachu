@@ -658,6 +658,8 @@ async function chinachuSkip() {
 				throw reservationOperationError('既にスキップが有効になっています');
 			}
 			current.isSkip = true;
+			delete current.repeatSkip;
+			delete current.recordRepeat;
 			return current;
 		}, null, opts.get('id'));
 
@@ -696,6 +698,9 @@ async function chinachuUnskip() {
 				throw reservationOperationError('既にスキップは解除されています');
 			}
 			delete current.isSkip;
+			delete current.repeatSkip;
+			// The user wants this one: an automatic skip must not take it back.
+			current.recordRepeat = true;
 			return current;
 		}, null, opts.get('id'));
 
@@ -728,7 +733,10 @@ async function chinachuStop() {
 		if (!target.isManualReserved) {
 			await updateReserves(function (currentReserves) {
 				const rp = chinachu.getProgramById(target.id, currentReserves);
-				if (rp) rp.isSkip = true;
+				if (rp) {
+					rp.isSkip = true;
+					delete rp.repeatSkip;
+				}
 			}, null, target.id);
 		}
 

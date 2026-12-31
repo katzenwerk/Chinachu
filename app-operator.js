@@ -94,6 +94,7 @@ const operatorSchedulerRequest = require('./lib/operator-scheduler-request');
 const operatorSchedulerPreflight = require('./lib/operator-scheduler-preflight');
 const schedulerState = require('./lib/scheduler-state');
 const reservationStore = require('./lib/reservation-store');
+const repeatRecording = require('./lib/repeat-recording');
 const matchV2 = require('./lib/match-v2');
 const bitrateStats = require('./lib/bitrate-stats');
 const tsBroadcastTime = require('./lib/ts-broadcast-time');
@@ -715,6 +716,7 @@ function reserveCheckLoop() {
 	abortBroadcastClockObservationIfNeeded();
 
 	wakeReservedRecordedStorage();
+	checkRepeatSkips();
 	checkHandoff();
 
 	for (let i = 0, l = reserves.length; i < l; i++) {
@@ -818,6 +820,38 @@ function startPeriodicSchedulerWithPreflight() {
 		}
 	}).finally(() => {
 		periodicPreflightPending = false;
+	});
+}
+
+// 録画済みのため自動でスキップする番組を、始まる前にもう一度確かめる。
+// 手元の録画がなくなっていれば（容量不足での削除など）、スキップを取り消して録画する。
+const REPEAT_SKIP_CHECK_MS = 2 * 60 * 1000;
+const repeatSkipChecks = new Map();
+function checkRepeatSkips() {
+	for (const id of repeatSkipChecks.keys()) {
+		if (!reserves.some(program => program?.id === id && program.end >= clock)) repeatSkipChecks.delete(id);
+	}
+	for (const program of reserves) {
+		if (!repeatRecording.isAutoSkipped(program) || clock > program.end || !(program.start - clock < REPEAT_SKIP_CHECK_MS)) continue;
+		if (clock - (repeatSkipChecks.get(program.id) || 0) < 30 * 1000) continue;
+		repeatSkipChecks.set(program.id, clock);
+		const row = repeatRecording.stillHeld(program, recorded);
+		(row ? fs.promises.access(path.resolve(__dirname, row.recorded)) : Promise.reject(new Error('not held')))
+			.catch(() => releaseRepeatSkip(program))
+			.catch(error => operatorLog('WARNING: REPEAT SKIP release failed: ' + error.message));
+	}
+}
+
+function releaseRepeatSkip(program) {
+	return reservationStore.withLockAsync(RESERVES_DATA_FILE, () => {
+		const latest = reservationStore.readArray(RESERVES_DATA_FILE);
+		const target = latest.find(item => item?.id === program.id);
+		if (!repeatRecording.isAutoSkipped(target)) return;
+		delete target.isSkip;
+		delete target.repeatSkip;
+		reservationStore.writeArrayAtomic(RESERVES_DATA_FILE, latest);
+		reserves = latest;
+		operatorLog('REPEAT SKIP: the recording is gone, recording this one: ' + printProgram(program));
 	});
 }
 

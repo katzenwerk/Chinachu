@@ -52,6 +52,7 @@
 					if (newRule.recordingHandoffProtected === undefined && typeof currentRule.recordingHandoffProtected === 'boolean') {
 						newRule.recordingHandoffProtected = currentRule.recordingHandoffProtected;
 					}
+					if (newRule.skipRecorded === undefined && typeof currentRule.skipRecorded === 'boolean') newRule.skipRecorded = currentRule.skipRecorded;
 					ruleStore.normalizeRecordingHandoff(newRule);
 					newRule.ruleUid = currentRule.ruleUid;
 					updatedRules.splice(index, 1, newRule);

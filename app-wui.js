@@ -323,6 +323,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 				util.log('WARNING: reserved series filename snapshot: ' + error.message);
 			}
 		}
+		repeatSkipper.schedule();
 		if (!changed) return;
 		ios.emit('notify-series', { generation });
 		setImmediate(saveLibraryEvidence);
@@ -345,9 +346,29 @@ const seriesService = seriesServiceModule.createSeriesService({
 	}
 });
 // The series only links episodes to recordings; the results of the recordings shown are added from the ledger.
+// Rules with skipRecorded skip the episodes already recorded; looked at again whenever a ledger or the series changes.
+const repeatSkipper = require('./lib/repeat-skip').createRepeatSkipper({
+	root: __dirname, log: util.log,
+	getPlacements: async () => JSON.parse(await seriesService.request('repeatPlacements')),
+	getLedgers: () => ({ rules: rules || [], reserves: reserves || [], recorded: recorded || [] }),
+	notify: (program, detail) => {
+		externalNotification.send(__dirname, 'autoSkip', program, detail, { log: util.log, title: '録画済みの話を自動でスキップします' })
+			.catch(() => util.log('WARNING: External notification settings unavailable.'));
+	}
+});
+// Rule reservations of an episode already held as a sound TS, for the marks in the list.
+async function repeatRecordings() {
+	const placements = JSON.parse(await seriesService.request('repeatPlacements'));
+	const repeats = require('./lib/repeat-recording').findRepeats({ placements, reserves: reserves || [], recorded: recorded || [] });
+	const files = new Map((recorded || []).map(row => [String(row.id), row.recorded]));
+	const present = await Promise.all(repeats.map(item =>
+		fs.promises.access(require('node:path').resolve(__dirname, files.get(item.recordedId))).then(() => true, () => false)));
+	return JSON.stringify({ schemaVersion: 1, repeats: repeats.filter((item, index) => present[index]) });
+}
 // Recordings on a disk that is away are shown as missing; the ledgers stay as they are.
 const storageAway = require('./lib/storage-presence').createAwayLookup(__dirname, () => storageHealth.getDestinations(config));
 const seriesResponses = { ...seriesService, async request(command, input = {}) {
+	if (command === 'repeats') return repeatRecordings();
 	const body = await seriesService.request(command, input);
 	return command === 'view' && input.mode !== 'overview' || command === 'library' && input.id ?
 		seriesRecordingResults.attachRecordingResults(body, recorded || [], storageAway()) : body;
@@ -1651,6 +1672,7 @@ chinachu.jsonWatcher(
 			console.error('ERROR: rules.json update rejected: ' + error.message);
 			return;
 		}
+		repeatSkipper.schedule();
 		ios.emit('notify-rules');
 		util.log(mes);
 	},
@@ -1692,6 +1714,7 @@ chinachu.jsonWatcher(
 		reserves = data;
 		seriesTimingReady |= 1;
 		seriesService.invalidate({ retain: true });
+		repeatSkipper.schedule();
 		ios.emit('notify-reserves');
 		util.log(mes);
 	},
@@ -1743,6 +1766,7 @@ function onRecordedUpdated(err, data, mes) {
 
 	if (ledgerPlacements.read(RECORDED_DATA_FILE, data)) seriesService.invalidate({ retain: true });
 	recorded = data;
+	repeatSkipper.schedule();
 	ios.emit('notify-recorded');
 	util.log(mes);
 }

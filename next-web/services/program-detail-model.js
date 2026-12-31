@@ -17,7 +17,7 @@ export const CONFLICT_DESCRIPTION = 'チューナー不足が予測されてい�
 
 export function reservationActionLabel(action) {
   return { reserve: '録画予約', 'reserve-now': '今から録画', unreserve: '予約取消',
-    skip: 'この予約をスキップ', unskip: 'スキップを取消' }[action] || '';
+    skip: 'この予約をスキップ', unskip: 'スキップを取消（録画する）' }[action] || '';
 }
 
 export function seriesCorrectionActions(context) {

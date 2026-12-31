@@ -12,7 +12,7 @@ import { subscribeReservationNotifications, subscribeSeriesNotifications } from 
 import { retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { itemMatchesStorage, resolveStorageFilter } from '../services/storage-model.js';
 import { ruleAction } from '../services/program-detail-model.js';
-import { loadSeriesProjection } from '../services/series-client.js';
+import { loadRepeatRecordings, loadSeriesProjection } from '../services/series-client.js';
 import { buildSeriesTitleIndex, canonicalProgramKey } from '../services/program-title.js';
 import { buildSeriesIdentificationIndex } from '../services/series-event-model.js';
 
@@ -30,6 +30,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
   let storageToken = query.get('storage') || null;
   let seriesTitleIndex = new Map();
   let seriesIdentificationIndex = new Map();
+  let repeatIndex = new Map();
   let status = normalizeStatus(query.get('status'));
   let search = query.get('search') || '';
   let ruleUid = query.get('ruleUid') || null;
@@ -224,7 +225,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     if (delay === null) return;
     displayBoundaryTimer = window.setTimeout(() => {
       if (!isActive()) return;
-      models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex });
+      models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex, repeatIndex });
       renderList({ preserveScroll: true });
       scheduleDisplayBoundary();
     }, Math.min(delay, 2147483647));
@@ -287,19 +288,21 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
         if (shouldForce) invalidateResources(['reserves']);
         try {
           const programs = await loadResource('reserves');
-          const seriesSnapshot = await loadSeriesProjection({
-            eventKeys: programs.map(canonicalProgramKey)
-          }).catch(() => null);
+          const [seriesSnapshot, repeats] = await Promise.all([
+            loadSeriesProjection({ eventKeys: programs.map(canonicalProgramKey) }).catch(() => null),
+            loadRepeatRecordings().catch(() => new Map())
+          ]);
           if (!isActive()) return;
           if (generation !== refreshGeneration) continue;
           latestPrograms = programs;
+          repeatIndex = repeats;
           hasSnapshot = true;
           page.querySelector('[data-refresh-error]')?.remove();
           seriesTitleIndex = buildSeriesTitleIndex(seriesSnapshot);
           if (seriesSnapshot !== null) {
             seriesIdentificationIndex = buildSeriesIdentificationIndex(seriesSnapshot);
           }
-          models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex });
+          models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex, repeatIndex });
           renderList({ preserveScroll: true });
           scheduleDisplayBoundary();
         } catch (error) {
@@ -477,7 +480,7 @@ export function renderReservesPage(container, query = new URLSearchParams(), { s
     storageError = state.error;
     storageData = state.data;
     if (latestPrograms.length === 0 && storageToken === null) return;
-    models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex });
+    models = buildReservationListModels(latestPrograms, { storageData, seriesTitleIndex, seriesIdentificationIndex, repeatIndex });
     renderList({ preserveScroll: true });
     scheduleDisplayBoundary();
   });
