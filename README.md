@@ -192,6 +192,8 @@ Check active recordings and upcoming reservations before restarting Operator.
 
 For further runtime information, see [Node.js 26 migration and technical details](docs/node26-performance.md).
 
+To use Chinachu from other apps or scripts, see the [API reference](docs/api.md) (in Japanese).
+
 ## Series management
 
 Series management associates recordings and reservations with television series and individual episodes.
