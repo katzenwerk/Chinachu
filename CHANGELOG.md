@@ -16,6 +16,7 @@
 - Fixed recordings of several episodes, such as "#1-2" or "#01-#12", being counted as only their first episode.
 - Recordings whose file is missing are now marked in the series.
 - Recordings of a series can now be selected and deleted together, including those whose file is gone.
+- (BETA) The recordings and MP4s of a series can now be gathered into one folder, also on another disk.
 
 ## Library and Import
 
