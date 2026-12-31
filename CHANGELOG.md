@@ -1,5 +1,10 @@
 # Chinachu 0.10.7-thorn.58
 
+## Recording
+
+- Fixed recordings being cut off about five minutes after the scheduled end when a programme ran over and the new end time was not yet known.
+- When the connection to Mirakurun is lost during a recording, it is now restored and the recording goes on in the same file. Before, the rest of the programme was often lost.
+
 ## Library and Import
 
 - (BETA) Improved the Gerbera integration. Chinachu's live TV can now be played over DLNA. Confirmed on a PS3 and VLC for iPhone. It needs the Gerbera option turned on in the settings and a few manual steps; see the help for details.

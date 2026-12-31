@@ -387,9 +387,11 @@ describe('Operator recording preparation attempts', function() {
 
 	it('resumes shutdown-interrupted rule and active manual recordings but not a released manual reserve', { timeout: 45000 }, async function() {
 		for (const scenario of [
-			{ name: 'rule', program: createProgram('2') },
-			{ name: 'manual', program: createProgram('2', { isManualReserved: true }) }
+			{ name: 'rule', options: {} },
+			{ name: 'manual', options: { isManualReserved: true } }
 		]) {
+			// Mirakurun closing the stream counts as the end of the programme only near its end.
+			scenario.program = createProgram('2', { ...scenario.options, endAfterMs: 25000 });
 			const responses = [];
 			const fixture = await createOperatorFixture([ scenario.program ], request => {
 				responses.push(request.res);
@@ -522,7 +524,7 @@ describe('Operator recording preparation attempts', function() {
 	});
 
 	it('retains eight concurrent completions through recorded lock timeout and rereads before retry', { timeout: 40000 }, async function() {
-		const programs = Array.from({ length: 8 }, (_, index) => createProgram(String(index + 2), { isManualReserved: true }));
+		const programs = Array.from({ length: 8 }, (_, index) => createProgram(String(index + 2), { isManualReserved: true, endAfterMs: 25000 }));
 		const responses = [];
 		const fixture = await createOperatorFixture(programs, request => {
 			responses.push(request.res);
@@ -590,7 +592,7 @@ describe('Operator recording preparation attempts', function() {
 	});
 
 	it('retains unsaved history after retry exhaustion and recovers it idempotently on restart', { timeout: 25000 }, async function() {
-		const program = createProgram('2', { isManualReserved: true });
+		const program = createProgram('2', { isManualReserved: true, endAfterMs: 25000 });
 		let response;
 		const fixture = await createOperatorFixture([program], request => {
 			response = request.res;

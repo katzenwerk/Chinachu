@@ -122,14 +122,7 @@ function createMirakurunStub(streamHandler) {
 			const connection = { socket: req.socket, closed: false };
 			recordingConnections.push(connection);
 			connection.socket.once('close', () => { connection.closed = true; });
-			if (streamHandler) {
-				streamHandler(req, res);
-				return;
-			}
-
-			res.writeHead(200, { 'Content-Type': 'video/MP2T' });
-			res.write(Buffer.alloc(188, 0x47));
-			setTimeout(() => res.socket.destroy(), 50);
+			streamHandler(req, res);
 			return;
 		}
 
@@ -180,8 +173,8 @@ describe('Operator recording stream termination', function() {
 			const program = {
 				id: '1',
 				start: now - 1000,
-				end: now + 60000,
-				seconds: 61,
+				end: now + 25000,
+				seconds: 26,
 				title: 'Temporary silent stream test',
 				fullTitle: 'Temporary silent stream test',
 				channel: {
@@ -350,15 +343,22 @@ describe('Operator recording stream termination', function() {
 		}
 	});
 
-	it('finalizes an interrupted Mirakurun stream once as NG and releases recording resources', { timeout: 15000 }, async function() {
+	it('reconnects an interrupted Mirakurun stream and goes on in the same file', { timeout: 15000 }, async function() {
 		const temporaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-operator-stream-'));
 		const dataDir = path.join(temporaryDir, 'data');
 		const logDir = path.join(temporaryDir, 'log');
 		const recordedDir = path.join(temporaryDir, 'recorded');
 		const recordedPath = path.join(recordedDir, '1.m2ts');
 		const ffmpegLog = path.join(temporaryDir, 'ffmpeg.log');
-		const thumbnailPath = path.join(dataDir, 'thumbnails', '1.jpg');
-		const { server, sockets, recordingConnections } = createMirakurunStub();
+		const { server, sockets, recordingConnections } = createMirakurunStub((req, res) => {
+			res.writeHead(200, { 'Content-Type': 'video/MP2T', 'Connection': 'close' });
+			if (recordingConnections.length === 1) {
+				res.write(Buffer.alloc(188 + 5, 0x41));
+				setTimeout(() => res.socket.destroy(), 50);
+			} else {
+				res.end(Buffer.alloc(188, 0x42));
+			}
+		});
 		let child = null;
 		let output = '';
 
@@ -372,8 +372,8 @@ describe('Operator recording stream termination', function() {
 			const program = {
 				id: '1',
 				start: now - 1000,
-				end: now + 60000,
-				seconds: 61,
+				end: now + 25000,
+				seconds: 26,
 				title: 'Interrupted stream test',
 				fullTitle: 'Interrupted stream test',
 				channel: {
@@ -426,23 +426,10 @@ describe('Operator recording stream termination', function() {
 				8000
 			);
 			await waitForCondition(
-				() => /NG RECORDING: INPUT STREAM (?:ABORTED|ERROR|CLOSED PREMATURELY)/.test(output),
-				'Operator did not finalize the interrupted stream as NG. Output:\n' + output,
-				3000
-			);
-			await waitForCondition(
-				() => {
-					try {
-						return JSON.parse(fs.readFileSync(path.join(dataDir, 'recording.json'), 'utf8')).length === 0;
-					} catch (error) {
-						if (error instanceof SyntaxError) {
-							return false;
-						}
-						throw error;
-					}
-				},
-				'Interrupted recording remained in recording.json',
-				3000
+				() => JSON.parse(fs.readFileSync(path.join(dataDir, 'recorded.json'), 'utf8')).length === 1 &&
+					JSON.parse(fs.readFileSync(path.join(dataDir, 'recording.json'), 'utf8')).length === 0,
+				'Operator did not go on after the interruption. Output:\n' + output,
+				8000
 			);
 			await waitForCondition(
 				() => fs.existsSync(recordedPath) && !processHasOpenPath(child.pid, recordedPath),
@@ -455,13 +442,14 @@ describe('Operator recording stream termination', function() {
 				3000
 			);
 
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'recording.json'), 'utf8')), []);
-			assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'recorded.json'), 'utf8')), []);
-			assert.strictEqual(fs.existsSync(path.join(dataDir, 'bitrate-stats.json')), false);
-			assert.strictEqual(fs.existsSync(thumbnailPath), false);
-			assert.strictEqual(fs.existsSync(ffmpegLog), false);
-			assert.strictEqual((output.match(/NG RECORDING: INPUT STREAM (?:ABORTED|ERROR|CLOSED PREMATURELY)/g) || []).length, 1);
-			assert.doesNotMatch(output, /WRITE: .*recorded\.json/);
+			const [recorded] = JSON.parse(fs.readFileSync(path.join(dataDir, 'recorded.json'), 'utf8'));
+			assert.strictEqual(recorded.recorded, recordedPath);
+			assert.strictEqual(recorded.operatorInterruptionCount, 1);
+			// The packet cut short is filled up, so the rest stays on packet boundaries.
+			const file = fs.readFileSync(recordedPath);
+			assert.strictEqual(file.length, 188 * 3);
+			assert.strictEqual(file.indexOf(0x42), 188 * 2);
+			assert.strictEqual(recordingConnections.length, 2);
 			assert.doesNotMatch(output, /uncaughtException/);
 
 			const exitPromise = waitForExit(child, 2000);

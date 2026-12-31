@@ -113,6 +113,12 @@ const config = require(CONFIG_FILE);
 const schedulerIntervalTime = 1000 * 60 * 10;// 最長10分毎
 const prepTime = getHandoffPrepMillis();// 録画開始前の準備猶予・末尾短縮の共通上限（ms）
 const recordingExpireGraceTime = 1000 * 60 * 5;// 終了後、データが5分届かなければ録画中固着として掃除
+// 番組の終了前に受信が切れたら、この間隔でつなぎ直す。
+const INPUT_RECONNECT_INTERVAL_MS = 3000;
+// つなぎ直してからTSが届くまで待つ時間の上限。Mirakurunは放送中の番組でなければ何も送ってこない。
+const INPUT_RECONNECT_DATA_TIMEOUT_MS = 20000;
+// Mirakurunが正常に閉じたとき、終了時刻までこの時間以内なら番組の終わりとみなす。
+const INPUT_END_MARGIN_MS = 30000;
 const recordingPriority = config.recordingPriority || 2;
 const storageThresholds = storageLow.resolveStorageThresholds(config);
 const storageLowSpaceThresholdMB = storageThresholds.cleanupThresholdMB;
@@ -4105,7 +4111,11 @@ function doRecord(program, stream) {
 
 	const tunerLookup = new AbortController();
 	let finalized = false;
-	let inputEnded = false;
+	let input = null;
+	let inputCut = null;
+	let reconnectTimer = null;
+	let reconnectRequest = null;
+	let receivedBytes = 0;
 	let probeDurationAfterClose = false;
 	let generateThumbnailAfterClose = false;
 	let finalizeFilenameAfterClose = false;
@@ -4124,24 +4134,123 @@ function doRecord(program, stream) {
 		finalize();
 	}
 
-	function onInputEnd() {
-		inputEnded = true;
-		finalize();
+	// 受信が切れても番組の終了前なら、録画とファイルは開いたままつなぎ直し、続きを書く。
+	function attachInput(source) {
+		input = source;
+		Object.defineProperty(program, '_stream', { enumerable: false, configurable: true, value: source });
+		let ended = false;
+		source.once('end', () => { ended = true; onInputLost(source, true); });
+		source.once('aborted', () => onInputLost(source, false, 'NG RECORDING: INPUT STREAM ABORTED'));
+		// aborted後にもerrorが続くため、error listenerは外さない
+		source.on('error', error => onInputLost(source, false, 'NG RECORDING: INPUT STREAM ERROR', error));
+		source.once('close', () => {
+			if (!ended) onInputLost(source, false, 'NG RECORDING: INPUT STREAM CLOSED PREMATURELY');
+		});
+		source.pipe(recFile, { end: false });
+		source.on('data', chunk => {
+			receivedBytes += chunk.length;
+			program._operatorLastDataAt = Date.now();
+			if (inputCut && source === input) onInputRecovered();
+		});
 	}
 
-	function onInputAborted() {
-		finalizeNg('NG RECORDING: INPUT STREAM ABORTED');
-	}
-
-	function onInputError(error) {
-		finalizeNg('NG RECORDING: INPUT STREAM ERROR', error);
-	}
-
-	function onInputClose() {
-		stream.removeListener('error', onInputError);
-		if (!inputEnded) {
-			finalizeNg('NG RECORDING: INPUT STREAM CLOSED PREMATURELY');
+	function onInputLost(source, clean, reason, error) {
+		if (finalized || source !== input) {
+			return;
 		}
+		input = null;
+		clearTimeout(reconnectTimer);
+		safeAbortStream(source, 'lost input');
+		if (!inputCut) {
+			const left = program.end - Date.now();
+			if (program._operatorNg || shutdownStarted || left <= (clean ? INPUT_END_MARGIN_MS : 0)) {
+				if (clean) finalize();
+				else finalizeNg(reason, error);
+				return;
+			}
+			inputCut = { at: Date.now(), clean, reason, error };
+			// 途中で切れたパケットを埋め、続きが188バイトの区切りから始まるようにする。
+			if (receivedBytes % 188) recFile.write(Buffer.alloc(188 - receivedBytes % 188, 0xff));
+			receivedBytes = 0;
+			operatorLog('WARNING: INPUT LOST: ' + (reason ? reason.replace('NG RECORDING: ', '') : 'closed by Mirakurun') + (error ? ' (' + (error.code || error.message) + ')' : '') +
+				', ' + Math.ceil(left / 1000) + 's left, reconnecting: ' + printProgram(program));
+		}
+		waitToReconnect();
+	}
+
+	function waitToReconnect() {
+		const left = program.end - Date.now();
+		if (left <= 0) {
+			finishWithoutInput(true);
+			return;
+		}
+		reconnectTimer = setTimeout(reconnectInput, Math.min(INPUT_RECONNECT_INTERVAL_MS, left));
+	}
+
+	function reconnectInput() {
+		const request = reconnectRequest = new AbortController();
+		const isCurrent = () => !finalized && reconnectRequest === request;
+		reconnectTimer = setTimeout(async () => {
+			const silent = input;
+			input = null;
+			reconnectRequest = null;
+			request.abort();
+			if (silent) safeAbortStream(silent, 'reconnect without data');
+			// 正常に閉じたあと、Mirakurunは動いているのに届かなければ、番組が予定より早く終わっている。
+			const ended = inputCut.clean && (await getMirakurunJson('/status', 1000)).ok;
+			if (finalized) return;
+			if (ended) finishWithoutInput(false);
+			else waitToReconnect();
+		}, INPUT_RECONNECT_DATA_TIMEOUT_MS);
+		mirakurun.getProgramStream({ id: program.mirakurunProgramId, decode: true, priority: program.priority, signal: request.signal }).then(source => {
+			if (!isCurrent()) {
+				source.on('error', () => {});
+				safeAbortStream(source, 'drop reconnected stream');
+				return;
+			}
+			attachInput(source);
+		}, error => {
+			if (!isCurrent()) return;
+			reconnectRequest = null;
+			clearTimeout(reconnectTimer);
+			// 早く終わった番組は、Mirakurunの番組表からも消えることがある。
+			if (inputCut.clean && /\(404 /.test(String(error?.message))) finishWithoutInput(false);
+			else waitToReconnect();
+		});
+	}
+
+	function onInputRecovered() {
+		clearTimeout(reconnectTimer);
+		reconnectRequest = null;
+		markInputInterrupted();
+		program.operatorResumedAt = Date.now();
+		operatorLog('INPUT RECOVERED: ' + Math.round((program.operatorResumedAt - inputCut.at) / 1000) + 's lost: ' + printProgram(program));
+		inputCut = null;
+		// 別のチューナーになっていることがある。
+		delete program.mirakurunDrop;
+		setTunerInfo(input);
+		writeRecordingData();
+	}
+
+	function markInputInterrupted() {
+		program.operatorInterruptedAt = inputCut.at;
+		program.operatorInterruptionCount = (Number(program.operatorInterruptionCount) || 0) + 1;
+	}
+
+	// 受信が戻らないまま終わった録画。それまでに録れた分は録画結果に残す。
+	function finishWithoutInput(interrupted) {
+		if (interrupted) markInputInterrupted();
+		program.operatorRecordingEnd = inputCut.at;
+		operatorLog((interrupted ? 'WARNING: INPUT NOT RECOVERED: ' : 'INPUT ENDED EARLY: ') + printProgram(program));
+		if (recFile.bytesWritten === 0) finalizeNg(inputCut.reason || 'NG RECORDING: NO INPUT', inputCut.error);
+		else finalize();
+	}
+
+	function setTunerInfo(source) {
+		Object.defineProperty(program, '_operatorTunerInfoPromise', {
+			enumerable: false, configurable: true,
+			value: identifyRecordingTuner(program, source, tunerLookup.signal)
+		});
 	}
 
 	function onOutputError(error) {
@@ -4150,11 +4259,6 @@ function doRecord(program, stream) {
 	}
 
 	// 録画プロセス終了時処理
-	stream.once('end', onInputEnd);
-	stream.once('aborted', onInputAborted);
-	// aborted後にもerrorが続くため、closeまではerror listenerを維持する
-	stream.on('error', onInputError);
-	stream.once('close', onInputClose);
 	recFile.once('error', onOutputError);
 	recFile.once('close', () => {
 		recFile.removeListener('error', onOutputError);
@@ -4201,11 +4305,6 @@ function doRecord(program, stream) {
 	});
 
 	// 内部用
-	Object.defineProperty(program, "_stream", {
-		enumerable: false,
-		configurable: true,
-		value: stream
-	});
 	Object.defineProperty(program, "_operatorFinalize", {
 		enumerable: false,
 		configurable: true,
@@ -4215,13 +4314,9 @@ function doRecord(program, stream) {
 		enumerable: false, configurable: true, writable: true, value: Date.now()
 	});
 
-	stream.pipe(recFile);
-	stream.on('data', () => { program._operatorLastDataAt = Date.now(); });
+	attachInput(stream);
 	recFile.once('open', () => externalNotifier.notify('start', program, '録画出力を開始しました。'));
-	Object.defineProperty(program, '_operatorTunerInfoPromise', {
-		enumerable: false, configurable: true,
-		value: identifyRecordingTuner(program, stream, tunerLookup.signal)
-	});
+	setTunerInfo(stream);
 
 	// 状態更新
 	writeRecordingData();
@@ -4235,13 +4330,13 @@ function doRecord(program, stream) {
 		finalized = true;
 		lastRecordingTransitionAt = Date.now();
 
-		stream.removeListener('end', onInputEnd);
-		stream.removeListener('aborted', onInputAborted);
+		clearTimeout(reconnectTimer);
+		reconnectRequest?.abort();
 
 		tunerLookup.abort();
 		applyMirakurunDropSnapshot(program);
 
-		safeAbortStream(stream, 'recording finalize');
+		if (input) safeAbortStream(input, 'recording finalize');
 
 		delete program._stream;
 		delete program._operatorFinalize;
