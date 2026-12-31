@@ -169,7 +169,7 @@ export async function deleteRecordings(series, targets, onProgress = () => {}) {
   const lines = targets.slice(0, 15).map(target => `・${target.label}`);
   if (targets.length > lines.length) lines.push(`・ほか ${targets.length - lines.length}件`);
   if (!window.confirm(`${series.title}\n選択した録画 ${targets.length}件\n\n${lines.join('\n')}\n\n${
-    lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}`)) return null;
+    lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}\n\nファイルが見つからない録画は、録画結果と履歴を台帳から削除します。`)) return null;
   const operations = targets.map(target => ({ recordedId: target.recordedId, title: target.title, phase: 'queued', token: null }));
   operations.forEach(operation => deleting.set(operation.recordedId, operation));
   notifyPending();
@@ -194,7 +194,9 @@ export async function deleteRecordings(series, targets, onProgress = () => {}) {
     }
     onProgress(job);
     const failed = job.failed.length ? ` ${job.failed.length}件は削除できませんでした。${[...new Set(job.failed.map(item => item.message))].join(' ')}` : '';
-    notifyResult({ recordedId: null, title: series.title }, `録画ファイルを${job.removed.length}件削除しました。${failed}${job.error || ''}`,
+    notifyResult({ recordedId: null, title: series.title }, `${[
+      job.removed.length > job.missing || !job.missing ? `録画ファイルを${job.removed.length - job.missing}件削除しました。` : '',
+      job.missing ? `ファイルが見つからない${job.missing}件は、台帳から削除しました。` : ''].join('')}${failed}${job.error || ''}`,
       failed || job.error ? 'warning' : 'activity');
   } catch (error) {
     notifyResult({ recordedId: null, title: series.title }, String(error?.message || error), 'error');

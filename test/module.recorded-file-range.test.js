@@ -461,13 +461,22 @@ it('rejects missing, ambiguous, active and locked targets before deleting the fi
 		start: 1760194800000, end: 1760196600000,
 		recording: { recordedId: 'other' }, deletion: null };
 	const cases = [
-		[{ match: [unrelated] }, 409, 'target-not-found'],
-		[{ match: [entry, { ...entry }] }, 409, 'ambiguous-target'],
 		[{ recording: [{ id: 'fixture', recorded: '/fixture.m2ts' }] }, 409, 'recording-active'],
 		[{ lockTimeout: true }, 503, 'RESERVATION_LOCK_TIMEOUT']
 	];
+	const historyCases = [
+		[{ match: [unrelated] }, 409, 'target-not-found'],
+		[{ match: [entry, { ...entry }] }, 409, 'ambiguous-target']
+	];
+	// The web UI deletes the file all the same and leaves such a history as it is.
+	for (const [options] of historyCases) {
+		const result = await deleteRecorded(recordedProgramScript, true, options);
+		assert.equal(result.status, 200);
+		assert.deepEqual(result.unlinked, ['/fixture.m2ts']);
+		assert.equal(result.writes['/match.json'], undefined);
+	}
 	for (const targetScript of [script, recordedProgramScript]) {
-		for (const [options, status, code] of cases) {
+		for (const [options, status, code] of targetScript === script ? [...historyCases, ...cases] : cases) {
 			const result = await deleteRecorded(targetScript, true, options);
 			assert.equal(result.status, status, code);
 			assert.equal(result.body.code, code);

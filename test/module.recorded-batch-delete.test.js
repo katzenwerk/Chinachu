@@ -22,6 +22,8 @@ test('a batch deletion removes only the files it may and saves both ledgers', as
 	for (const row of rows) if (row.id !== 'missing') fs.writeFileSync(row.recorded, 'x');
 	fs.writeFileSync(file('recorded'), JSON.stringify(rows));
 	fs.writeFileSync(file('recording'), JSON.stringify([rows[4]]));
+	for (const name of ['reserves', 'reserves2']) fs.writeFileSync(file(name), '[]');
+	fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ recordedDir: rec }));
 	fs.writeFileSync(file('match'), JSON.stringify(rows.slice(0, 6).map(row => ({ schemaVersion: 2, key: canonicalKey(row), status: 'RECORDED',
 		start: row.start, end: row.end, fullTitle: row.title, recording: { recordedId: row.id }, deletion: null }))));
 
@@ -36,9 +38,13 @@ test('a batch deletion removes only the files it may and saves both ledgers', as
 	const job = batch.state();
 	assert.equal(batch.holding(), false);
 	assert.equal(job.error, null);
-	assert.deepEqual(job.removed, ['one', 'two']);
-	assert.deepEqual(job.failed.map(item => item.id), ['missing', 'active', 'split', 'no-history', 'unknown']);
-	assert.deepEqual(fs.readdirSync(rec).sort(), ['active.m2ts', 'kept.m2ts', 'no-history.m2ts', 'split.m2ts']);
-	assert.deepEqual(read('recorded').map(row => row.id), ['kept', 'missing', 'active', 'split', 'no-history']);
+	// A recording the history does not name, as the second of one broadcast, is deleted like the others.
+	assert.deepEqual(job.removed, ['one', 'two', 'no-history', 'missing']);
+	assert.equal(job.missing, 1);
+	assert.deepEqual(job.failed.map(item => item.id), ['active', 'split', 'unknown']);
+	assert.deepEqual(fs.readdirSync(rec).sort(), ['active.m2ts', 'kept.m2ts', 'split.m2ts']);
+	assert.deepEqual(read('recorded').map(row => row.id), ['kept', 'active', 'split']);
 	assert.deepEqual(read('match').filter(row => row.deletion).map(row => [row.fullTitle, row.deletion.reason]), [['one', 'manual'], ['two', 'manual']]);
+	// Its history goes too, so that the file can be imported if it turns up.
+	assert.equal(read('match').some(row => row.fullTitle === 'missing'), false);
 });

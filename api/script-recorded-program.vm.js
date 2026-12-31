@@ -35,16 +35,6 @@ function findRecordedStorageDestination(program, recordedPath) {
 	return candidates[0] || null;
 }
 
-function targetAlreadyDeleted(item) {
-	if (Number(item && item.schemaVersion) === 2) return Boolean(item.deletion && item.deletion.reason !== 'recorded-missing');
-	var result = item && (item.recordingResult || item.recorded) || {};
-	var snapshot = result && result.snapshot || {};
-	var legacyProgram = item && item.program || {};
-	return [result, snapshot, legacyProgram].some(function(value) {
-		return value && (value.cleanupState === 'deleted' || value.deleted === true);
-	});
-}
-
 function sendDeletionResult(statusCode, result) {
 	response.setHeader('Content-Type', 'application/json; charset=utf-8');
 	response.head(statusCode);
@@ -132,20 +122,7 @@ async function deleteRecordedProgram(id) {
 			}
 
 			var matchItems = reservationStore.readArray(matchFile);
-			var targets = matchDeletionHistory.findTargets(matchItems, {
-				recordedEntries: [current],
-				requestedId: id,
-				path: recordedPath
-			});
-			if (targets.length !== 1) {
-				throw deletionFailure(targets.length > 1 ? 'ambiguous-target' : 'target-not-found',
-					targets.length > 1 ? '対応する録画履歴が複数あるため削除を中止しました。' : '対応する録画履歴がないため削除を中止しました。',
-					409, result);
-			}
-			if (targetAlreadyDeleted(targets[0])) {
-				throw deletionFailure('already-deleted', '録画履歴は既に削除済みです。', 409, result);
-			}
-
+			// The history has one row for a broadcast: of two recordings of it, one is in no row. That does not keep its file.
 			var outcome = matchDeletionHistory.markDeleted(matchItems, {
 				recordedEntries: [current],
 				requestedId: id,
@@ -153,9 +130,6 @@ async function deleteRecordedProgram(id) {
 				deletedAt: Date.now(),
 				reason: 'manual'
 			});
-			if (!outcome.changed) {
-				throw deletionFailure('match-update-conflict', '録画履歴を更新できないため削除を中止しました。', 500, result);
-			}
 
 			try {
 				fs.unlinkSync(recordedPath);
@@ -164,8 +138,10 @@ async function deleteRecordedProgram(id) {
 				throw deletionFailure('file-delete-failed', '録画ファイルを削除できませんでした。', 500, result);
 			}
 			try {
-				reservationStore.writeArrayAtomic(matchFile, matchItems);
-				result.matchUpdated = true;
+				if (outcome.changed) {
+					reservationStore.writeArrayAtomic(matchFile, matchItems);
+					result.matchUpdated = true;
+				}
 			} catch (error) {
 				throw deletionFailure('match-update-failed', '録画ファイルは削除されましたが、録画履歴の保存に失敗しました。再削除しないでください。', 500, result);
 			}

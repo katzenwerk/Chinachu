@@ -842,7 +842,7 @@ function appendLogoRow(host, { className, label, count, items, appendLogo, appen
 const recordingSize = recording => Number(recording.savedTsAnalysis?.file?.size) || 0;
 
 // Every recording of an episode in full, to select the ones to delete. The logo keeps its usual menu.
-function appendDuplicateRows(host, events, context, episode) {
+function appendSelectableRows(host, events, context, episode) {
   for (const event of events) {
     const recordings = event.recordings.filter(recording => recording.current && !recording.deleted && !recording.fileMissing);
     for (const recording of recordings) {
@@ -853,11 +853,11 @@ function appendDuplicateRows(host, events, context, episode) {
       const check = document.createElement('input');
       check.type = 'checkbox';
       check.dataset.duplicateRecording = recording.recordedId;
-      check.checked = context.duplicateSelection.has(recording.recordedId);
+      check.checked = context.recordingSelection.has(recording.recordedId);
       // The file cannot be reached to delete it.
       check.disabled = recording.storageAway === true;
       if (check.disabled) label.title = STORAGE_AWAY_TEXT;
-      check.addEventListener('change', () => context.selectDuplicate(recording.recordedId, check.checked));
+      check.addEventListener('change', () => context.selectRecording(recording.recordedId, check.checked));
       const description = document.createElement('span');
       const size = recordingSize(recording);
       description.textContent = [eventTimeLabel(event), recordings.length > 1 ? `#${recording.recordedId}` : '',
@@ -955,7 +955,7 @@ function createEpisodeCard(episode, context) {
       .sort((left, right) => Number(left.start || 0) - Number(right.start || 0));
     // Counted like the series heading: recordings whose file still exists. Deleted ones keep their faded logos.
     const currentRecordings = episode.recordings.filter(recording => !recording.deleted && !recording.fileMissing).length;
-    if (context.duplicatesOnly) appendDuplicateRows(eventRows, recordingEvents, context, episode);
+    if (context.selecting) appendSelectableRows(eventRows, recordingEvents, context, episode);
     else appendEventRow(eventRows, '録画', currentRecordings, recordingEvents, context, 'recording', episode.confirmed ? episode.number : null, episode);
     appendEventRow(eventRows, '予約', episode.reservations.length, reservationEvents, context, 'reservation');
     // Shown only with the header's "skipped" option; the menu offers to cancel the skip.
@@ -1056,68 +1056,70 @@ function renderSeriesDetail(host, series, tab, context) {
   const episodeCards = new Map();
   // Episodes listed as duplicates stay until the page is left, to check the recording that remains.
   const listedDuplicates = new Set();
-  const duplicateSelection = new Set();
-  let deletingDuplicates = false;
-  let duplicateFailures = 0;
-  const removedDuplicates = new Set();
-  const duplicateBar = document.createElement('div');
-  duplicateBar.className = 'series-duplicate-bar';
-  const duplicateStatus = document.createElement('span');
-  duplicateStatus.setAttribute('role', 'status');
-  const clearDuplicates = document.createElement('button');
-  clearDuplicates.type = 'button';
-  clearDuplicates.className = 'button';
-  clearDuplicates.textContent = '選択を解除';
-  const deleteDuplicates = document.createElement('button');
-  deleteDuplicates.type = 'button';
-  deleteDuplicates.className = 'button is-danger';
-  deleteDuplicates.textContent = '選択した録画を削除…';
-  duplicateBar.append(duplicateStatus, clearDuplicates, deleteDuplicates);
+  // The duplicates can always be selected; elsewhere the button turns the logos into rows to select.
+  let selecting = false;
+  const recordingSelection = new Set();
+  let deletingSelection = false;
+  let selectionFailures = 0;
+  const removedRecordings = new Set();
+  const selectionBar = document.createElement('div');
+  selectionBar.className = 'series-duplicate-bar';
+  const selectionStatus = document.createElement('span');
+  selectionStatus.setAttribute('role', 'status');
+  const clearSelection = document.createElement('button');
+  clearSelection.type = 'button';
+  clearSelection.className = 'button';
+  clearSelection.textContent = '選択を解除';
+  const deleteSelection = document.createElement('button');
+  deleteSelection.type = 'button';
+  deleteSelection.className = 'button is-danger';
+  deleteSelection.textContent = '選択した録画を削除…';
+  selectionBar.append(selectionStatus, clearSelection, deleteSelection);
   // The selected recordings still there, each once though it may be listed at several episodes.
-  function selectedDuplicates() {
+  function selectedRecordings() {
     const found = new Map();
     for (const episode of currentSeries.episodes) for (const event of episode.events || []) for (const recording of event.recordings || []) {
-      if (!duplicateSelection.has(recording.recordedId) || !recording.current || recording.deleted || fileAway(recording) || removedDuplicates.has(recording.recordedId)) continue;
+      if (!recordingSelection.has(recording.recordedId) || !recording.current || recording.deleted || fileAway(recording) || removedRecordings.has(recording.recordedId)) continue;
       const known = found.get(recording.recordedId);
       if (known) known.episodes.push(episode.number);
-      else found.set(recording.recordedId, { event, recording, episodes: [episode.number] });
+      else found.set(recording.recordedId, { event, recording, episodes: [episode.number], label: episode.label });
     }
     return [...found.values()];
   }
-  function updateDuplicateBar() {
-    const selected = selectedDuplicates();
-    duplicateBar.hidden = !eventContext.duplicatesOnly || !selected.length && !deletingDuplicates;
+  function updateSelectionBar() {
+    const selected = selectedRecordings();
+    selectionBar.hidden = !deletingSelection && (!eventContext.selecting || !selected.length);
     for (const check of grid.querySelectorAll('[data-duplicate-recording]')) {
       const id = check.dataset.duplicateRecording;
-      check.checked = duplicateSelection.has(id);
-      if (removedDuplicates.has(id)) check.disabled = true;
-      check.closest('.series-duplicate-row').classList.toggle('is-removed', removedDuplicates.has(id));
+      check.checked = recordingSelection.has(id);
+      if (removedRecordings.has(id)) check.disabled = true;
+      check.closest('.series-duplicate-row').classList.toggle('is-removed', removedRecordings.has(id));
     }
-    clearDuplicates.disabled = deleteDuplicates.disabled = deletingDuplicates;
-    if (deletingDuplicates) return;
+    clearSelection.disabled = deleteSelection.disabled = deletingSelection;
+    if (deletingSelection) return;
     const size = selected.reduce((total, { recording }) => total + recordingSize(recording), 0);
-    duplicateStatus.textContent = [`${selected.length}件を選択中`, size ? fileSizeLabel(size) : '',
-      duplicateFailures ? `${duplicateFailures}件は削除できませんでした` : ''].filter(Boolean).join(' · ');
+    selectionStatus.textContent = [`${selected.length}件を選択中`, size ? fileSizeLabel(size) : '',
+      selectionFailures ? `${selectionFailures}件は削除できませんでした` : ''].filter(Boolean).join(' · ');
   }
-  clearDuplicates.addEventListener('click', () => { duplicateSelection.clear(); updateDuplicateBar(); });
-  deleteDuplicates.addEventListener('click', async () => {
-    const targets = selectedDuplicates().map(({ event, recording, episodes }) => ({ recordedId: recording.recordedId,
-      title: text(event.fullTitle, event.title), label: `第${episodeRanges(episodes)}話 ${eventTimeLabel(event)}` }));
-    if (!targets.length || deletingDuplicates) return;
-    deletingDuplicates = true;
-    duplicateFailures = 0;
+  clearSelection.addEventListener('click', () => { recordingSelection.clear(); updateSelectionBar(); });
+  deleteSelection.addEventListener('click', async () => {
+    const targets = selectedRecordings().map(({ event, recording, episodes, label }) => ({ recordedId: recording.recordedId,
+      title: text(event.fullTitle, event.title), label: `${episodes.every(Number.isFinite) ? `第${episodeRanges(episodes)}話` : label} ${eventTimeLabel(event)}` }));
+    if (!targets.length || deletingSelection) return;
+    deletingSelection = true;
+    selectionFailures = 0;
     try {
       const removed = await deleteRecordings(currentSeries, targets, job => {
-        job.removed.forEach(id => removedDuplicates.add(id));
-        duplicateStatus.textContent = `削除しています… ${job.removed.length + job.failed.length} / ${job.total}件`;
-        updateDuplicateBar();
+        job.removed.forEach(id => removedRecordings.add(id));
+        selectionStatus.textContent = `${job.waiting ? 'ほかの処理が終わるのを待っています…' : '削除しています…'} ${job.removed.length + job.failed.length} / ${job.total}件`;
+        updateSelectionBar();
       });
       // Those that failed stay selected.
-      removed?.forEach(id => duplicateSelection.delete(id));
-      if (removed) duplicateFailures = targets.length - removed.size;
+      removed?.forEach(id => recordingSelection.delete(id));
+      if (removed) selectionFailures = targets.length - removed.size;
     } finally {
-      deletingDuplicates = false;
-      updateDuplicateBar();
+      deletingSelection = false;
+      updateSelectionBar();
     }
   });
   host.replaceChildren();
@@ -1177,6 +1179,18 @@ function renderSeriesDetail(host, series, tab, context) {
   hiddenButton.type = 'button';
   hiddenButton.className = 'button series-data-button';
   hiddenButton.addEventListener('click', () => eventContext.setHidden(currentSeries.tid, !currentSeries.hidden));
+  const selectButton = document.createElement('button');
+  selectButton.type = 'button';
+  selectButton.className = 'button series-data-button';
+  selectButton.addEventListener('click', () => {
+    selecting = !selecting;
+    recordingSelection.clear();
+    selectionFailures = 0;
+    updateHeader();
+    const anchor = seriesScrollAnchor(grid);
+    episodeCards.clear();
+    renderGrid(false, anchor);
+  });
   const grid = document.createElement('section');
   grid.className = 'panel series-episode-grid';
 
@@ -1218,20 +1232,27 @@ function renderSeriesDetail(host, series, tab, context) {
     hiddenButton.textContent = currentSeries.hidden ? 'シリーズを再表示' : 'シリーズを非表示';
     hiddenButton.hidden = currentSeries.libraryOnly || !Number.isInteger(Number(currentSeries.tid)) || Number(currentSeries.tid) <= 0;
     renameButton.hidden = currentSeries.counts.currentRecordings === 0;
+    selectButton.textContent = selecting ? '選択を終わる' : '録画を選択';
+    selectButton.setAttribute('aria-pressed', String(selecting));
+    selectButton.hidden = !selecting && currentSeries.counts.currentRecordings === 0;
   }
 
   function renderGrid(firstRender = false, previousAnchor = null) {
-    // The duplicates spell out every recording, so their cards keep their own width.
-    grid.classList.toggle('is-duplicates', eventContext.duplicatesOnly);
-    Object.assign(eventContext, { duplicateSelection, selectDuplicate(id, selected) {
-      duplicateFailures = 0;
-      if (selected) duplicateSelection.add(id);
-      else duplicateSelection.delete(id);
-      updateDuplicateBar();
+    eventContext.selecting = eventContext.duplicatesOnly || selecting;
+    // Rows spell out every recording, so their cards keep their own width.
+    grid.classList.toggle('is-duplicates', eventContext.selecting);
+    Object.assign(eventContext, { recordingSelection, selectRecording(id, selected) {
+      selectionFailures = 0;
+      if (selected) recordingSelection.add(id);
+      else recordingSelection.delete(id);
+      updateSelectionBar();
     } });
-    if (!eventContext.duplicatesOnly) {
+    if (!eventContext.selecting) {
       grid.dataset.columns = columns;
       grid.dataset.mobileColumns = mobileColumns;
+    } else {
+      delete grid.dataset.columns;
+      delete grid.dataset.mobileColumns;
     }
     const anchor = firstRender ? null : previousAnchor || seriesScrollAnchor(grid);
     const nextCards = new Map();
@@ -1276,7 +1297,7 @@ function renderSeriesDetail(host, series, tab, context) {
     reconcileSeriesChildren(grid, cards);
     episodeCards.clear();
     nextCards.forEach((value, key) => episodeCards.set(key, value));
-    updateDuplicateBar();
+    updateSelectionBar();
     keepSeriesAnchor(anchor);
     if (firstRender) {
       const targetEpisode = grid.querySelector('.series-episode-card.is-targeted');
@@ -1289,18 +1310,18 @@ function renderSeriesDetail(host, series, tab, context) {
   columnSelect.addEventListener('change', () => {
     columns = columnSelect.value;
     writePreference(COLUMNS_KEY, columns);
-    grid.dataset.columns = columns;
+    if (!eventContext.selecting) grid.dataset.columns = columns;
   });
   mobileColumnSelect.addEventListener('change', () => {
     mobileColumns = mobileColumnSelect.value;
     writePreference(MOBILE_COLUMNS_KEY, mobileColumns);
-    grid.dataset.mobileColumns = mobileColumns;
+    if (!eventContext.selecting) grid.dataset.mobileColumns = mobileColumns;
   });
   updateHeader();
   renderGrid(true);
-  host.append(back, header, grid, duplicateBar);
+  host.append(back, header, grid, selectionBar);
   return {
-    root: grid, seriesId: series.id, columnSelect, mobileColumnSelect, skippedSelect, renameButton, hiddenButton,
+    root: grid, seriesId: series.id, columnSelect, mobileColumnSelect, skippedSelect, selectButton, renameButton, hiddenButton,
     update(nextSeries, nextContext) {
       const anchor = seriesScrollAnchor(grid);
       currentSeries = nextSeries;
@@ -1963,7 +1984,7 @@ export function renderSeriesPage(rootContainer, query = new URLSearchParams(), o
           detailView = renderSeriesDetail(container, selected, tab, eventContext);
           installHeader(data, {
             showTabs: false,
-            detailControls: [...(eventContext.duplicatesOnly ? [] : [detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect]), detailView.renameButton, detailView.hiddenButton]
+            detailControls: [...(eventContext.duplicatesOnly ? [] : [detailView.columnSelect, detailView.mobileColumnSelect, detailView.skippedSelect, detailView.selectButton]), detailView.renameButton, detailView.hiddenButton]
           });
         }
         return;

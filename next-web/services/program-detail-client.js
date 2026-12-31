@@ -187,7 +187,7 @@ export async function deleteRecordedProgram(recordedId, token) {
     });
   }
   if (!result || result.status !== 'complete' || result.fileDeleted !== true ||
-      result.matchUpdated !== true || result.recordedUpdated !== true) {
+      result.recordedUpdated !== true) {
     throw new ProgramDetailError('invalid-delete-response', '削除結果を確認できませんでした', { result });
   }
   invalidateResources(['recorded', 'storage']);
