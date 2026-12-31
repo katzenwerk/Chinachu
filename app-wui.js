@@ -378,10 +378,25 @@ async function repeatRecordings() {
 		fs.promises.access(require('node:path').resolve(__dirname, files.get(item.recordedId))).then(() => true, () => false)));
 	return JSON.stringify({ schemaVersion: 1, repeats: repeats.filter((item, index) => present[index]) });
 }
+// The episodes before and after a recording or MP4, for the player.
+async function episodesToPlay(kind, id) {
+	const found = JSON.parse(await seriesService.request('library', { around: kind, id }));
+	const recordings = new Map((recorded || []).map(row => [String(row.id), row]));
+	const mp4 = new Map(require('./lib/library-mp4-import').readLibrary(__dirname).map(row => [String(row.id), row]));
+	const row = kind === 'ts' ? recordings.get(id) : mp4.get(id);
+	const current = { kind, id, start: Number(kind === 'ts' ? row?.start : row?.name?.startMs) || null, channelId: kind === 'ts' ? row?.channel?.id : row?.program?.channel?.id };
+	const rowOf = file => (file.kind === 'ts' ? recordings : mp4).get(file.id);
+	const exists = file => {
+		const target = file.kind === 'ts' ? rowOf(file)?.recorded : rowOf(file)?.path;
+		return target ? fs.promises.access(require('node:path').resolve(__dirname, target)).then(() => true, () => false) : false;
+	};
+	return JSON.stringify({ schemaVersion: 1, ...await require('./lib/next-episode').chooseEpisodes(found, current, rowOf, exists) });
+}
 // Recordings on a disk that is away are shown as missing; the ledgers stay as they are.
 const storageAway = require('./lib/storage-presence').createAwayLookup(__dirname, () => storageHealth.getDestinations(config));
 const seriesResponses = { ...seriesService, async request(command, input = {}) {
 	if (command === 'repeats') return repeatRecordings();
+	if (command === 'episodes') return episodesToPlay(input.kind, input.id);
 	const body = await seriesService.request(command, input);
 	return command === 'view' && input.mode !== 'overview' || command === 'library' && input.id ?
 		seriesRecordingResults.attachRecordingResults(body, recorded || [], storageAway()) : body;
@@ -1439,7 +1454,7 @@ function httpServerMain(req, res, query) {
 				scheduleResponse: getScheduleResponse,
 				sendJsonArray: sendJsonArray,
 				libraryMedia: { find: id => libraryMedia.findMp4(__dirname, config, id), serve: libraryMedia.serveMp4,
-					chapters: libraryMedia.readChapters, thumbnail: libraryThumbnails.get, maintenance: libraryMaintenance,
+					chapters: libraryMedia.readChapters, frame: require('./lib/video-frame').sendFrame, thumbnail: libraryThumbnails.get, maintenance: libraryMaintenance,
 					unregister: id => require('./lib/library-mp4-import').unregisterMp4(__dirname, id) },
 				libraryFiles: input => libraryCatalog.page(input, recorded || [], matchCache.getItems(), schedule || []),
 				librarySummary: () => libraryCatalog.summary(recorded || [], matchCache.getItems(), schedule || []),

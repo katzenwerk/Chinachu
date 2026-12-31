@@ -9,6 +9,10 @@ export class TranscodeEngine extends VideoEngine {
 	#closeUrl = null;
 	#recordingStart = 0;
 	#captionNote = NO_CAPTIONS;
+	#source = null;
+	/** At the end the server's session is closed, so playing or seeking from there opens a new one. */
+	#finished = false;
+	#reopening = null;
 
 	/**
 	 * recordingStart (ms since epoch): chase playback, whose playlist runs to the programme's end.
@@ -18,7 +22,10 @@ export class TranscodeEngine extends VideoEngine {
 		super(ENGINE_TRANSCODE, video, { seek: !live, rate: !live, live });
 		this.#recordingStart = recordingStart > 0 ? recordingStart : 0;
 		this.#captionNote = captionNote;
-		this.listen(video, 'ended', () => this.#closeSession());
+		this.listen(video, 'ended', () => {
+			this.#finished = Boolean(this.#closeUrl);
+			this.#closeSession();
+		});
 		// The status line keeps the controls on screen while it has text, so clear it once playing.
 		// (The captions control is hidden for this engine, which tells the viewer captions are unavailable.)
 		this.listen(video, 'playing', () => this.emit('status', ''));
@@ -27,6 +34,7 @@ export class TranscodeEngine extends VideoEngine {
 	/** source: { hlsUrl, mp4Url } */
 	async load({ hlsUrl, mp4Url } = {}, { startSeconds = 0 } = {}) {
 		const video = this.video;
+		this.#source = { hlsUrl, mp4Url };
 		const hls = Boolean(hlsUrl) && supportsNativeHls(video) && typeof window.fetch === 'function';
 		this.emit('status', (hls ? 'トランスコードを準備中…' : 'トランスコードした映像を読み込み中…') + this.#captionNote);
 		if (hls) {
@@ -72,7 +80,25 @@ export class TranscodeEngine extends VideoEngine {
 			const recorded = (Date.now() - this.#recordingStart) / 1000 - 15;
 			seconds = Math.max(0, Math.min(seconds, recorded));
 		}
+		if (this.#finished) {
+			void this.#reopen(Math.max(0, Math.min(seconds, this.duration || 0))).catch(() => {});
+			return true;
+		}
 		return super.seek(seconds);
+	}
+
+	play() {
+		if (this.#finished) this.#reopen(0);
+		return this.#reopening ? this.#reopening.then(() => super.play()) : super.play();
+	}
+
+	#reopen(startSeconds) {
+		this.#finished = false;
+		const reopening = this.load(this.#source, { startSeconds });
+		this.#reopening = reopening;
+		const done = () => { if (this.#reopening === reopening) this.#reopening = null; };
+		reopening.then(done, error => { done(); if (!this.destroyed) this.emit('status', error.message); });
+		return reopening;
 	}
 
 	mediaFailed() {

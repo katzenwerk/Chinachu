@@ -18,6 +18,19 @@
 			var file = await libraryMedia.find(request.param && request.param.id);
 			return libraryMedia.serve(request, response, file);
 		}
+		if (request.type === 'jpg' && request.url.split('?')[0] === '/api/library/frame.jpg') {
+			var at = Number(request.query.at);
+			if (!(at >= 0) || !Number.isFinite(at) || !request.query.id) return response.error(400);
+			var source;
+			if (request.query.kind === 'mp4') source = (await libraryMedia.find(request.query.id)).real;
+			else if (request.query.kind === 'ts') {
+				var program = matchDetailResolver.resolveRecordedProgram(request.query.id, matchCache.getItems(), data).program;
+				if (!program) return response.error(404);
+				if (program._recordedDeleted || program.fileMissing || !program.recorded) return response.error(410);
+				source = program.recorded;
+			} else return response.error(400);
+			return libraryMedia.frame(response, source, at);
+		}
 		if (request.type === 'jpg') {
 			var thumbnail = await libraryMedia.thumbnail(request.param && request.param.id);
 			if (!thumbnail?.length) return response.error(404);
@@ -47,6 +60,12 @@
 			return response.end(JSON.stringify(Object.assign({ schemaVersion: 1 }, files)));
 		}
 		if (!seriesService || typeof seriesService.request !== 'function') return response.error(501);
+		if (route === '/api/library/episodes.json') {
+			if (Object.keys(input).length !== 2 || ['ts', 'mp4'].indexOf(input.kind) === -1 || typeof input.id !== 'string' || !input.id) return response.error(400);
+			var episodes = await seriesService.request('episodes', { kind: input.kind, id: input.id });
+			response.head(200);
+			return response.end(episodes);
+		}
 		if (request.param?.id && route.endsWith('/series.json')) {
 			var context = await seriesService.request('library', { fileId: request.param.id });
 			response.head(200);

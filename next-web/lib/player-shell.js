@@ -5,7 +5,7 @@ import { loadCaptionPreference, saveCaptionPreference } from './player-caption-p
 import { createPlayerCaptions } from './player-captions.js';
 import { setControlLabel } from './player-control-icons.js';
 import { isStageFullscreen, setCaptionsButtonState, setFullscreenButtonState, toggleStageFullscreen } from './player-common.js';
-import { isIPhoneOrIPad, PLAYBACK_ENGINE_LABELS } from './player-device.js';
+import { isIPhoneOrIPad, ENGINE_TRANSCODE, PLAYBACK_ENGINE_LABELS } from './player-device.js';
 
 const SEEK_SECONDS = 15;
 const HIDE_DELAY = 2000;
@@ -44,6 +44,9 @@ function focusWithoutScroll(target) {
 		target.focus();
 	}
 }
+
+// The bar has little room, so the long name is shortened there; its tooltip and the settings keep it whole.
+const SHORT_ENGINE_LABELS = { [ENGINE_TRANSCODE]: 'トラスコ' };
 
 /**
  * A dialog above the page that hosts one player. Escape, a click outside the
@@ -96,12 +99,13 @@ export function createPlayerOverlay({ ariaLabel, onClose }) {
 /**
  * Build the player frame into container.
  * kind: 'live' | 'recorded' | 'chase'. variant: 'overlay' (dialog) | 'inline' (inside a page).
+ * viewing: what viewing() of the player before this one gave, to go on with the same settings.
  * Top: channel, badge, title and description, the live programme's mini gauge, and the close button.
  * Centre: 15 seconds back, play/pause, 15 seconds forward.
  * Bottom: status, the timeline (not for live, which cannot seek), then volume and
  * audio on the left and retry, captions, speed, playback engine and fullscreen on the right.
  */
-export function createPlayerShell(container, { kind = 'recorded', variant = 'overlay', programInfo = {}, statusElement = null, onClose = null } = {}) {
+export function createPlayerShell(container, { kind = 'recorded', variant = 'overlay', programInfo = {}, statusElement = null, onClose = null, viewing = null } = {}) {
 	const live = kind === 'live';
 	const stage = element('div', 'player-stage');
 	stage.dataset.kind = kind;
@@ -162,6 +166,15 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	const progress = element('div', 'player-progress');
 	const timeline = element('input', 'player-timeline');
 	const time = element('span', 'player-time');
+	const timelineHint = element('span', 'player-timeline-hint');
+	timelineHint.setAttribute('aria-hidden', 'true');
+	timelineHint.hidden = true;
+	const hintImage = element('img', 'player-timeline-frame');
+	hintImage.alt = '';
+	hintImage.hidden = true;
+	const hintLabel = element('span', 'player-timeline-label');
+	const hintTime = element('span');
+	timelineHint.append(hintImage, hintLabel, hintTime);
 	const liveProgress = { root: progress, start: element('span', 'player-live-start'), end: element('span', 'player-live-end'),
 		bar: element('div', 'player-live-bar'), fill: element('span', 'player-live-fill') };
 	if (live) {
@@ -177,7 +190,7 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		timeline.min = '0';
 		timeline.step = '0.1';
 		timeline.setAttribute('aria-label', '再生位置');
-		progress.append(timeline, time);
+		progress.append(timeline, time, timelineHint);
 	}
 	// Live: a TV-style mini gauge (start ━━── end) in the header, so the bottom shows a bar only when it seeks.
 	if (live) {
@@ -228,7 +241,7 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		const value = (step / 10).toFixed(1);
 		speedSelect.add(new Option(value + '×', value));
 	}
-	speedSelect.value = '1.0';
+	speedSelect.value = viewing?.speed || '1.0';
 	speedSelect.hidden = true;
 	// Lists the engines the player may use here (configured one first); the player switches on change.
 	const engineSelect = element('select', 'player-engine');
@@ -250,8 +263,8 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	let engineListeners = [];
 	let destroyed = false;
 	let captionsEnabled = loadCaptionPreference();
-	let volumeLevel = 1;
-	let muted = false;
+	let volumeLevel = viewing?.volume ?? 1;
+	let muted = viewing?.muted === true;
 	let hideTimer = null;
 	let feedbackTimer = null;
 	let hovered = false;
@@ -320,6 +333,9 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 		const seekable = engine.capabilities.seek && Number.isFinite(duration) && duration > 0;
 		timeline.disabled = backButton.disabled = forwardButton.disabled = !seekable;
 		timeline.max = seekable ? String(duration) : '0';
+		// Room for the longest text from the start, so the timeline keeps its length as digits are added.
+		const longest = seekable ? formatPlaybackTime(duration) : '';
+		time.style.minWidth = longest ? `${longest.length * 2 + 3}ch` : '';
 		if (previewing) return;
 		const current = engine.currentTime || 0;
 		timeline.value = String(current);
@@ -475,8 +491,85 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 	listen(picture, 'dblclick', event => {
 		if (!event.target.closest('button')) void toggleFullscreen();
 	});
+	// The time under the pointer, or under the thumb while it is dragged.
+	const TIMELINE_THUMB = 12;
+	let timelineLabel = () => '';
+	const showTimelineHint = seconds => {
+		const max = Number(timeline.max);
+		timelineHint.hidden = !(max > 0) || timeline.disabled;
+		if (timelineHint.hidden) return;
+		hintLabel.textContent = timelineLabel(seconds);
+		hintTime.textContent = formatPlaybackTime(seconds);
+		const track = timeline.getBoundingClientRect();
+		const box = progress.getBoundingClientRect();
+		const half = timelineHint.offsetWidth / 2;
+		const at = track.left - box.left + TIMELINE_THUMB / 2 + seconds / max * (track.width - TIMELINE_THUMB);
+		timelineHint.style.left = Math.max(half, Math.min(box.width - half, at)) + 'px';
+	};
+	// A picture of the scene, once the mouse rests: made by the server one at a time, and kept here while the player is open.
+	const FRAME_STEP = 2;
+	const FRAME_REST_MS = 200;
+	const frames = new Map();
+	let frameUrl = null;
+	let frameTimer = null;
+	let frameRequest = null;
+	const stopFrame = () => {
+		window.clearTimeout(frameTimer);
+		frameRequest?.abort();
+		frameRequest = null;
+	};
+	disposers.push(() => {
+		stopFrame();
+		for (const url of frames.values()) URL.revokeObjectURL(url);
+		frames.clear();
+	});
+	const showTimelineFrame = seconds => {
+		const at = Math.floor(seconds / FRAME_STEP) * FRAME_STEP;
+		stopFrame();
+		const show = url => {
+			// Placed once the picture has its width, or it would stick out at the ends.
+			hintImage.onload = () => showTimelineHint(seconds);
+			hintImage.src = url;
+			hintImage.hidden = false;
+			showTimelineHint(seconds);
+		};
+		if (frames.has(at)) return show(frames.get(at));
+		hintImage.onload = null;
+		hintImage.hidden = true;
+		showTimelineHint(seconds);
+		frameTimer = window.setTimeout(async () => {
+			const request = frameRequest = new AbortController();
+			try {
+				const response = await fetch(frameUrl(at), { cache: 'no-store', signal: request.signal });
+				if (!response.ok) return;
+				const url = URL.createObjectURL(await response.blob());
+				if (destroyed) return URL.revokeObjectURL(url);
+				frames.set(at, url);
+				if (frameRequest === request) show(url);
+			} catch (_) { /* The time alone is shown. */ }
+		}, FRAME_REST_MS);
+	};
+	const hideTimelineHint = () => {
+		stopFrame();
+		hintImage.onload = null;
+		hintImage.hidden = true;
+		timelineHint.hidden = true;
+	};
+	listen(timeline, 'pointermove', event => {
+		if (previewing || event.pointerType !== 'mouse') return;
+		const track = timeline.getBoundingClientRect();
+		const ratio = (event.clientX - track.left - TIMELINE_THUMB / 2) / (track.width - TIMELINE_THUMB);
+		const seconds = Math.max(0, Math.min(1, ratio)) * Number(timeline.max);
+		if (frameUrl && !timeline.disabled) showTimelineFrame(seconds);
+		else showTimelineHint(seconds);
+	});
+	for (const type of ['pointerleave', 'pointerup', 'pointercancel', 'change', 'blur']) listen(timeline, type, hideTimelineHint);
 	listen(timeline, 'input', () => {
 		previewing = true;
+		stopFrame();
+		hintImage.onload = null;
+		hintImage.hidden = true;
+		showTimelineHint(timeline.valueAsNumber);
 		const preview = formatPlaybackTime(timeline.valueAsNumber);
 		timeline.setAttribute('aria-valuetext', preview);
 		time.textContent = preview + ' / ' + formatPlaybackTime(engine?.duration || 0);
@@ -549,23 +642,31 @@ export function createPlayerShell(container, { kind = 'recorded', variant = 'ove
 
 	updateVolume();
 	attachEngine(null);
+	if (viewing?.fullscreen) void toggleFullscreen();
 
 	return {
 		stage, picture, video, captions, status, retryButton, liveProgress,
 		get engine() { return engine; },
 		attachEngine,
+		close: () => onClose?.(),
 		setProgramInfo,
 		setCaptionEnabled,
+		/** url(seconds) gives a picture of that position, shown when the mouse rests on the timeline. */
+		setTimelineFrames(url) { frameUrl = url; },
+		/** label(seconds) names that position above the time, or gives ''. */
+		setTimelineLabel(label) { timelineLabel = label; },
 		setStatus(text) { status.textContent = text || ''; },
 		/** Offer engines (in order) in the playback engine control and mark the selected one. */
 		setEngineChoices(types, selected) {
-			engineSelect.replaceChildren(...types.map(type => new Option(PLAYBACK_ENGINE_LABELS[type] || type, type)));
+			engineSelect.replaceChildren(...types.map(type => new Option(SHORT_ENGINE_LABELS[type] || PLAYBACK_ENGINE_LABELS[type] || type, type)));
 			engineSelect.value = selected;
+			engineSelect.title = '再生方式：' + (PLAYBACK_ENGINE_LABELS[selected] || selected);
 			engineSelect.hidden = types.length < 2;
 		},
 		engineLabel: type => PLAYBACK_ENGINE_LABELS[type] || type,
 		/** handler(type) runs when the viewer picks another engine. */
 		onEngineChange(handler) { listen(engineSelect, 'change', () => handler(engineSelect.value)); },
+		viewing: () => ({ volume: volumeLevel, muted, speed: speedSelect.value, fullscreen: isStageFullscreen(stage, EXPANDED) }),
 		focusPicture() { focusWithoutScroll(picture); },
 		show,
 		destroy() {

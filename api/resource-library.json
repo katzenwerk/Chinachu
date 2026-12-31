@@ -35,6 +35,16 @@
       "json"
     ]
   },
+  "/episodes": {
+    "script": "library",
+    "methods": ["get"],
+    "types": ["json"]
+  },
+  "/frame": {
+    "script": "library",
+    "methods": ["get"],
+    "types": ["jpg"]
+  },
   "/:id/series": {
     "script": "library",
     "methods": ["get"],

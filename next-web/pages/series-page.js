@@ -15,6 +15,7 @@ import { createRecordedContextMenu } from '../components/recorded-context-menu.j
 import { createHomeProgramContextMenu } from '../components/home-program-context-menu.js';
 import { invalidateResources } from '../services/api-client.js';
 import { openRecordedPlaybackOverlay } from '../services/live-player-adapter.js';
+import { episodeStartSeconds } from '../services/episode-start.js';
 import { playLibraryFile, downloadLibraryFile } from '../services/library-playback.js';
 import { programActionItems } from '../services/program-actions.js';
 import { buildMp4DetailModel } from '../services/program-detail-model.js';
@@ -636,30 +637,10 @@ function seriesEventContext(event, context) {
   };
 }
 
-// Episode boundaries are schedule-based estimates, not scene/chapter markers.
 function episodePlaybackStart(context, recording) {
-  const episodes = context?.episodes;
-  const selected = context?.selectedEpisode;
-  if (!context?.multipleEpisodeConfirmed || !context.episodeConfirmed ||
-      !Array.isArray(episodes) || episodes.length < 2 || !episodes.includes(selected) ||
-      !episodes.every((number, index) => Number.isSafeInteger(number) && number > 0 &&
-        (index === 0 || number === episodes[index - 1] + 1)) ||
-      recording.detailSource !== 'recorded' || Number(recording.operatorInterruptionCount) > 0) return 0;
-  const start = Number(context.event?.start);
-  const end = Number(context.event?.end);
-  if (!(start > 0) || !Number.isFinite(end) || end <= start) return 0;
-  const minutes = Math.floor((end - start) / 60000 / episodes.length);
-  if (minutes < 1) return 0;
-  const recordingStart = Number(recording.operatorRecordingStart);
-  // Operator stamps the output setup, before piping TS. This corrects the
-  // wall-clock offset approximately; it does not claim an exact first-PTS time.
-  const offset = Number.isFinite(recordingStart) && recordingStart > 0 ? (start - recordingStart) / 1000 : 0;
-  const seconds = (selected - episodes[0]) * minutes * 60 + offset;
-  const recordingEnd = Number(recording.operatorRecordingEnd);
-  const actual = Number(recording.operatorActualSeconds) ||
-    (recordingStart > 0 && recordingEnd > recordingStart ? (recordingEnd - recordingStart) / 1000 : 0);
-  const limits = [Number(recording.recordedDurationSeconds), actual].filter(value => Number.isFinite(value) && value > 0);
-  return Number.isFinite(seconds) && seconds > 0 && limits.every(limit => seconds < limit) ? seconds : 0;
+  if (!context?.multipleEpisodeConfirmed || !context.episodeConfirmed || recording.detailSource !== 'recorded') return 0;
+  return episodeStartSeconds(context.episodes, context.selectedEpisode,
+    { ...recording, start: context.event?.start, end: context.event?.end });
 }
 
 function eventRecordingStatuses(event, jobs) {

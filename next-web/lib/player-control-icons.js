@@ -17,6 +17,8 @@ const CONTROL_ICONS = {
 	close: '<path d="m6 6 12 12M6 18 18 6"/>',
 	'chapter-previous': '<path d="M6 5v14"/><path d="M19 5 9 12l10 7z"/>',
 	'chapter-next': '<path d="M18 5v14"/><path d="m5 5 10 7-10 7z"/>',
+	// "EP" in a frame, like the captions sign: choose an episode.
+	episodes: '<rect width="20" height="14" x="2" y="5" rx="2" ry="2"/><path d="M10.5 9H7v6h3.5M7 12h3M14 15V9h1.8a1.8 1.8 0 0 1 0 3.6H14"/>',
 	// The skip-forward arrow with "90" for a 90 second jump over an opening.
 	'skip-90': `<path d="${SKIP_ARROW}" transform="translate(24 0) scale(-1 1)"/><text x="12" y="15.4" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none">90</text>`
 };

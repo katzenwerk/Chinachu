@@ -164,3 +164,47 @@ test('an MP4 keeps what a TS told about it after the TS is gone', () => {
   const moved = place(buildLibrary({ ...input, mp4Overrides: { paired: { seriesId: 'syobocal:9101', episode: 2 } } }));
   assert.deepEqual(moved.paired, [9101, 2, 'manual', undefined]);
 });
+
+test('the next episode is played from the best of its files', async () => {
+  const { episodesAround, chooseEpisodes } = require('../lib/next-episode');
+  const hour = 3600000;
+  const row = (id, channel, start, fields) => ({ id, channel: { id: channel, name: channel }, start: start * hour, end: (start + 2) * hour, ...fields });
+  const rows = new Map([row('one', 'A', 1), row('dropped', 'A', 5, { savedTsAnalysis: { result: { completed: true, status: 'SUSPECT', ccErrorEvents: 12 } } }),
+    row('later', 'A', 9), row('soon', 'A', 7), row('other', 'B', 3), row('marathon', 'A', 2), row('special', 'A', 20), row('end', 'A', 30)].map(item => [item.id, item]));
+  const held = { 1: ['one', 'marathon'], 2: ['marathon', 'dropped', 'later', 'soon', 'other'], 2.5: ['special'], 3: ['special'], 6: ['end'] };
+  const works = buildLibrary({ series: [{ id: 'syobocal:9201', tid: 9201, title: '架空の続き物', episodes: Object.keys(held).map(Number).sort((a, b) => a - b).map(number => ({
+    key: 'confirmed:' + number, number, label: '第' + number + '話', confirmed: true,
+    recordings: held[number].map(id => recording(id, { start: rows.get(id).start, channel: rows.get(id).channel })) })) }] });
+  const around = (id, gone = []) => {
+    const found = episodesAround(works, 'ts', id, new Map());
+    const current = { kind: 'ts', id, start: rows.get(id)?.start, channelId: rows.get(id)?.channel.id };
+    return chooseEpisodes(found, current, file => rows.get(file.id), file => !gone.includes(file.id));
+  };
+  const next = async (id, gone) => (await around(id, gone)).next;
+  // Starts with the episode, no drops, same station, soonest; a marathon that has it in the middle comes last.
+  assert.deepEqual((await next('one')).files.map(file => file.id), ['soon', 'later', 'other', 'dropped', 'marathon']);
+  // Only the marathon is left: from about where the episode starts.
+  const inside = (await next('one', ['soon', 'later', 'other', 'dropped'])).files[0];
+  assert.deepEqual([inside.id, inside.startSeconds], ['marathon', 3600]);
+  // While it plays, its own episodes have their places too.
+  assert.deepEqual((await around('marathon')).parts.map(part => [part.number, part.startSeconds]), [[1, 0], [2, 3600]]);
+  // Drops close together are one place; a clock that was reset gives none.
+  const result = rows.get('dropped').savedTsAnalysis.result;
+  Object.assign(result, { ccSamples: ['0:10:00.500', '0:00:25.700', '0:00:27.000'].map(pcr => ({ pcr })),
+    pcrGapSamples: [{ fromPcr: '0:00:28.000', toPcr: '0:00:30.500' }] });
+  assert.deepEqual((await around('dropped')).drops, [{ start: 25.7, end: 30.5 }, { start: 600.5, end: 600.5 }]);
+  result.pcrResets = 1;
+  assert.deepEqual((await around('dropped')).drops, []);
+  // After a marathon comes the episode after its last one, and #02.5 comes before #03.
+  assert.equal((await next('marathon')).number, 2.5);
+  const jump = await next('special');
+  assert.deepEqual([jump.number, jump.skipped], [6, [4, 5]]);
+  assert.equal(await next('end'), null);
+  // Nothing follows: the last episode, a reservation, or neither.
+  const after = (last, reservations) => episodesAround(new Map([...works].map(([key, work]) => [key, { ...work, lastEpisode: last }])), 'ts', 'end', new Map(),
+    () => ({ episodes: [{ number: 7, confirmed: true, reservations }] })).following;
+  assert.deepEqual(after(6, []), { last: true });
+  assert.deepEqual(after(null, [{ start: 1, end: 2 }]), { number: null });
+  assert.deepEqual(after(null, [{ start: 1, end: Infinity }]), { number: null, reserved: { number: 7, start: 1 } });
+  assert.equal(await next('unknown'), null);
+});

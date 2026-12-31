@@ -2,6 +2,7 @@
 import { choosePlaybackEngines, ENGINE_LOTSUMI, ENGINE_TRANSCODE, isTranscodeAvailable, telecineHintForCategory } from './player-device.js';
 import { createPlaybackEngine, preparePlaybackEngine } from './engines/index.js';
 import { loadPlaybackPreferences } from './playback-preferences.js';
+import { attachEpisodes } from './player-episodes.js';
 import { createPlayerShell, formatPlaybackTime } from './player-shell.js';
 
 export { createPlayerOverlay } from './player-shell.js';
@@ -9,8 +10,9 @@ export { createPlayerOverlay } from './player-shell.js';
 /**
  * variant 'overlay' fills a player dialog (programInfo and onClose fill its header);
  * 'inline' sits inside a page without a header.
+ * resume: false starts at startSeconds even when that is 0, not where the viewer left off.
  */
-export function createRecordedPlayer(container, { variant = 'inline', onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, recordedId, category = null, onStatus = () => {}, programInfo = {}, onClose = null, statusElement = null }) {
+export function createRecordedPlayer(container, { variant = 'inline', onEnded, onError, compatUrl, compatHlsUrl, chaseStatusUrl, startSeconds = 0, resume = true, recordedId, category = null, onStatus = () => {}, programInfo = {}, onClose = null, onEpisode = null, viewing = null, statusElement = null }) {
 	const chase = Boolean(chaseStatusUrl);
 	// The chase status URL names the recording take; its start bounds how far the transcode can seek.
 	const chaseRecordingStart = chase ? Number(new URL(chaseStatusUrl, document.baseURI).searchParams.get('recordingStart')) || 0 : 0;
@@ -20,12 +22,16 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 		variant,
 		programInfo: variant === 'overlay' ? programInfo : {},
 		statusElement,
+		viewing,
 		onClose: variant === 'overlay' ? onClose : null
 	});
 	const { retryButton, captions, video } = shell;
 	const nav = typeof navigator === 'undefined' ? null : navigator;
 	const transcodeAvailable = isTranscodeAvailable(nav) && Boolean(compatUrl || compatHlsUrl);
 
+	// onEpisode(file, title, viewing) opens the next episode in place of this player.
+	const episodes = onEpisode && recordedId && !chase ? attachEpisodes(shell, { kind: 'ts', id: recordedId, play: onEpisode }) : null;
+	if (recordedId && !chase) shell.setTimelineFrames(at => '/api/library/frame.jpg?' + new URLSearchParams({ kind: 'ts', id: recordedId, at }));
 	let engine = null;
 	let engineClosing = null;
 	let engineOrder = [];
@@ -64,7 +70,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	}
 
 	function savePosition(current, force = false) {
-		if (!resumeEnabled || !positionKey || !current || !current.capabilities.seek ||
+		if (!resumeEnabled || !positionKey || !current || !current.capabilities.seek || video.ended ||
 			(current.type === ENGINE_LOTSUMI && !current.canSavePosition) ||
 			(!force && performance.now() - savedAt < 5000)) return;
 		savedAt = performance.now();
@@ -76,7 +82,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 	}
 
 	function savedPosition() {
-		if (!resumeEnabled || !positionKey) return 0;
+		if (!resume || !resumeEnabled || !positionKey) return 0;
 		try { return Number(localStorage.getItem(positionKey)) || 0; } catch (_) { return 0; }
 	}
 
@@ -112,7 +118,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 
 	function watchEngine(current) {
 		let started = false;
-		current.addEventListener('playing', () => { started = true; });
+		current.addEventListener('playing', () => { started = true; if (engine === current) episodes?.playing(); });
 		current.addEventListener('error', event => engineFailed(current, event.detail.error, event.detail.source, started));
 		current.addEventListener('ended', () => {
 			if (engine !== current) return;
@@ -120,6 +126,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 				try { localStorage.removeItem(positionKey); } catch (_) {}
 			}
 			onEnded();
+			episodes?.ended();
 		});
 		current.addEventListener('status', event => { if (engine === current) setStatus(event.detail); });
 		current.addEventListener('warning', event => {
@@ -237,6 +244,7 @@ export function createRecordedPlayer(container, { variant = 'inline', onEnded, o
 		window.clearTimeout(noticeTimer);
 		retryButton.removeEventListener('click', retry);
 		window.removeEventListener('pagehide', destroy);
+		episodes?.dispose();
 		releaseEngine();
 		shell.destroy();
 	}

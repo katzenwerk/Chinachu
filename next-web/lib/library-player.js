@@ -1,6 +1,8 @@
 // Library MP4 playback: the shared player frame with the browser's own decoder.
 // MP4 needs no LoTSumi. When the browser cannot play the file's
 // format, the server transcode (the same as for recordings) takes over.
+import { markTimeline } from './player-timeline-marks.js';
+import { attachEpisodes } from './player-episodes.js';
 import { createPlayerOverlay, createPlayerShell } from './player-shell.js';
 import { setControlLabel } from './player-control-icons.js';
 import { VideoEngine } from './engines/video-engine.js';
@@ -80,36 +82,7 @@ function attachChapters(shell, engine, chapters) {
 	const seek = target => { if (target !== null) engine.seek(target); };
 
 	if (chapters.length > 1) {
-		const progress = shell.liveProgress.root;
-		const timeline = progress.querySelector('.player-timeline');
-		const marks = document.createElement('div');
-		marks.className = 'player-chapter-marks';
-		marks.setAttribute('aria-hidden', 'true');
-		const duration = Math.max(...chapters.map(chapter => chapter.end));
-		for (const chapter of chapters.slice(1)) {
-			const mark = document.createElement('span');
-			mark.className = 'player-chapter-mark';
-			mark.style.left = (chapter.start / duration * 100) + '%';
-			marks.append(mark);
-		}
-		for (const chapter of chapters.filter(item => item.kind)) {
-			const span = document.createElement('span');
-			span.className = 'player-chapter-span is-' + chapter.kind;
-			span.style.left = (chapter.start / duration * 100) + '%';
-			span.style.width = ((chapter.end - chapter.start) / duration * 100) + '%';
-			marks.append(span);
-		}
-		// The marks sit on the timeline itself, so it moves into a wrapper with them.
-		const track = document.createElement('div');
-		track.className = 'player-chapter-track';
-		timeline.before(track);
-		track.append(timeline, marks);
-		progress.classList.add('has-chapters');
-		disposers.push(() => {
-			track.before(timeline);
-			track.remove();
-			progress.classList.remove('has-chapters');
-		});
+		disposers.push(markTimeline(shell, chapters, Math.max(...chapters.map(chapter => chapter.end))));
 		const previous = barButton('前のチャプター', 'chapter-previous');
 		const next = barButton('次のチャプター', 'chapter-next');
 		previous.addEventListener('click', () => seek(chapterJump(chapters, engine.currentTime, -1)));
@@ -188,16 +161,19 @@ async function explainFailure(url, video) {
 }
 
 /** Open a player dialog for one library MP4. info: { title, detail, badge } */
-export function openLibraryPlayer({ id, title = '', detail = '', badge = 'MP4', onClose = null }) {
+export function openLibraryPlayer({ id, title = '', detail = '', badge = 'MP4', startSeconds = 0, resume = true, viewing = null, onClose = null, onEpisode = null }) {
 	let player = null;
 	const host = createPlayerOverlay({ ariaLabel: (title || 'MP4') + 'の再生', onClose: () => { player?.destroy(); onClose?.(); } });
-	player = createLibraryPlayer(host.panel, { id, programInfo: { title, detail, badge }, onClose: () => host.close() });
+	player = createLibraryPlayer(host.panel, { id, programInfo: { title, detail, badge }, startSeconds, resume, viewing, onClose: () => host.close(),
+		onEpisode: onEpisode && ((file, name, settings) => { host.close(); onEpisode(file, name, settings); }) });
 	void player.load();
 	return { close: () => host.close() };
 }
 
-export function createLibraryPlayer(container, { id, programInfo = {}, onClose = null }) {
-	const shell = createPlayerShell(container, { kind: 'recorded', variant: 'overlay', programInfo, onClose });
+export function createLibraryPlayer(container, { id, programInfo = {}, startSeconds: firstSeconds = 0, resume = true, viewing = null, onClose = null, onEpisode = null }) {
+	const shell = createPlayerShell(container, { kind: 'recorded', variant: 'overlay', programInfo, onClose, viewing });
+	const episodes = onEpisode ? attachEpisodes(shell, { kind: 'mp4', id, play: onEpisode }) : null;
+	shell.setTimelineFrames(at => '/api/library/frame.jpg?' + new URLSearchParams({ kind: 'mp4', id, at }));
 	const url = libraryMp4Url(id);
 	const positionKey = 'chinachu:library-position:' + id;
 	let engine = null;
@@ -208,7 +184,7 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 	const chapterRequest = new AbortController();
 
 	function savePosition(force = false) {
-		if (!resumeEnabled || !engine || (!force && performance.now() - savedAt < 5000)) return;
+		if (!resumeEnabled || !engine || shell.video.ended || (!force && performance.now() - savedAt < 5000)) return;
 		savedAt = performance.now();
 		try {
 			const time = engine.currentTime;
@@ -228,6 +204,7 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 		window.removeEventListener('pagehide', destroy);
 		savePosition(true);
 		chapterRequest.abort();
+		episodes?.dispose();
 		releaseEngine();
 		shell.destroy();
 	}
@@ -260,10 +237,12 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 			if (current.currentTime > 0) reached = current.currentTime;
 			savePosition();
 		});
+		current.addEventListener('playing', () => { if (engine === current) episodes?.playing(); });
 		current.addEventListener('pause', () => savePosition(true));
 		current.addEventListener('seeked', () => savePosition(true));
 		current.addEventListener('ended', () => {
 			try { localStorage.removeItem(positionKey); } catch (_) {}
+			if (engine === current) episodes?.ended();
 		});
 		current.addEventListener('error', async () => {
 			if (type === ENGINE_TRANSCODE) {
@@ -309,7 +288,7 @@ export function createLibraryPlayer(container, { id, programInfo = {}, onClose =
 		const preferences = await loadPlaybackPreferences().catch(() => null);
 		if (destroyed) return;
 		resumeEnabled = preferences?.resume === true;
-		await startEngine(ENGINE_DIRECT, { startSeconds: savedPosition() });
+		await startEngine(ENGINE_DIRECT, { startSeconds: firstSeconds || (resume ? savedPosition() : 0) });
 	}
 
 	return { load, destroy, get engine() { return engine; } };

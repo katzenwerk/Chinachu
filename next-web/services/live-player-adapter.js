@@ -112,9 +112,16 @@ export async function openRecordedPlaybackOverlay(model) {
       badge: model.chase ? '追っかけ' : ''
     },
     onClose: close,
+    viewing: model.viewing || null,
+    onEpisode: (file, title, viewing) => {
+      close();
+      void import('./library-playback.js').then(({ playLibraryFile }) => playLibraryFile(file, title, { startSeconds: file.startSeconds, viewing }))
+        .catch(error => window.alert(recordedPlaybackErrorText(error)));
+    },
     statusElement: status,
     chaseStatusUrl,
     startSeconds: model.chase ? 0 : model.startSeconds,
+    resume: model.resume !== false,
     recordedId: model.chase ? undefined : model.recordedId,
     category: model.category || null,
     compatUrl: model.chase ? undefined : `/api/recorded/${encodedId}/watch.mp4?profile=compat`,

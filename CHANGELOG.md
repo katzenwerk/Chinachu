@@ -9,6 +9,14 @@
 
 - (BETA) Improved the Gerbera integration. Chinachu's live TV can now be played over DLNA. Confirmed on a PS3 and VLC for iPhone. It needs the Gerbera option turned on in the settings and a few manual steps; see the help for details.
 
+## Playback
+
+- Added the next episode to the player for recordings and library MP4s, at the end and from the control bar. Other episodes of the work can be chosen from a list. The volume, speed and full screen are kept.
+- Recordings of several episodes now show where each episode starts on the seek bar, and playback can go to any of them, also from the episode before. The positions are estimates from the schedule.
+- The seek bar now shows the time under the pointer, and on a PC a picture of the scene when the mouse rests.
+- Places with drops found by the TS analysis are now marked in red on the seek bar.
+- Fixed playback not starting again after watching a transcoded video to the end.
+
 # Chinachu 0.10.7-thorn.57
 
 ## Recording

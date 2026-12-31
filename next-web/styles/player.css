@@ -72,6 +72,12 @@
 .player-status:empty { display: none; }
 .player-progress { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-progress[hidden] { display: none; }
+.player-progress { position: relative; }
+.player-timeline-hint { position: absolute; bottom: 100%; z-index: 2; padding: 3px 8px; transform: translateX(-50%); border-radius: 4px; background: rgba(0,0,0,.85); color: #fff; font-size: 13px; font-weight: 600; text-align: center; pointer-events: none; }
+.player-timeline-frame { display: block; height: 135px; margin: 2px -3px 4px; border-radius: 3px; }
+.player-timeline-label { display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-timeline-label:empty { display: none; }
+.player-timeline-hint[hidden], .player-timeline-frame[hidden] { display: none; }
 .player-timeline { flex: 1 1 auto; width: 0; min-width: 48px; }
 .player-live-progress { flex: 0 0 auto; gap: 6px; color: rgba(255,255,255,.85); }
 .player-live-bar { flex: 0 0 auto; width: clamp(56px,10vw,120px); height: 3px; overflow: hidden; border-radius: 2px; background: rgba(255,255,255,.28); }
@@ -128,6 +134,11 @@
   .player-info { grid-template-columns: minmax(0,1fr); }
   .player-channel-name { max-width: none; }
   .player-bar { flex-wrap: wrap; }
+  /* "Next episode" goes to the free end of the volume row, so that the others fit in one row. */
+  .player-bar:has(.player-next-go:not([hidden])) { position: relative; }
+  .player-bar:has(.player-next-go:not([hidden])) .player-bar-group { box-sizing: border-box; width: 100%; }
+  .player-bar:has(.player-next-go:not([hidden])) .player-bar-group:first-child { padding-right: 63px; }
+  .player-stage .player-bar .player-next-go { position: absolute; top: 0; right: 0; }
   .player-header { flex-wrap: wrap; }
   .player-live-progress { order: 3; width: 100%; }
   .player-header > .player-description { order: 4; }
@@ -141,7 +152,52 @@
 .player-chapter-marks { position: absolute; inset: 0; pointer-events: none; }
 .player-chapter-mark { position: absolute; z-index: 2; top: 50%; width: 2px; height: 10px; margin-left: -1px; transform: translateY(-50%); background: rgba(255,255,255,.85); border-radius: 1px; }
 .player-chapter-span { position: absolute; top: 50%; height: 3px; transform: translateY(-50%); border-radius: 2px; background: rgb(255,200,60); }
+/* Drops stand out of the played part too, which is red itself. */
+.player-chapter-span.is-drop { z-index: 2; min-width: 4px; height: 14px; border: 1px solid #000; box-sizing: border-box; background: #ff3b30; }
 .player-chapter-span.is-ending { background: rgb(110,185,255); }
 .player-stage .player-chapter-skip { display: inline-block; width: auto; height: auto; position: absolute; right: 16px; white-space: nowrap; bottom: 96px; z-index: 3; padding: 8px 16px; border: 1px solid rgba(255,255,255,.8); border-radius: 6px; background: rgba(0,0,0,.65); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .player-stage .player-chapter-skip:hover, .player-stage .player-chapter-skip:focus-visible { background: rgba(0,0,0,.85); }
 .player-stage .player-chapter-skip[hidden] { display: none; }
+/* Next episode */
+.player-next { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 16px; overflow: auto; overscroll-behavior: contain; background: rgba(0,0,0,.86); }
+.player-stage .player-next-exit { position: absolute; top: max(8px,env(safe-area-inset-top)); right: max(12px,env(safe-area-inset-right)); }
+.player-next:focus { outline: none; }
+.player-next[hidden], .player-next-image[hidden] { display: none; }
+.player-next-main { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 20px; width: min(100%,880px); }
+.player-next-image { flex: 0 1 auto; width: min(45%,360px); aspect-ratio: 16/9; border-radius: 8px; object-fit: contain; background: #111; }
+.player-next-text { display: grid; gap: 6px; min-width: 0; max-width: 440px; }
+.player-next-title { overflow-wrap: anywhere; font-size: 18px; line-height: 1.4; }
+.player-next-note { color: rgba(255,255,255,.75); font-size: 13px; }
+.player-next-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.player-stage .player-next-play { background: #fff; color: #111; font-weight: 600; }
+.player-stage .player-next-play:is(:hover,:focus-visible) { background: #ddd; }
+.player-stage .player-next-button { white-space: nowrap; }
+/* A tight frame; the area to press stays as tall as the other buttons. */
+.player-stage .player-next-go { position: relative; padding: 0 7px; border-color: transparent; background: transparent; }
+.player-stage .player-next-go::before { position: absolute; inset: 0; height: 26px; margin: auto 0; border: 1px solid rgba(255,255,255,.6); border-radius: 4px; content: ""; }
+.player-stage .player-next-go:is(:hover,:focus-visible)::before { background: rgba(255,255,255,.16); }
+.player-next-count { margin-top: 12px; }
+.player-next-choices { display: grid; flex: 0 0 auto; grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); gap: 8px; width: min(100%,880px); }
+.player-stage .player-next-choice { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; height: auto; min-height: 44px; padding: 8px; border: 2px solid rgba(255,255,255,.25); background: rgba(0,0,0,.5); font: inherit; text-align: left; }
+.player-stage .player-next-choice[aria-pressed="true"] { border-color: #5bc0de; }
+.player-next-choice-image { flex: 0 0 auto; width: 96px; aspect-ratio: 16/9; border-radius: 4px; object-fit: contain; background: #111; }
+.player-next-choice-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.player-stage .player-next-more { display: none; }
+.player-next-synopsis { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 13px; line-height: 1.6; }
+.player-next-synopsis:empty { display: none; }
+.player-next-around { position: relative; display: flex; flex: 0 0 auto; gap: 8px; max-width: min(100%,880px); margin-top: 12px; padding: 4px; overflow-x: auto; }
+.player-stage .player-next-episode { position: relative; flex: 0 0 auto; display: grid; gap: 4px; align-content: start; place-items: start; width: 124px; height: auto; padding: 4px; border: 2px solid transparent; font: inherit; font-size: 12px; text-align: left; }
+.player-stage .player-next-episode[aria-pressed="true"] { border-color: #5bc0de; }
+.player-next-episode .player-next-choice-image { width: 112px; }
+.player-next-episode-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; line-height: 1.4; }
+.player-next-state { position: absolute; top: 8px; left: 8px; padding: 1px 6px; border-radius: 3px; background: rgba(0,0,0,.8); font-size: 11px; }
+.player-next-episode.is-current .player-next-choice-image { opacity: .55; }
+@media (max-width: 640px), (max-height: 500px) {
+  .player-stage .player-next-more { display: inline-grid; }
+  .player-next-count, .player-next-choices:not(.is-open), .player-next-synopsis, .player-next-around:not(.is-picker) { display: none; }
+}
+@media (orientation: portrait) and (max-width: 640px) {
+  .player-next { position: fixed; }
+  .player-next-main { flex-direction: column; }
+  .player-next-image { width: min(80%,320px); }
+}
