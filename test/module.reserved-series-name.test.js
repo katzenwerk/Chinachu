@@ -103,8 +103,9 @@ test('the series worker publishes current reservations with confirmed episode su
 	writeAtomic(ledgerPaths.reserves, [program, withoutSubtitle]);
 	assert.equal((await update(2)).changed, false);
 	assert.ok(readSeries(cache, program));
+	// Other ledgers and dictionaries are written all the time; the name stays.
 	writeAtomic(options.schedulePath, channels);
-	assert.equal(readSeries(cache, program), null);
+	assert.ok(readSeries(cache, program));
 	const sameSchedule = await update(21);
 	assert.equal(sameSchedule.changed, false);
 	assert.equal(sameSchedule.metrics.resolvedEvents, 0);

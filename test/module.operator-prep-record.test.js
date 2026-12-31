@@ -370,9 +370,9 @@ describe('Operator recording preparation attempts', function() {
 		}, {
 			config: { recordedFormat: '<fulltitle2> <id>.ts', recordedSeriesTitleEnabled: true, recordingFilenamePrefixEnabled: true },
 			prepare(root) {
-				const reservesFile = path.join(root, 'data', 'reserves.json');
+				const manualFile = path.join(root, 'data', 'series-overrides.json');
 				const snapshot = createSnapshot(locations, { inputs: { reserves: programs },
-					readSignature: JSON.stringify([[fileState(reservesFile)]]), progFile: null });
+					readSignature: JSON.stringify([[fileState(manualFile, true)]]) }, manualFile);
 				fs.writeFileSync(snapshotPath(root), JSON.stringify(snapshot));
 			}
 		});
