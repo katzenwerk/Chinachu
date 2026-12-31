@@ -38,6 +38,8 @@
     <!-- interval：録画フォルダを見直す間隔（秒）。新しい録画は、最大でこの時間だけ遅れて出る -->
     <autoscan>
 __AUTOSCAN__
+      <!-- ライブの局 -->
+      <directory location="__DATA__/gerbera/live" mode="timed" import-mode="grb" interval="1800" recursive="no" hidden-files="no" />
     </autoscan>
     <resources>
       <fanart>
@@ -54,6 +56,7 @@ __AUTOSCAN__
         <map from="ts" to="video/mpeg" />
         <map from="m2ts" to="video/mpeg" />
         <map from="mp4" to="video/mp4" />
+        <map from="chlive" to="video/x-chinachu-live" />
       </extension-mimetype>
       <contenttype-dlnaprofile>
         <map from="mpeg" to="MPEG_TS_HD_NA" />
@@ -64,6 +67,8 @@ __AUTOSCAN__
   <transcoding enabled="yes">
     <mimetype-profile-mappings>
       <transcode mimetype="video/x-chinachu-transcode" using="chinachu" />
+      <transcode mimetype="video/x-chinachu-live" using="live" />
+      <transcode mimetype="video/x-chinachu-live-h264" using="live-h264" />
     </mimetype-profile-mappings>
     <profiles>
       <profile name="chinachu" enabled="yes" type="external" bitrate="10000000">
@@ -73,6 +78,24 @@ __AUTOSCAN__
         <first-resource>yes</first-resource>
         <hide-original-resource>yes</hide-original-resource>
         <agent command="__DATA__/gerbera/transcode.sh" arguments="%in %out %range %bitrate" />
+        <buffer size="14400000" chunk-size="512000" fill-size="120000" />
+      </profile>
+      <profile name="live" enabled="yes" type="external">
+        <mimetype>video/mpeg</mimetype>
+        <dlna-profile>MPEG_TS_HD_NA</dlna-profile>
+        <accept-url>no</accept-url>
+        <first-resource>yes</first-resource>
+        <hide-original-resource>yes</hide-original-resource>
+        <agent command="__DATA__/gerbera/live.sh" arguments="%in %out" />
+        <buffer size="14400000" chunk-size="512000" fill-size="120000" />
+      </profile>
+      <profile name="live-h264" enabled="yes" type="external">
+        <mimetype>video/mpeg</mimetype>
+        <dlna-profile>AVC_TS_HD_60_AC3_ISO</dlna-profile>
+        <accept-url>no</accept-url>
+        <first-resource>yes</first-resource>
+        <hide-original-resource>yes</hide-original-resource>
+        <agent command="__DATA__/gerbera/live.sh" arguments="%in %out h264" />
         <buffer size="14400000" chunk-size="512000" fill-size="120000" />
       </profile>
     </profiles>

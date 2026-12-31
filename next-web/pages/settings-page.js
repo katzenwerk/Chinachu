@@ -745,7 +745,7 @@ export function renderSettingsPage(container) {
       bindValueField('recordingPriority', 'ほかのソフトともチューナーを分け合うときの優先度です。数字が大きいほど優先されます。空欄か0なら2です。', { compact: true }).wrap
     );
 
-    const gerbera = bindBoolean('dlnaThumbnailLinkEnabled', 'Gerbera の連携（BETA）', '現在、検証・評価中の機能です。DLNAメディアサーバー「Gerbera」で録画を見るための設定ファイルと、作品名・話数の一覧を書き出します。Gerberaは別に用意してください。初期値はOFFです。説明は');
+    const gerbera = bindBoolean('dlnaThumbnailLinkEnabled', 'Gerbera の連携（BETA）', '現在、検証・評価中の機能です。DLNAメディアサーバー「Gerbera」で録画とライブを見るための設定ファイルと、作品名・話数の一覧を書き出します。Gerberaは別に用意してください。初期値はOFFです。説明は');
     const gerberaHelp = document.createElement('a');
     gerberaHelp.href = '#help?page=gerbera';
     gerberaHelp.target = '_blank';

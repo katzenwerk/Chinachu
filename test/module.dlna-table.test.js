@@ -71,8 +71,26 @@ test('the settings for Gerbera follow the recording destinations, and old thumbn
 	add('/hdd & 2/in/旅.ts', '/hdd & 2');
 	add('/other/動画/旅🈟/架空ㇼ🈑♥.ts', '/other/動画/');
 	assert.deepEqual(shown.filter(name => !name.includes('[トランスコード]')), ['フォルダ/内側/[TS] 旅.ts', 'フォルダ/動画/旅[新]/[TS] 架空リ[字]♥.ts']);
+	// Live TV: a file for each channel, kept as long as the channel stays, and listed as it is and transcoded.
+	const live = require('../lib/dlna-live');
+	const folder = path.join(root, 'data/gerbera/live');
+	const program = (start, end, fullTitle) => ({ start: Date.UTC(2026, 0, 1, start), end: Date.UTC(2026, 0, 1, end), fullTitle });
+	const schedule = [{ id: '2s', type: 'GR', name: '架空/局', programs: [program(1, 2, '🈟旅'), program(2, 3, '次')] }, { id: '2t', type: 'BS', name: '架空BS', programs: [] }];
+	live.syncChannels(root, schedule);
+	assert.deepEqual(fs.readdirSync(folder), ['001 100 GR 架空 局.chlive', '002 101 BS 架空BS.chlive']);
+	const kept = fs.statSync(path.join(folder, '001 100 GR 架空 局.chlive')).ino;
+	live.syncChannels(root, []);
+	live.syncChannels(root, schedule.slice(0, 1));
+	assert.deepEqual(fs.readdirSync(folder), ['001 100 GR 架空 局.chlive']);
+	assert.equal(fs.statSync(path.join(folder, '001 100 GR 架空 局.chlive')).ino, kept);
+	const now = live.titles(schedule, Date.UTC(2026, 0, 1, 1, 30));
+	assert.deepEqual([...now.titles], [['100', '架空/局 10:00〜11:00 [新]旅'], ['101', '架空BS']]);
+	assert.equal(now.next, Date.UTC(2026, 0, 1, 2));
+	shown.length = 0;
+	add(path.join(folder, '001 100 GR 架空 局.chlive'), folder);
+	assert.deepEqual(shown, ['ライブ/地デジ/架空 局', 'ライブ/地デジ/[トランスコード]/架空 局']);
 	const config = read('config.xml');
-	assert.deepEqual([...config.matchAll(/<directory location="([^"]*)"/gu)].map(match => match[1]), ['/rec', '/hdd &amp; 2']);
+	assert.deepEqual([...config.matchAll(/<directory location="([^"]*)"/gu)].map(match => match[1]), ['/rec', '/hdd &amp; 2', root + '/data/gerbera/live']);
 	assert.ok(config.includes(root + '/data/dlna-table.tsv') && !/__[A-Z]+__/u.test(config));
 	assert.equal(fs.statSync(path.join(root, 'data/gerbera/transcode.sh')).mode & 0o777, 0o755);
 });

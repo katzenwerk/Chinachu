@@ -1,5 +1,6 @@
 // Gerbera の一覧用スクリプト。Chinachu が data/gerbera に書き出す（ここを直しても、WUI の起動で元に戻る）。
 //   フォルダ：録画先の名前 → フォルダ → 動画（config.xml に足した別のフォルダは、そのフォルダの名前）
+//   ライブ：地デジ・BS・CS → 局（data/gerbera/live の局ファイル。番組名は WUI が後から書く）
 //   シリーズ：作品名 → 動画（data/dlna-table.tsv にある作品名・話数）
 // 動画のあるところには、変換して再生する [トランスコード] も出す。
 
@@ -32,6 +33,8 @@ function cKind(obj) {
 }
 // 表：場所 ファイル名（同じ名前がほかにないときだけ） サムネイル名 そろったら1 作品名 並び順 題名（同じ録画が複数の作品に入るときは、作品名からの3列をくり返す）
 function importMetadata(meta, cont, rootPath, autoscanId, containerType) {
+  // 局ファイルは一度読めば終わり。読み直すと番号が変わり、開いたままの一覧から再生できなくなる
+  if (/\.chlive$/.test(meta.location)) return [meta.id];
   const name = meta.location.substring(meta.location.lastIndexOf('/') + 1);
   // found：表がそろっていて、もう読み直さなくてよい
   var line, found = false;
@@ -50,7 +53,19 @@ function importMetadata(meta, cont, rootPath, autoscanId, containerType) {
   if (!found && Date.now() / 1000 - meta.mtime < 86400) { meta.mtime = meta.mtime - 1; updateCdsObject(meta); }
   return [meta.id];
 }
+function importLive(obj, rootPath, service, type, name) {
+  const group = { GR: ['地デジ', '1'], BS: ['BS', '2'], CS: ['CS', '3'], SKY: ['SKY', '4'] }[type] || [type, '5'];
+  const path = [cBox('ライブ', '0'), cBox(group[0], group[1])];
+  obj.upnpclass = 'object.item.videoItem'; obj.title = cShown(name); obj.sortKey = obj.location.substring(obj.location.lastIndexOf('/') + 1);
+  obj.metaData[M_COMPOSER] = [service];
+  obj.mimetype = 'video/x-chinachu-live';
+  const live = addCdsObject(obj, addContainerTree(path), rootPath);
+  obj.mimetype = 'video/x-chinachu-live-h264';
+  return [live, addCdsObject(obj, addContainerTree(path.concat([cBox('[トランスコード]', '!')])), rootPath)];
+}
 function importChinachu(obj, cont, rootPath, autoscanId, containerType) {
+  const channel = /\/\d+ (\d+) (\S+) ([^/]*)\.chlive$/.exec(obj.location);
+  if (channel) return importLive(obj, rootPath, channel[1], channel[2], channel[3]);
   var root = CHINACHU_ROOTS.filter(function (r) { return obj.location.indexOf(r[0]) === 0; })[0];
   if (!root) {
     // 録画先でないフォルダ。config.xml に足した場所の名前で出す

@@ -302,6 +302,7 @@ const dlnaTable = require('./lib/dlna-table').enabled(config) ? require('./lib/d
 	getLibrary: () => require('./lib/library-mp4-import').readLibrary(__dirname),
 	getRows: async () => JSON.parse(await seriesService.request('dlnaRows'))
 }) : null;
+const dlnaLive = dlnaTable && require('./lib/dlna-live').createUpdater({ root: __dirname, log: util.log, getSchedule: () => schedule || [] });
 try {
 	const dlnaGerbera = require('./lib/dlna-gerbera');
 	dlnaGerbera.removeOldLinks(__dirname);
@@ -1710,6 +1711,7 @@ chinachu.jsonWatcher(
 				if (result && result.created) progLookupUpdater.requestTick();
 			});
 		}
+		dlnaLive?.schedule();
 		ios.emit('notify-schedule');
 		util.log(mes);
 	},

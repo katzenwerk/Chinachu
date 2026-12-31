@@ -2,8 +2,7 @@
 
 ## Library and Import
 
-- (BETA) In Gerbera, episodes now show their station and date, and are marked when they are the last one or have drops.
-- (BETA) Gerbera can now also show folders that are not recording folders, and marks such as 🈑 are shown as [字]. The server is now named after the computer, such as "server (Chinachu)". If you already use this, set up Gerbera again as described in the help.
+- (BETA) Improved the Gerbera integration. Chinachu's live TV can now be played over DLNA. Confirmed on a PS3 and VLC for iPhone. It needs the Gerbera option turned on in the settings and a few manual steps; see the help for details.
 
 # Chinachu 0.10.7-thorn.57
 
