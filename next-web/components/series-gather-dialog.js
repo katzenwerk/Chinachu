@@ -4,8 +4,8 @@ import { formatStorageGB } from '../services/storage-thresholds.js';
 
 const FORM = `<header class="cleaner-dialog-header"><h2 id="series-gather-title">フォルダをまとめる</h2></header>
   <div class="cleaner-dialog-body"><p data-series></p>
-  <fieldset class="cleaner-dialog-options" data-targets><legend>まとめ先</legend></fieldset>
-  <fieldset class="cleaner-dialog-options" data-folders><legend>移すフォルダ</legend></fieldset>
+  <fieldset class="cleaner-dialog-options" data-folders><legend>移動元（チェックしたフォルダから、この作品のファイルを移します）</legend></fieldset>
+  <fieldset class="cleaner-dialog-options" data-targets><legend>移動先（選んだフォルダにまとめます）</legend></fieldset>
   <details data-files hidden><summary></summary><ul class="cleaner-dialog-result-list"></ul></details></div>
   <p class="series-rename-status" data-status role="status"></p>
   <footer class="cleaner-dialog-footer"><button class="button" type="button" data-close>閉じる</button>
@@ -59,12 +59,14 @@ export function openSeriesGatherDialog(series, trigger) {
       input.addEventListener('change', () => load(target.key));
       return row;
     }));
-    find('folders').replaceChildren(find('folders').querySelector('legend'), ...folders.map(folder => {
-      const here = folder.key === preview.target;
+    // The destination is shown below, with the number of files it has.
+    const sources = folders.filter(folder => folder.key !== preview.target);
+    find('folders').hidden = !sources.length;
+    find('folders').replaceChildren(find('folders').querySelector('legend'), ...sources.map(folder => {
       const { row, input } = option('checkbox', 'gather-folder', folder.key,
-        folder.destination ? place(folder.destination, folder.name || '（すぐ下）') : folder.name,
-        [counts(folder), here ? 'まとめ先' : !folder.destination && '登録した録画先の外にあるため移せません']);
-      input.disabled = here || !folder.destination;
+        folder.destination ? folder.name ? place(folder.destination, folder.name) : folder.destination + '（フォルダに入っていないもの）' : folder.name,
+        [counts(folder), !folder.destination && '登録した録画先の外にあるため移せません']);
+      input.disabled = !folder.destination;
       input.checked = !input.disabled && !skipped.has(folder.key);
       input.addEventListener('change', () => {
         if (input.checked) skipped.delete(folder.key); else skipped.add(folder.key);
