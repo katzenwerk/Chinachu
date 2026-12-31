@@ -43,6 +43,7 @@
 .settings-field-control > .settings-field-error { order: 1; }
 .settings-field-control > .settings-switch { min-height: 38px; }
 .settings-field.is-compact .settings-field-control:has(> details) { max-width: 100%; }
+.settings-field-help > a { color: var(--brand-text); text-underline-offset: 3px; }
 .settings-field-help > .settings-muted { display: block; margin-top: 4px; }
 .settings-field.is-compact .settings-field-control { max-width: 220px; }
 .settings-input { box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }

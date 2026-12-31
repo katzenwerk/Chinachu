@@ -80,7 +80,6 @@ const storageRuntimeState = require('./lib/storage-runtime-state');
 const storageRefreshIpc = require('./lib/storage-refresh-ipc');
 const storageManualRefresh = require('./lib/storage-manual-refresh');
 const recordedThumbnail = require('./lib/recorded-thumbnail');
-const dlnaThumbnailLinks = require('./lib/dlna-thumbnail-links');
 const recordedMaintenanceModule = require('./lib/recorded-maintenance');
 const recordedAutoAnalysis = require('./lib/recorded-auto-analysis');
 const matchOutput = require('./lib/match-output');
@@ -100,35 +99,6 @@ const bitrateStats = require('./lib/bitrate-stats');
 const tsBroadcastTime = require('./lib/ts-broadcast-time');
 const chinachu = require('chinachu-common');
 const mirakurun = new (require("mirakurun").default)();
-
-// DLNA向けサムネイルのリンク。失敗しても録画・改名は止めない。
-function dlnaThumbnailLink(action, recordedPath, ...args) {
-	if (!dlnaThumbnailLinks.enabled(config)) return;
-	try { dlnaThumbnailLinks[action](__dirname, recordedPath, ...args); }
-	catch (error) { operatorLog('WARNING: DLNA thumbnail link ' + action + ' failed: ' + recordedPath + ' (' + error.message + ')'); }
-}
-
-// The full sync walks every recording, so changes to the ledger are gathered and synced once at most
-// every 30 seconds instead of after each save. Single links are placed right away where a recording
-// starts, is renamed or gets its thumbnail.
-const DLNA_SYNC_DELAY_MS = 30 * 1000;
-let dlnaSyncTimer = null;
-function scheduleDlnaThumbnailSync() {
-	if (dlnaSyncTimer !== null) return;
-	dlnaSyncTimer = setTimeout(() => { dlnaSyncTimer = null; syncDlnaThumbnailLinks(); }, DLNA_SYNC_DELAY_MS);
-	dlnaSyncTimer.unref();
-}
-
-function syncDlnaThumbnailLinks() {
-	try {
-		// Keep the links of recordings still being written.
-		const result = dlnaThumbnailLinks.sync(__dirname, recorded.concat(recording), config);
-		if (result.removed) operatorLog('DLNA thumbnail links: removed ' + result.removed);
-		result.failed.forEach(item => operatorLog('WARNING: DLNA thumbnail link place failed: ' + item.recorded + ' (' + item.message + ')'));
-	} catch (error) {
-		operatorLog('WARNING: DLNA thumbnail link sync failed: ' + error.message);
-	}
-}
 
 //
 let reserves = [];
@@ -537,10 +507,6 @@ const recordedThumbnailGenerator = recordedThumbnail.createGenerator({
 	onStatus: (id, state) => {
 		if (recordedMaintenance) recordedMaintenance.thumbnailStatus(id, state);
 		const key = String(id);
-		if (state.status === 'complete') {
-			const row = recorded.find(item => item && String(item.id) === key);
-			if (row) dlnaThumbnailLink('place', row.recorded, row.id);
-		}
 		if (state.status === 'processing') thumbnailProcessingStarts.set(key, Date.now());
 		else if (thumbnailProcessingStarts.has(key) && ['complete', 'failed'].includes(state.status)) {
 			rememberPostProcessing('thumbnail', recordedTitleForId(id), state.status === 'complete' ? 'complete' : 'failed',
@@ -610,7 +576,6 @@ recordedMaintenance = recordedMaintenanceModule.createMaintenance({
 		callback: (duration, _queuedAt, _reason, broadcastTime) => resolve({ duration, broadcastTime }) })),
 	onChanged: () => { if (pendingRecordedLedgerWrites !== 0) return; try {
 		reloadRecorded();
-		scheduleDlnaThumbnailSync();
 	} catch (error) {
 		operatorLog('WARNING: maintenance ledger reload failed: ' + error.message);
 	} }
@@ -637,7 +602,7 @@ recordedFolderApply = require('./lib/recorded-folder-jobs').createJobs({
 			rememberPostProcessing(fileOrganizeType(job), fileOrganizeTitle(job), counts.failed || job.error ? 'failed' : counts.held ? 'held' : 'complete',
 				job.startedAt, null, [counts.text, job.error?.message].filter(Boolean).join('・'));
 		}
-		try { reloadRecorded(); scheduleDlnaThumbnailSync(); }
+		try { reloadRecorded(); }
 		catch (error) { operatorLog('WARNING: folder organize ledger reload failed: ' + error.message); }
 		wakePostProcessing();
 		wakeRecordedCommandQueue();
@@ -1670,7 +1635,6 @@ function queueRecordedLedgerUpdate(reason, update, afterSave, retryLock, ready) 
 				recorded = latest;
 				recordedStamp = recordedLedgerLatestStamp;
 			}
-			scheduleDlnaThumbnailSync();
 		}
 		wakePostProcessing();
 		completeOperatorShutdown();
@@ -2535,8 +2499,6 @@ function finalizeRecordingFilename(program) {
 			program._operatorFilenameFinalIdentity = identity;
 			writeRecordingData();
 		}
-		// DLNA servers look for the thumbnail when they find the new name.
-		dlnaThumbnailLink('place', target, program.id);
 		try { fs.linkSync(source, target); } // Only this operation claims the new name.
 		catch (error) { if (error.code !== 'EEXIST') throw error; }
 		if (recordingFilenameIdentity(target) !== identity) throw new Error('recording rename target exists: ' + target);
@@ -2547,7 +2509,6 @@ function finalizeRecordingFilename(program) {
 		fs.unlinkSync(source);
 		syncRecordingFilenameDirectory(source);
 		operatorLog('RENAME: ' + source + ' -> ' + target);
-		dlnaThumbnailLink('moved', source, target);
 		return finish(target);
 	} catch (error) {
 		operatorLog('WARNING: recording rename failed: ' + source + ' (' + error.message + ')');
@@ -4135,10 +4096,6 @@ function doRecord(program, stream) {
 		fs.mkdirSync(recDirPath, { recursive: true });
 	}
 
-	// DLNA servers may import the file while it is being written. Without the
-	// in-progress prefix there is no later rename, so the link must exist now.
-	dlnaThumbnailLink('place', recPath, program.id);
-
 	// 保存ストリーム
 	const recFile = fs.createWriteStream(recPath, { flags: 'a' });
 	activeRecordingOutputs.add(recFile);
@@ -4220,7 +4177,6 @@ function doRecord(program, stream) {
 			historySave = saveCompletedRecording(program, false, recPath, outputClosed);
 		}
 		const finalPath = program.recorded;
-		dlnaThumbnailLink('place', finalPath, program.id);
 		historySave.then(saved => {
 			if (saved && probeDurationAfterClose && !shutdownStarted) {
 				probeRecordedDuration(finalPath, (duration, requestedAt, _reason, broadcastTime) => {
@@ -5551,7 +5507,6 @@ chinachu.jsonWatcher(
 );
 
 const recordingRecovery = recoverRecordingHistory();
-syncDlnaThumbnailLinks();
 // The synchronous recovery setup has retained the rows still being recovered.
 // Recheck persisted MISSED candidates now, even while history saves are pending.
 externalNotifier.refreshOutcomes();

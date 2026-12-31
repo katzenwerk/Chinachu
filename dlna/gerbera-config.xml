@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chinachu が録画先に合わせて書き出した Gerbera 3.4 の設定のひな形。/etc/gerbera/config.xml にコピーして使う。
+     ここを直しても、WUI の起動で元に戻る。 -->
+<config version="2" xmlns="http://gerbera.io/config/2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://gerbera.io/config/2 http://gerbera.io/config/2.xsd">
+  <server>
+    <ui enabled="yes" />
+    <name>Chinachu</name>
+    <udn>uuid:__UDN__</udn>
+    <home>/var/lib/gerbera/</home>
+    <webroot>/usr/share/gerbera/web</webroot>
+    <pc-directory upnp-hide="yes" />
+    <storage>
+      <sqlite3 enabled="yes">
+        <database-file>gerbera.db</database-file>
+        <backup enabled="yes" interval="600" />
+      </sqlite3>
+    </storage>
+    <containers enabled="no" />
+    <extended-runtime-options>
+      <ffmpegthumbnailer enabled="no" />
+      <mark-played-items enabled="no" />
+    </extended-runtime-options>
+  </server>
+  <import hidden-files="no">
+    <scripting script-charset="UTF-8">
+      <script-folder>
+        <common>/usr/share/gerbera/js</common>
+        <custom>__DATA__/gerbera/js</custom>
+      </script-folder>
+      <import-function>
+        <meta-file>importMetadata</meta-file>
+        <video-file>importChinachu</video-file>
+        <audio-file>importNothing</audio-file>
+        <image-file>importNothing</image-file>
+      </import-function>
+      <virtual-layout type="js" />
+    </scripting>
+    <!-- interval：録画フォルダを見直す間隔（秒）。新しい録画は、最大でこの時間だけ遅れて出る -->
+    <autoscan>
+__AUTOSCAN__
+    </autoscan>
+    <resources>
+      <fanart>
+        <add-file name="__DATA__/thumbnails/%composer%.jpg" />
+        <add-file name="__DATA__/library-thumbnails/%composer%.jpg" />
+      </fanart>
+      <metafile>
+        <add-file name="__DATA__/dlna-table.tsv" />
+      </metafile>
+    </resources>
+    <mappings>
+      <ignore-extensions><add-file name="nfo" /></ignore-extensions>
+      <extension-mimetype ignore-unknown="no">
+        <map from="ts" to="video/mpeg" />
+        <map from="m2ts" to="video/mpeg" />
+        <map from="mp4" to="video/mp4" />
+      </extension-mimetype>
+      <contenttype-dlnaprofile>
+        <map from="mpeg" to="MPEG_TS_HD_NA" />
+        <map from="mp4" to="AVC_MP4_HP_HD_AAC" />
+      </contenttype-dlnaprofile>
+    </mappings>
+  </import>
+  <transcoding enabled="yes">
+    <mimetype-profile-mappings>
+      <transcode mimetype="video/x-chinachu-transcode" using="chinachu" />
+    </mimetype-profile-mappings>
+    <profiles>
+      <profile name="chinachu" enabled="yes" type="external" bitrate="10000000">
+        <mimetype>video/mpeg</mimetype>
+        <dlna-profile>AVC_TS_HD_60_AC3_ISO</dlna-profile>
+        <accept-url>no</accept-url>
+        <first-resource>yes</first-resource>
+        <hide-original-resource>yes</hide-original-resource>
+        <agent command="__DATA__/gerbera/transcode.sh" arguments="%in %out %range %bitrate" />
+        <buffer size="14400000" chunk-size="512000" fill-size="120000" />
+      </profile>
+    </profiles>
+  </transcoding>
+</config>

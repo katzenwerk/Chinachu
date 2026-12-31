@@ -745,11 +745,18 @@ export function renderSettingsPage(container) {
       bindValueField('recordingPriority', 'ほかのソフトともチューナーを分け合うときの優先度です。数字が大きいほど優先されます。空欄か0なら2です。', { compact: true }).wrap
     );
 
+    const gerbera = bindBoolean('dlnaThumbnailLinkEnabled', 'Gerbera の連携（BETA）', '現在、検証・評価中の機能です。DLNAメディアサーバー「Gerbera」で録画を見るための設定ファイルと、作品名・話数の一覧を書き出します。Gerberaは別に用意してください。初期値はOFFです。説明は');
+    const gerberaHelp = document.createElement('a');
+    gerberaHelp.href = '#help?page=gerbera';
+    gerberaHelp.target = '_blank';
+    gerberaHelp.textContent = 'こちら';
+    gerbera.help.append(gerberaHelp, '。');
     const commands = card('録画後の処理', '録画が終わった後に、自動で行う処理を設定します。');
     commands.body.append(
       bindValueField('recordedCommand', '録画が終わり、ファイルの保存が済んだ後に実行するコマンドです。途中で止めた録画でも実行します。空欄なら何もしません。', { multiline: true, wide: true }).wrap,
       bindBoolean('recordedCommandSerial', '録画後コマンドを1件ずつ実行', 'ONなら順番に1件ずつ、OFFなら同時に実行します。録画の開始・終了の前後15秒は、新しいコマンドを始めません。初期値はONです。', { defaultTrue: true }).wrap,
-      bindBoolean('recordedThumbnailAutoEnabled', 'サムネイル自動作成', '録画が終わるとサムネイルを作ります。まだない録画の分も、あとから自動で作ります。OFFでも手動で作れます。作成済みの画像は消しません。初期値はONです。', { defaultTrue: true }).wrap
+      bindBoolean('recordedThumbnailAutoEnabled', 'サムネイル自動作成', '録画が終わるとサムネイルを作ります。まだない録画の分も、あとから自動で作ります。OFFでも手動で作れます。作成済みの画像は消しません。初期値はONです。', { defaultTrue: true }).wrap,
+      gerbera.wrap
     );
     tab.append(naming.section, priority.section, commands.section, organizing.section, drop.section);
     return tab;

@@ -296,6 +296,17 @@ async function saveLibraryEvidence() {
 		util.log('WARNING: library TS information: ' + error.message);
 	}
 }
+const dlnaTable = require('./lib/dlna-table').enabled(config) ? require('./lib/dlna-table').createWriter({
+	root: __dirname, log: util.log,
+	getRecorded: () => recorded || [],
+	getLibrary: () => require('./lib/library-mp4-import').readLibrary(__dirname),
+	getRows: async () => JSON.parse(await seriesService.request('dlnaRows'))
+}) : null;
+try {
+	const dlnaGerbera = require('./lib/dlna-gerbera');
+	dlnaGerbera.removeOldLinks(__dirname);
+	if (dlnaTable) dlnaGerbera.write(__dirname, config);
+} catch (error) { util.log('WARNING: DLNA settings for Gerbera: ' + error.message); }
 const { sendJsonArray } = require('./lib/json-array-response');
 const seriesRecordingResults = require('./lib/series-recording-results');
 const ledgerPlacements = seriesRecordingResults.createPlacementStates(require('./lib/series-input-context').fileState);
@@ -327,6 +338,7 @@ const seriesService = seriesServiceModule.createSeriesService({
 		if (!changed) return;
 		ios.emit('notify-series', { generation });
 		setImmediate(saveLibraryEvidence);
+		dlnaTable?.schedule();
 		if (seriesUseSyobocal) {
 			recordedFolderSeries = { generation, entries: identities };
 			publishOrganizerIndex(generation, identities);
@@ -1766,6 +1778,7 @@ function onRecordedUpdated(err, data, mes) {
 
 	if (ledgerPlacements.read(RECORDED_DATA_FILE, data)) seriesService.invalidate({ retain: true });
 	recorded = data;
+	dlnaTable?.schedule();
 	repeatSkipper.schedule();
 	ios.emit('notify-recorded');
 	util.log(mes);

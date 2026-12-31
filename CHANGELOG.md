@@ -17,6 +17,7 @@
 
 - Importing files from all recording folders now first updates the location of recordings that were moved, and marks those that cannot be found as missing.
 - A finished import no longer stays in the task list. The files it left out can be opened from the finished tasks or when starting an import.
+- (BETA) Reworked how thumbnails are provided to Gerbera. If you already use this, set up Gerbera again as described in the help.
 
 ## Operator
 

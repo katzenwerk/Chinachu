@@ -96,7 +96,7 @@ const CONFIG_APPLICATION = {
   ffprobeCommand: application(['operator'], value => typeof value === 'string' && value.trim() || 'ffprobe'),
   recordedDurationProbeTimeoutMs: application(['operator'], value => Number.isFinite(Number(value)) && Number(value) > 0 ? Math.min(Math.floor(Number(value)), 0x7fffffff) : 8000),
   recordedThumbnailAutoEnabled: application(['operator'], defaultOn),
-  dlnaThumbnailLinkEnabled: application(['operator'], enabled),
+  dlnaThumbnailLinkEnabled: application(['wui'], enabled),
   recordingFilenamePrefixEnabled: application(['operator'], enabled),
   recordedFolderOrganizeEnabled: application(['operator', 'wui'], enabled),
   recordedFolderCreateEnabled: application(['operator'], enabled),
@@ -322,7 +322,7 @@ export function validateConfig(config) {
     errors.push('サムネイル自動作成は真偽値で指定してください。');
   }
   if (config.dlnaThumbnailLinkEnabled !== undefined && typeof config.dlnaThumbnailLinkEnabled !== 'boolean') {
-    errors.push('DLNAサーバー向けサムネイルは真偽値で指定してください。');
+    errors.push('「Gerbera の連携」は真偽値で指定してください。');
   }
   if (config.recordedFolderOrganizeEnabled !== undefined && typeof config.recordedFolderOrganizeEnabled !== 'boolean') {
     errors.push('recordedFolderOrganizeEnabledは真偽値で指定してください。');

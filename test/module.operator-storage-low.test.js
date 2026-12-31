@@ -116,7 +116,7 @@ async function assertRecordedCommandBehavior(source, serialSetting) {
 	const timers = [], children = [], launches = [], logs = [], queued = [];
 	let now = 100000, syncFailure = false, failSave = false;
 	let written = [];
-	const context = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
+	const context = vm.createContext({
 		Promise, Date: { now: () => now },
 		config: { recordedCommand: '/fixture/hook', ...(serialSetting === undefined ? {} : { recordedCommandSerial: serialSetting }) }, shutdownStarted: false,
 		recordedCommandQueue: queued, recordedCommandRunning: false, recordedCommandsInFlight: 0, recordedCommandTimer: null,
@@ -416,7 +416,7 @@ describe('Operator low-storage handling', function() {
 		const pending = { id: 'blocked', end: 100 };
 		const stream = {};
 		const actions = [];
-		const recording = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
+		const recording = vm.createContext({
 			shutdownStarted: false, isRecording: () => true, clock: 50,
 			getRecordedPath: () => '/fixture/blocked.ts',
 			ensureRecordingDestinationHealthy(program, wakeup, options) {
@@ -1122,7 +1122,7 @@ it('finalizes and recovers recording names without claiming a different file', a
 			}
 			store.writeArrayAtomic(recordingFile, [program]);
 			const csv = [];
-			const context = vm.createContext({ dlnaThumbnailLink() {}, scheduleDlnaThumbnailSync() {}, syncDlnaThumbnailLinks() {},
+			const context = vm.createContext({
 				fs: { ...fs }, path, clock: now, config: {}, operatorLog() {}, printProgram: row => row.id,
 				recording: [program], reservationStore: store, RESERVES_DATA_FILE: reservesFile, RECORDED_DATA_FILE: recordedFile,
 				reloadRecorded() { context.recorded = store.readArray(recordedFile); },
