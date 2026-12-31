@@ -66,7 +66,7 @@ function createTsReviewControl(review) {
   box.append(button, status);
   return box;
 }
-export function createSavedTsSummary(value, { onPlay = null, compactEvents = false, broadcastStart = null, review = null } = {}) {
+export function createSavedTsSummary(value, { onPlay = null, showResult = true, broadcastStart = null, review = null } = {}) {
   if (!value) return null;
   const section = document.createElement('section');
   section.className = 'program-saved-ts-summary';
@@ -111,7 +111,7 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
     return name;
   }
   const reviewState = review ? tsIssueState(review.item)?.state : null;
-  summaryFact('結果', REVIEW_LABELS[reviewState] || savedTsLabel(value), `is-wide is-result${REVIEW_LABELS[reviewState] ? ' is-reviewed' : ''}`);
+  if (showResult) summaryFact('結果', REVIEW_LABELS[reviewState] || savedTsLabel(value), `is-wide is-result${REVIEW_LABELS[reviewState] ? ' is-reviewed' : ''}`);
   summaryFact('CC異常', count(result.ccErrorEvents));
   summaryFact('GAP候補', count(result.pcrGapEvents));
   summaryFact('その他の異常', `TEI ${count(result.teiPackets)} / 同期 ${count(result.syncErrorEvents)} / ヘッダー ${count(result.invalidHeaderPackets)}`, 'is-wide');
@@ -119,7 +119,8 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
   if (result.truncatedTailBytes > 0) summaryFact('録画の末尾', `途中で切れていたため、最後の${result.truncatedTailBytes}バイトは解析していません。`, 'is-wide');
   if (result.completed && result.pcrSamples === 0) summaryFact('PCR評価', 'PCR未検出のため時間飛びは評価できません。', 'is-wide');
   if (value.lastAttempt) summaryFact('直近の再解析', `${value.lastAttempt.status}: ${tsStopReasonText(value.lastAttempt.reason)}（前回の完了結果を保持）`, 'is-wide');
-  section.append(heading, list);
+  if (showResult) section.append(heading);
+  section.append(list);
   const reviewControl = review ? createTsReviewControl(review) : null;
   if (reviewControl) section.append(reviewControl);
   const gaps = Array.isArray(result.pcrGapSamples) ? result.pcrGapSamples : [];
@@ -170,41 +171,15 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
       tot: sample.tot,
       type: type === 'gap' ? 'GAP' : pid(sample.pid),
       content: type === 'gap'
-        ? `${compactEvents ? '' : '時間差 '}${Number.isFinite(sample.deltaMs) ? (sample.deltaMs / 1000).toFixed(2) + '秒' : '不明'}${sample.lowData === true ? (compactEvents ? '（低下疑い）' : '（低データ量疑い）') : ''}`
+        ? `${Number.isFinite(sample.deltaMs) ? (sample.deltaMs / 1000).toFixed(2) + '秒' : '不明'}${sample.lowData === true ? '（低下疑い）' : ''}`
         : ccContent(sample)
     }));
-    if (compactEvents) {
-      const wrap = table(section, sampleLabel('異常発生一覧', rows,
-        (result.ccErrorEvents || 0) + (result.pcrGapEvents || 0), result.ccSamplesTruncated || result.pcrGapSamplesTruncated), rows, [
-        ['開始時間', 'start', playbackTime], ['放送時刻', 'tot', broadcastTime],
-        ['種別', 'type'], ['内容', 'content']
-      ]);
-      wrap.classList.add('program-saved-ts-events-table');
-    } else {
-      const eventsHeading = document.createElement('h5');
-      eventsHeading.className = 'program-saved-ts-events-heading';
-      eventsHeading.textContent = sampleLabel('異常発生一覧', rows,
-        (result.ccErrorEvents || 0) + (result.pcrGapEvents || 0), result.ccSamplesTruncated || result.pcrGapSamplesTruncated);
-      const eventsList = document.createElement('ol');
-      eventsList.className = 'program-saved-ts-events';
-      for (const row of rows) {
-        const item = document.createElement('li');
-        const facts = document.createElement('dl');
-        for (const [name, key, inline] of [
-          ['開始時間：', 'start', true], ['放送時刻（TOT）：', 'tot', true],
-          ['種別', 'type', false], ['内容', 'content', false]
-        ]) {
-          const pair = document.createElement('div');
-          if (inline) pair.className = 'is-inline';
-          const label = document.createElement('dt'); label.textContent = name;
-          const value = document.createElement('dd');
-          value.append(present(row[key]) ? (key === 'start' ? playbackTime(row[key]) : row[key]) : '不明');
-          pair.append(label, value); facts.append(pair);
-        }
-        item.append(facts); eventsList.append(item);
-      }
-      section.append(eventsHeading, eventsList);
-    }
+    const wrap = table(section, sampleLabel('異常発生一覧', rows,
+      (result.ccErrorEvents || 0) + (result.pcrGapEvents || 0), result.ccSamplesTruncated || result.pcrGapSamplesTruncated), rows, [
+      ['開始時間', 'start', playbackTime], ['放送時刻', 'tot', broadcastTime],
+      ['種別', 'type'], ['内容', 'content']
+    ]);
+    wrap.classList.add('program-saved-ts-events-table');
     note(section, 'GAPは時刻の飛び、CC差は放送データの連続番号のずれを示します。どちらも映像・音声の欠落を確定するものではありません。表示時刻は目安です。');
   } else if ((result.ccErrorEvents || 0) + (result.pcrGapEvents || 0) > 0) {
     note(section, '異常の発生位置は保存されていません。');
@@ -257,7 +232,7 @@ export function createSavedTsSummary(value, { onPlay = null, compactEvents = fal
   section.append(details);
   return section;
 }
-export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordingWarnings = () => null }) {
+export function openRecordedMaintenanceDialog({ id, title, broadcastStart = null, onUpdated, getRecordingWarnings = () => null }) {
   const mp4 = isLibraryId(id);
   const dialog = document.createElement('dialog');
   dialog.className = 'recorded-maintenance-dialog';
@@ -521,7 +496,7 @@ export function openRecordedMaintenanceDialog({ id, title, onUpdated, getRecordi
       if (failures.ts) {
         const reason = document.createElement('p'); reason.textContent = `直近の処理: ${failures.ts}`; details.append(reason);
       }
-      const summary = createSavedTsSummary(analysis); if (summary) details.append(summary);
+      const summary = createSavedTsSummary(analysis, { showResult: false, broadcastStart }); if (summary) details.append(summary);
       body.append(details);
     }
     const recordingWarnings = (getRecordingWarnings() || []).filter(value => value.key !== 'saved-ts');

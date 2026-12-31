@@ -274,7 +274,6 @@ function createManagement(model, seriesContext, seriesError, onPlay, copyFeedbac
   if (tsDropSummary) aside.append(tsDropSummary);
   const savedTsSummary = createSavedTsSummary(model.savedTsAnalysis, {
     onPlay: model.media.playable ? onPlay : null,
-    compactEvents: true,
     broadcastStart: model.broadcast.start,
     review: model.tsReview
   });
@@ -923,7 +922,7 @@ export function openProgramDetailDialog({ key = null, id = null, libraryFile = n
       check.addEventListener('click', () => {
         if (maintenanceDialog?.open) return;
         maintenanceDialog = openRecordedMaintenanceDialog({ id: model.actions.recordedMaintenance.recordedId,
-          title: model.title, onUpdated: state => {
+          title: model.title, broadcastStart: model.broadcast.start, onUpdated: state => {
             // An MP4 is shown from the entry the list passed in, not read again.
             if (libraryFile && state.ffprobe.seconds) libraryFile = { ...libraryFile, duration: state.ffprobe.seconds };
             return refreshAfterMutation();

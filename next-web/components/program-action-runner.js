@@ -21,7 +21,7 @@ async function openMaintenance(model, title, onChanged) {
     const more = program ? recordedResultWarnings({ status: 'RECORDED', ...program }) : [];
     warnings = [...warnings, ...more.filter(value => !warnings.some(known => known.key === value.key))];
   }
-  openRecordedMaintenanceDialog({ id, title, onUpdated: () => onChanged(), getRecordingWarnings: () => warnings });
+  openRecordedMaintenanceDialog({ id, title, broadcastStart: model.broadcast?.start, onUpdated: () => onChanged(), getRecordingWarnings: () => warnings });
 }
 
 async function viewSeries(seriesContext, tab) {
