@@ -1,7 +1,8 @@
 import { helpContent } from './help-content.js';
 import { helpGerberaContent } from './help-gerbera-content.js';
+import { helpOfflineContent } from './help-offline-content.js';
 
-const separatePages = { gerbera: helpGerberaContent };
+const separatePages = { gerbera: helpGerberaContent, offline: helpOfflineContent };
 
 export function renderHelpPage(container, query) {
   container.innerHTML = `<article class="help-page">${separatePages[query.get('page')] || helpContent}</article>`;
