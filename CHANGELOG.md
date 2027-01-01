@@ -11,7 +11,12 @@
 
 ## Library and Import
 
-- (BETA) Improved the Gerbera integration. Chinachu's live TV can now be played over DLNA. Confirmed on a PS3 and VLC for iPhone. It needs the Gerbera option turned on in the settings and a few manual steps; see the help for details.
+- (BETA) Live TV can now be played over DLNA through Gerbera. Confirmed on a PS3 and VLC for iPhone. To start using Gerbera, see its page in the help, linked from "Gerbera の連携（BETA）" in the settings.
+- If you already use the Gerbera integration, do the following once after updating Chinachu to turn on live TV:
+  1. Stop Gerbera: `sudo systemctl stop gerbera`
+  2. Copy the new settings file: `sudo cp ~/Chinachu/data/gerbera/config.xml /etc/gerbera/config.xml` (change `~/Chinachu` if it is elsewhere). Lines you added to the old file are lost, so add them again.
+  3. Move the old list away: `sudo sh -c 'mkdir -p /var/lib/gerbera/old && mv /var/lib/gerbera/gerbera.db* /var/lib/gerbera/old/'`. Recordings are not affected.
+  4. Start Gerbera: `sudo systemctl start gerbera`. The list is built again, which can take tens of minutes or more with many recordings.
 
 ## Playback
 
