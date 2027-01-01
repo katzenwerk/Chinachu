@@ -68,8 +68,13 @@
   margin-left: auto;
 }
 
+.log-admin-link { display: inline-flex; align-items: center; text-decoration: none; }
+
+.log-source-tabs [hidden],
 .log-service-action[hidden],
 .log-restart-reason[hidden],
+.log-restart-button[hidden],
+.log-admin-link[hidden],
 .log-summary[hidden] { display: none; }
 
 .log-restart-reason {
@@ -204,7 +209,7 @@
   .log-toolbar .log-level,.log-toolbar .log-copy { flex: 1 1 calc(50% - var(--space-2)); }
   .log-service-action { align-items: flex-start; flex-wrap: wrap; }
   .log-restart-reason { order: 2; width: 100%; max-width: none; margin-left: 0; }
-  .log-restart-button { margin-left: auto; }
+  .log-restart-button,.log-admin-link { margin-left: auto; }
 }
 
 @media (max-height: 620px) {

@@ -1,17 +1,19 @@
 import { renderRecordingHistoryPage } from './recording-history-page.js';
 import { listLogFiles, loadLogChunk, loadRecentLog, openLogStream } from '../services/log-client.js';
 import { renderPostprocessPage } from './postprocess-page.js';
+import { loadConfig, mirakurunBrowserBase } from '../services/config-client.js';
 import { classifyLogLine } from '../services/log-level.js';
 import { beginServiceRestart, loadServiceControl } from '../services/service-control-client.js';
-import { mirakurunIndicatorModel, restartButtonModel, serviceGeneration, serviceGenerationChanged, serviceIndicatorModel } from '../services/service-restart-model.js';
+import { gerberaIndicatorModel, mirakurunIndicatorModel, restartButtonModel, serviceGeneration, serviceGenerationChanged, serviceIndicatorModel } from '../services/service-restart-model.js';
 import { checkWuiConnectionNow, getWuiConnectionState, subscribeWuiConnection } from '../services/wui-connection-monitor.js';
 import { completePendingRestart, getPendingRestart, subscribePendingRestart } from '../services/service-restart-store.js';
 
 const MAX_BROWSER_LINES = 5000;
-const SOURCE_LABELS = { operator: 'Operator', scheduler: 'Scheduler', wui: 'WUI', mirakurun: 'Mirakurun', task: 'Task', csv: '録画履歴CSV' };
+const SOURCE_LABELS = { operator: 'Operator', scheduler: 'Scheduler', wui: 'WUI', mirakurun: 'Mirakurun', gerbera: 'Gerbera', task: 'Task', csv: '録画履歴CSV' };
 const LEVEL_LABELS = { all: '全件', error: 'ERROR', warning: 'WARNING', info: 'INFO' };
 const SERVICE_REFRESH_MS = 5000;
 const MIRAKURUN_HEALTH_REFRESH_MS = 5000;
+const GERBERA_REFRESH_MS = 5000;
 
 async function loadHealthDiagnostics(signal) {
   const response = await fetch('/api/diagnostics.json', {
@@ -108,6 +110,11 @@ export function renderLogPage(container, query = new URLSearchParams()) {
   let serviceFetchFailed = false;
   let serviceFetchError = '';
   let confirmTarget = null;
+  const configController = new AbortController();
+  let mirakurunUrl = '';
+  let gerberaUrl;
+  let gerberaFetchFailed = false;
+  let gerberaRefreshTimer = null;
 
   const page = document.createElement('div');
   page.className = 'log-page';
@@ -115,11 +122,12 @@ export function renderLogPage(container, query = new URLSearchParams()) {
     <section class="panel log-page-panel" aria-label="サービスとログ">
       <div class="log-service-row">
         <div class="page-tabs log-source-tabs" role="tablist" aria-label="表示切替">
-          ${Object.entries(SOURCE_LABELS).map(([value, label]) => `<button type="button" role="tab" data-source="${value}" aria-selected="${value === source}">${value === 'operator' || value === 'wui' || value === 'mirakurun' ? '<span class="log-service-dot" aria-hidden="true"></span>' : ''}<span>${label}</span></button>`).join('')}
+          ${Object.entries(SOURCE_LABELS).map(([value, label]) => `<button type="button" role="tab" data-source="${value}" aria-selected="${value === source}"${value === 'gerbera' ? ' hidden' : ''}>${value === 'operator' || value === 'wui' || value === 'mirakurun' || value === 'gerbera' ? '<span class="log-service-dot" aria-hidden="true"></span>' : ''}<span>${label}</span></button>`).join('')}
         </div>
         <div class="log-service-action" hidden>
           <span class="log-restart-reason" hidden><b aria-hidden="true">×</b><span></span></span>
           <button class="button log-restart-button" type="button">再起動</button>
+          <a class="button log-admin-link" target="_blank" rel="noopener" hidden>管理画面を開く</a>
         </div>
       </div>
       <div class="log-toolbar">
@@ -169,6 +177,8 @@ export function renderLogPage(container, query = new URLSearchParams()) {
   const serviceAction = page.querySelector('.log-service-action');
   const restartReason = page.querySelector('.log-restart-reason');
   const restartButton = page.querySelector('.log-restart-button');
+  const adminLink = page.querySelector('.log-admin-link');
+  const gerberaTab = page.querySelector('[data-source="gerbera"]');
   const restartDialog = page.querySelector('.log-restart-dialog');
   const restartDialogTitle = restartDialog.querySelector('h2');
   const restartDialogText = restartDialog.querySelector('p');
@@ -180,7 +190,15 @@ export function renderLogPage(container, query = new URLSearchParams()) {
       return;
     }
     const model = restartButtonModel(source, serviceFetchFailed ? null : serviceReport, pendingRestart);
-    serviceAction.hidden = !model.visible;
+    const adminUrl = source === 'gerbera' ? gerberaUrl
+      : source === 'mirakurun' && mirakurunIndicatorModel(diagnosticsReport, diagnosticsFetchState).state !== 'unavailable' ? mirakurunUrl : '';
+    serviceAction.hidden = !model.visible && !adminUrl;
+    restartButton.hidden = !model.visible;
+    adminLink.hidden = !adminUrl;
+    if (adminUrl) {
+      adminLink.href = adminUrl;
+      restartReason.hidden = true;
+    }
     if (model.visible) {
       restartButton.disabled = !model.enabled || serviceFetchFailed;
       restartButton.textContent = pendingRestart?.target === source ? '再起動中…' : '再起動';
@@ -200,6 +218,7 @@ export function renderLogPage(container, query = new URLSearchParams()) {
       if (!dot) return;
       const indicator = button.dataset.source === 'mirakurun'
         ? mirakurunIndicatorModel(diagnosticsReport, diagnosticsFetchState)
+        : button.dataset.source === 'gerbera' ? gerberaIndicatorModel(gerberaUrl, gerberaFetchFailed)
         : serviceIndicatorModel(button.dataset.source, serviceReport, pendingRestart, serviceFetchFailed);
       dot.dataset.state = indicator.state;
       button.title = indicator.label;
@@ -291,9 +310,32 @@ export function renderLogPage(container, query = new URLSearchParams()) {
       }
     } finally {
       if (diagnosticsRequestController === controller) diagnosticsRequestController = null;
-      renderServiceIndicators();
+      renderServiceAction();
       if (active) scheduleDiagnosticsRefresh(MIRAKURUN_HEALTH_REFRESH_MS);
     }
+  }
+
+  async function refreshGerbera() {
+    try {
+      const response = await fetch('/api/gerbera.json', { cache: 'no-store', signal: configController.signal });
+      if (!response.ok) throw new Error(`Gerbera API returned HTTP ${response.status}`);
+      const state = await response.json();
+      if (!active) return;
+      // Not on this computer: no tab, and nothing more to check.
+      if (state.installed === false && source !== 'gerbera') {
+        gerberaTab.hidden = true;
+        return;
+      }
+      gerberaUrl = state.url;
+      gerberaFetchFailed = false;
+    } catch (_) {
+      gerberaUrl = undefined;
+      gerberaFetchFailed = true;
+    }
+    if (!active) return;
+    gerberaTab.hidden = false;
+    renderServiceAction();
+    gerberaRefreshTimer = setTimeout(refreshGerbera, GERBERA_REFRESH_MS);
   }
 
   async function beginRestart(target) {
@@ -505,7 +547,7 @@ export function renderLogPage(container, query = new URLSearchParams()) {
   }
 
   async function loadLogOptions(token) {
-    if (source === 'mirakurun') {
+    if (source === 'mirakurun' || source === 'gerbera') {
       const realtimeOption = document.createElement('option');
       realtimeOption.value = 'realtime';
       realtimeOption.textContent = 'リアルタイム';
@@ -654,8 +696,19 @@ export function renderLogPage(container, query = new URLSearchParams()) {
   restart(true);
   refreshServiceControl();
   refreshMirakurunHealth();
+  loadConfig(configController.signal).then(config => {
+    if (!active) return;
+    const url = mirakurunBrowserBase(config.mirakurunPath);
+    mirakurunUrl = /^https?:\/\//.test(url) ? url : '';
+    renderServiceAction();
+    // The Gerbera tab is only for those who use the Gerbera integration.
+    if (config.dlnaThumbnailLinkEnabled !== true) return;
+    refreshGerbera();
+  }).catch(() => {});
   return () => {
     active = false;
+    configController.abort();
+    clearTimeout(gerberaRefreshTimer);
     if (disposeCsv) { disposeCsv(); disposeCsv = null; }
     generation += 1;
     stopAllRequests();

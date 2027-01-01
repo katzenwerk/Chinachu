@@ -1,5 +1,28 @@
 (function() {
 
+	// Gerbera writes to the systemd journal, not to a file.
+	if (request.param.name === 'gerbera') {
+		if (config.dlnaThumbnailLinkEnabled !== true) return response.error(404);
+		var lineCount = parseInt(request.query && request.query.lines, 10);
+		lineCount = Number.isFinite(lineCount) ? Math.max(0, Math.min(300, lineCount)) : 300;
+		response.head(200);
+		if (typeof response.flushHeaders === 'function') response.flushHeaders();
+		var journal = child_process.spawn('journalctl', ['-u', 'gerbera', '-f', '-n', String(lineCount), '-o', 'cat', '--no-pager']);
+		journal.stdout.pipe(response, { end: false });
+		journal.stderr.on('data', function(data) {
+			// Without the right to read it, journalctl only shows an empty log and this hint.
+			if (/not seeing messages|insufficient permissions/i.test(String(data))) {
+				response.write('ERROR: Gerbera のログを読む権限がありません。Chinachu を動かしているユーザーを adm グループに入れて、ログインし直してください。\n');
+			}
+		});
+		journal.once('error', function() {
+			response.end('ERROR: journalctl を実行できないため、Gerbera のログを読めません。\n');
+		});
+		journal.once('close', function() { response.end(); });
+		response.once('close', function() { journal.kill(); });
+		return;
+	}
+
 	if (['wui', 'operator', 'scheduler', 'mirakurun'].indexOf(request.param.name) === -1) {
 		return response.error(404);
 	}

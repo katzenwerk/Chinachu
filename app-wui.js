@@ -1417,6 +1417,7 @@ function httpServerMain(req, res, query) {
 				config       : config,
 				matchCache   : matchCache,
 				healthDiagnostics: healthDiagnostics,
+				findGerbera  : dlnaTable && (() => require('./lib/dlna-live').findServer(__dirname)),
 				serviceControl: serviceControl,
 				checkRelease : checkRelease,
 				wuiRuntime   : wuiRuntime,

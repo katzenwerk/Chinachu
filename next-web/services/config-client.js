@@ -80,9 +80,9 @@ export async function loadRuntimeMode(signal) {
 
 export function mirakurunBrowserBase(path, locationObject = window.location) {
   const value = String(path || '');
-  if (/^http\+unix:\/\//.test(value) || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::40772)?\//.test(value)) {
-    return `${locationObject.protocol}//${locationObject.hostname}:40772`;
-  }
+  // On the computer of Chinachu: seen from the browser, that is the host of this page. Mirakurun speaks http only.
+  const local = /^http\+unix:\/\//.test(value) ? [] : /^http:\/\/(?:127\.0\.0\.1|localhost)(?::(\d+))?(?:\/|$)/.exec(value);
+  if (local) return `http://${locationObject.hostname}:${local[1] || 40772}`;
   return value.replace(/\/$/, '');
 }
 

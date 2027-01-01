@@ -1,5 +1,5 @@
 const HISTORY_PATH = '/api/log/history.json';
-const VALID_NAMES = new Set(['operator', 'scheduler', 'wui', 'mirakurun']);
+const VALID_NAMES = new Set(['operator', 'scheduler', 'wui', 'mirakurun', 'gerbera']);
 const HISTORY_NAMES = new Set(['operator', 'scheduler', 'wui']);
 
 function assertName(name) {

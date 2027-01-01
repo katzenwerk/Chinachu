@@ -1,0 +1,7 @@
+{
+  "/": {
+    "script" : "gerbera",
+    "methods": ["get"],
+    "types"  : ["json"]
+  }
+}

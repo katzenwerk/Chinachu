@@ -83,6 +83,15 @@ export function mirakurunIndicatorModel(report, fetchState = 'checking') {
   return { visible: true, state: 'unknown', label: `Mirakurun：${diagnostic.summary || '状態不明'}` };
 }
 
+// url: undefined while checking, null when Gerbera does not answer.
+export function gerberaIndicatorModel(url, fetchFailed = false) {
+  if (fetchFailed) return { visible: true, state: 'unknown', label: 'Gerbera：状態不明' };
+  if (url === undefined) return { visible: true, state: 'checking', label: 'Gerbera：接続確認中' };
+  return url
+    ? { visible: true, state: 'online', label: 'Gerbera：稼働中' }
+    : { visible: true, state: 'unavailable', label: 'Gerbera：応答なし' };
+}
+
 export function serviceStatusModel(source, report, fetchFailed = false, fetchError = '') {
   if (source === 'scheduler') return { visible: false, text: '', detail: '' };
   const label = source === 'operator' ? 'Operator' : 'WUI';
