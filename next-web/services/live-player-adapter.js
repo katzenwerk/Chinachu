@@ -14,9 +14,11 @@ let requestGeneration = 0;
 
 export function recordedPlaybackErrorText(error) {
   const detail = String(error?.message || error || '原因不明');
-  const status = Number(error?.status || error?.statusCode);
-  const fileMissing = status === 404 || status === 410 || /(?:HTTP|status(?: code)?[=: ]+)\s*(?:404|410)\b/i.test(detail);
-  return `${fileMissing ? 'ファイルなし' : '再生エラー'}: ${detail}`;
+  const status = Number(error?.status || error?.statusCode || /(?:HTTP|status(?: code)?[=: ]+)\s*(\d{3})\b/i.exec(detail)?.[1]);
+  // The server answers 410 for a recording whose file is gone, and marks it as missing (行方不明).
+  if (status === 410) return '録画ファイルが見つかりません。移動・削除されたか、保存先のHDDが外れている可能性があります。';
+  if (status === 404) return 'この録画は見つかりません。';
+  return `再生エラー: ${detail}`;
 }
 
 export function isRecordedCompatPlaybackAvailable(nav = typeof navigator === 'undefined' ? null : navigator) {
