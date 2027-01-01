@@ -106,7 +106,8 @@ test('monthly CSV is written only when enabled, once per outcome', async () => {
 			assert.strictEqual(first.appended, 1);
 			const csvFile = path.join(subject.outputDir, 'recording-history_2026-01.csv');
 			const original = fs.readFileSync(csvFile, 'utf8');
-			const rows = history.parseCsvRows(original);
+			assert.ok(original.startsWith('\uFEFF'), 'Excel needs the byte order mark');
+			const rows = history.parseCsvRows(original.slice(1));
 			assert.deepStrictEqual(rows[0], history.HEADER.split(','));
 			assert.deepStrictEqual(rows.slice(1).map(row => row[4]), ['録画完了', '録画失敗', '録画漏れ', 'スキップ', '録画完了']);
 			assert.strictEqual(rows[1][3], ok.title);
