@@ -165,7 +165,7 @@ test('an MP4 keeps what a TS told about it after the TS is gone', () => {
   assert.deepEqual(moved.paired, [9101, 2, 'manual', undefined]);
 });
 
-test('the next episode is played from the best of its files', async () => {
+test('the next episode is played from the best of its files', () => {
   const { episodesAround, chooseEpisodes } = require('../lib/next-episode');
   const hour = 3600000;
   const row = (id, channel, start, fields) => ({ id, channel: { id: channel, name: channel }, start: start * hour, end: (start + 2) * hour, ...fields });
@@ -180,31 +180,31 @@ test('the next episode is played from the best of its files', async () => {
     const current = { kind: 'ts', id, start: rows.get(id)?.start, channelId: rows.get(id)?.channel.id };
     return chooseEpisodes(found, current, file => rows.get(file.id), file => !gone.includes(file.id));
   };
-  const next = async (id, gone) => (await around(id, gone)).next;
+  const next = (id, gone) => around(id, gone).next;
   // Starts with the episode, no drops, same station, soonest; a marathon that has it in the middle comes last.
-  assert.deepEqual((await next('one')).files.map(file => file.id), ['soon', 'later', 'other', 'dropped', 'marathon']);
+  assert.deepEqual(next('one').files.map(file => file.id), ['soon', 'later', 'other', 'dropped', 'marathon']);
   // Only the marathon is left: from about where the episode starts.
-  const inside = (await next('one', ['soon', 'later', 'other', 'dropped'])).files[0];
+  const inside = next('one', ['soon', 'later', 'other', 'dropped']).files[0];
   assert.deepEqual([inside.id, inside.startSeconds], ['marathon', 3600]);
   // While it plays, its own episodes have their places too.
-  assert.deepEqual((await around('marathon')).parts.map(part => [part.number, part.startSeconds]), [[1, 0], [2, 3600]]);
+  assert.deepEqual(around('marathon').parts.map(part => [part.number, part.startSeconds]), [[1, 0], [2, 3600]]);
   // Drops close together are one place; a clock that was reset gives none.
   const result = rows.get('dropped').savedTsAnalysis.result;
   Object.assign(result, { ccSamples: ['0:10:00.500', '0:00:25.700', '0:00:27.000'].map(pcr => ({ pcr })),
     pcrGapSamples: [{ fromPcr: '0:00:28.000', toPcr: '0:00:30.500' }] });
-  assert.deepEqual((await around('dropped')).drops, [{ start: 25.7, end: 30.5 }, { start: 600.5, end: 600.5 }]);
+  assert.deepEqual(around('dropped').drops, [{ start: 25.7, end: 30.5 }, { start: 600.5, end: 600.5 }]);
   result.pcrResets = 1;
-  assert.deepEqual((await around('dropped')).drops, []);
+  assert.deepEqual(around('dropped').drops, []);
   // After a marathon comes the episode after its last one, and #02.5 comes before #03.
-  assert.equal((await next('marathon')).number, 2.5);
-  const jump = await next('special');
+  assert.equal(next('marathon').number, 2.5);
+  const jump = next('special');
   assert.deepEqual([jump.number, jump.skipped], [6, [4, 5]]);
-  assert.equal(await next('end'), null);
+  assert.equal(next('end'), null);
   // Nothing follows: the last episode, a reservation, or neither.
   const after = (last, reservations) => episodesAround(new Map([...works].map(([key, work]) => [key, { ...work, lastEpisode: last }])), 'ts', 'end', new Map(),
     () => ({ episodes: [{ number: 7, confirmed: true, reservations }] })).following;
   assert.deepEqual(after(6, []), { last: true });
   assert.deepEqual(after(null, [{ start: 1, end: 2 }]), { number: null });
   assert.deepEqual(after(null, [{ start: 1, end: Infinity }]), { number: null, reserved: { number: 7, start: 1 } });
-  assert.equal(await next('unknown'), null);
+  assert.equal(next('unknown'), null);
 });

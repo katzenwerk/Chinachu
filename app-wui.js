@@ -386,11 +386,12 @@ async function episodesToPlay(kind, id) {
 	const row = kind === 'ts' ? recordings.get(id) : mp4.get(id);
 	const current = { kind, id, start: Number(kind === 'ts' ? row?.start : row?.name?.startMs) || null, channelId: kind === 'ts' ? row?.channel?.id : row?.program?.channel?.id };
 	const rowOf = file => (file.kind === 'ts' ? recordings : mp4).get(file.id);
-	const exists = file => {
+	const isAway = storageAway();
+	const offered = file => {
 		const target = file.kind === 'ts' ? rowOf(file)?.recorded : rowOf(file)?.path;
-		return target ? fs.promises.access(require('node:path').resolve(__dirname, target)).then(() => true, () => false) : false;
+		return Boolean(target) && !isAway?.(target);
 	};
-	return JSON.stringify({ schemaVersion: 1, ...await require('./lib/next-episode').chooseEpisodes(found, current, rowOf, exists) });
+	return JSON.stringify({ schemaVersion: 1, ...require('./lib/next-episode').chooseEpisodes(found, current, rowOf, offered) });
 }
 // Recordings on a disk that is away are shown as missing; the ledgers stay as they are.
 const storageAway = require('./lib/storage-presence').createAwayLookup(__dirname, () => storageHealth.getDestinations(config));
