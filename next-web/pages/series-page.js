@@ -836,9 +836,7 @@ function appendSelectableRows(host, events, context, episode) {
       check.type = 'checkbox';
       check.dataset.duplicateRecording = recording.recordedId;
       check.checked = context.recordingSelection.has(recording.recordedId);
-      // The file cannot be reached to delete it.
-      check.disabled = recording.storageAway === true;
-      if (check.disabled) label.title = STORAGE_AWAY_TEXT;
+      if (recording.storageAway) label.title = STORAGE_AWAY_TEXT;
       check.addEventListener('change', () => context.selectRecording(recording.recordedId, check.checked));
       const description = document.createElement('span');
       const size = recordingSize(recording);

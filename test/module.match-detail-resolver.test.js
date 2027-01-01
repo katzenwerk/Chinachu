@@ -380,6 +380,9 @@ describe('Match detail resolver', function() {
 		assert.strictEqual(result.items.find(item => item.status === 'MISSED').recordingPath, null);
 		assert.strictEqual(result.items.find(item => item.status === 'SKIPPED_ONLY').recordingPath, null);
 		assert.strictEqual(result.items.find(item => item.deletion && item.deletion.reason === 'recorded-missing').deletionKind, 'missing');
+		// A recording on a disk that is unplugged counts as missing, though its ledger does not say so.
+		const away = resolver.buildPage([v2()], detailResolver, { now, results: 'missing', isAway: file => file === '/fixture/current-recorded-a.ts' });
+		assert.deepStrictEqual([away.total, away.counts.recorded, away.items[0].storageAway], [1, 0, true]);
 		const byRuleUid = resolver.buildPage(
 			[v2(), missed, skipped, deleted, missing, untracked, reserved],
 			detailResolver,

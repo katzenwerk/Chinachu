@@ -169,7 +169,7 @@ export async function deleteRecordings(series, targets, onProgress = () => {}) {
   const lines = targets.slice(0, 15).map(target => `・${target.label}`);
   if (targets.length > lines.length) lines.push(`・ほか ${targets.length - lines.length}件`);
   if (!window.confirm(`${series.title}\n選択した録画 ${targets.length}件\n\n${lines.join('\n')}\n\n${
-    lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}\n\nファイルが見つからない録画は、録画結果と履歴を台帳から削除します。`)) return null;
+    lost.length ? `第${episodeRanges(lost)}話は、録画がすべてなくなります。\n\n` : ''}${DELETE_NOTE}\n\nファイルが見つからない録画と、外してあるHDDの録画は、録画結果と履歴だけを台帳から削除します。`)) return null;
   const operations = targets.map(target => ({ recordedId: target.recordedId, title: target.title, phase: 'queued', token: null }));
   operations.forEach(operation => deleting.set(operation.recordedId, operation));
   notifyPending();

@@ -285,10 +285,9 @@
 				attention: request.query && request.query.attention,
 				channelId: request.query && request.query.channelId,
 				storage: request.query && request.query.storage,
-				storages: request.query && request.query.storage ? storageHealth.getDestinations(config) : []
+				storages: request.query && request.query.storage ? storageHealth.getDestinations(config) : [],
+				isAway: typeof storageAway === 'function' ? storageAway() : null
 			});
-			var pageAway = typeof storageAway === 'function' ? storageAway() : null;
-			if (pageAway) pageResult.items.forEach(function(item) { if (pageAway(item.recordingPath)) item.storageAway = true; });
 			response.head(200);
 			response.end(JSON.stringify(pageResult));
 		} catch (e) {

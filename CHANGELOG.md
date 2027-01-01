@@ -11,6 +11,7 @@
 
 ## Library and Import
 
+- Recordings on an unplugged HDD can now be selected and deleted together, and are included when filtering by missing files. Only their records are removed; the files on the HDD stay.
 - (BETA) Live TV can now be played over DLNA through Gerbera. Confirmed on a PS3 and VLC for iPhone. To start using Gerbera, see its page in the help, linked from "Gerbera の連携（BETA）" in the settings.
 - If you already use the Gerbera integration, do the following once after updating Chinachu to turn on live TV:
   1. Stop Gerbera: `sudo systemctl stop gerbera`
