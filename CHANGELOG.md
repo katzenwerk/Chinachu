@@ -1,5 +1,9 @@
 # Chinachu 0.10.7-thorn.59
 
+## Rules
+
+- Fixed the rules page showing old settings after a rule was changed in another tab or on another device.
+
 ## Web UI
 
 - The Gerbera log can now be viewed under Services and Logs, when the Gerbera integration is on.

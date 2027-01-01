@@ -5,7 +5,7 @@ import { createRulesContextMenu } from '../components/rules-context-menu.js';
 import { applyResultWarningTooltip } from '../components/storage-warning.js';
 import { buildReservationStorageDisplay, itemMatchesStorage, resolveStorageFilter } from '../services/storage-model.js';
 import { retryStorageData, subscribeStorageData } from '../services/storage-store.js';
-import { subscribeReservationNotifications } from '../services/realtime-client.js';
+import { subscribeReservationNotifications, subscribeRuleNotifications } from '../services/realtime-client.js';
 import {
   buildRuleChannelMap, buildRuleRows, categoryLabel, filterRuleRows
 } from '../services/rule-model.js';
@@ -665,11 +665,13 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     });
   });
   const unsubscribeReserves = subscribeReservationNotifications(() => { void refresh(true, true); });
+  const unsubscribeRules = subscribeRuleNotifications(() => { void refresh(true, true); });
   refresh().catch(() => {});
 
   return () => {
     active = false;
     unsubscribeReserves();
+    unsubscribeRules();
     unsubscribeStorage();
     controller.abort();
     contextMenu.destroy();

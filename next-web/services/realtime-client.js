@@ -1,5 +1,6 @@
 const recordingListeners = new Set();
 const reservationListeners = new Set();
+const ruleListeners = new Set();
 const recordedListeners = new Set();
 const recordedDeletionListeners = new Set();
 const matchListeners = new Set();
@@ -18,10 +19,11 @@ function emitConnection(status, reason = null) {
 }
 
 function disconnectIfUnused() {
-  if (recordingListeners.size !== 0 || reservationListeners.size !== 0 || recordedListeners.size !== 0 || recordedDeletionListeners.size !== 0 || matchListeners.size !== 0 || scheduleListeners.size !== 0
+  if (recordingListeners.size !== 0 || reservationListeners.size !== 0 || ruleListeners.size !== 0 || recordedListeners.size !== 0 || recordedDeletionListeners.size !== 0 || matchListeners.size !== 0 || scheduleListeners.size !== 0
       || seriesListeners.size !== 0 || eventListeners.size !== 0 || connectionListeners.size !== 0 || socket === null) return;
   socket.off('notify-recording');
   socket.off('notify-reserves');
+  socket.off('notify-rules');
   socket.off('notify-recorded');
   socket.off('notify-recorded-deletion');
   socket.off('notify-match');
@@ -51,6 +53,9 @@ function connect() {
     });
     socket.on('notify-reserves', () => {
       reservationListeners.forEach(listener => listener());
+    });
+    socket.on('notify-rules', () => {
+      ruleListeners.forEach(listener => listener());
     });
     socket.on('notify-recorded', () => {
       recordedListeners.forEach(listener => listener());
@@ -104,7 +109,7 @@ export function subscribeRecordingNotifications(listener) {
 // A temporary disconnect needs fresh data, not a new route and page instance.
 export function refreshRealtimeData() {
   const listeners = new Set([
-    ...recordingListeners, ...reservationListeners, ...recordedListeners,
+    ...recordingListeners, ...reservationListeners, ...ruleListeners, ...recordedListeners,
     ...matchListeners, ...scheduleListeners
   ]);
   listeners.forEach(listener => listener());
@@ -134,6 +139,15 @@ export function subscribeReservationNotifications(listener) {
   connect();
   return () => {
     reservationListeners.delete(listener);
+    disconnectIfUnused();
+  };
+}
+
+export function subscribeRuleNotifications(listener) {
+  ruleListeners.add(listener);
+  connect();
+  return () => {
+    ruleListeners.delete(listener);
     disconnectIfUnused();
   };
 }
