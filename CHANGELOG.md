@@ -1,5 +1,9 @@
 # Chinachu 0.10.7-thorn.58
 
+## API Reference
+
+- Added an [API reference](https://github.com/katzenwerk/Chinachu/blob/thorn/docs/api.md) (in Japanese) for using Chinachu from other apps and scripts. It can also be opened from the help.
+
 ## Recording
 
 - Fixed recordings being cut off about five minutes after the scheduled end when a programme ran over and the new end time was not yet known.
@@ -12,8 +16,8 @@
 ## Library and Import
 
 - Recordings on an unplugged HDD can now be selected and deleted together, and are included when filtering by missing files. Only their records are removed; the files on the HDD stay.
-- (BETA) Live TV can now be played over DLNA through Gerbera. Confirmed on a PS3 and VLC for iPhone. To start using Gerbera, see its page in the help, linked from "Gerbera の連携（BETA）" in the settings.
-- If you already use the Gerbera integration, do the following once after updating Chinachu to turn on live TV:
+- (BETA) Chinachu now writes a template of the settings file (XML) for Gerbera, a DLNA server. With Gerbera set up from it, you can choose what to watch from Live, Folders or Series. Confirmed on a PS3 and VLC for iPhone. For the steps, see the Gerbera page in the help, linked from "Gerbera の連携（BETA）" in the settings.
+- If you already use the Gerbera integration, do the following once after updating Chinachu to get the new list with live TV:
   1. Stop Gerbera: `sudo systemctl stop gerbera`
   2. Copy the new settings file: `sudo cp ~/Chinachu/data/gerbera/config.xml /etc/gerbera/config.xml` (change `~/Chinachu` if it is elsewhere). Lines you added to the old file are lost, so add them again.
   3. Move the old list away: `sudo sh -c 'mkdir -p /var/lib/gerbera/old && mv /var/lib/gerbera/gerbera.db* /var/lib/gerbera/old/'`. Recordings are not affected.
@@ -26,10 +30,6 @@
 - The seek bar now shows the time under the pointer, and on a PC a picture of the scene when the mouse rests.
 - Places with drops found by the TS analysis are now marked in red on the seek bar.
 - Fixed playback not starting again after watching a transcoded video to the end.
-
-## Documentation
-
-- Added an API reference for using Chinachu from other apps and scripts. It can be opened from the help.
 
 # Chinachu 0.10.7-thorn.57
 
