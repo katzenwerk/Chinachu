@@ -13,7 +13,6 @@ const FORM = `<header class="cleaner-dialog-header"><h2 id="series-gather-title"
 
 const formatBytes = bytes => formatStorageGB(bytes / 1024 / 1024, 1);
 const counts = ({ ts, mp4 }) => [ts && `録画 ${ts}件`, mp4 && `MP4 ${mp4}件`].filter(Boolean).join('・');
-const place = (destination, name) => name ? `${destination}／${name}` : destination;
 
 function option(type, name, value, label, notes) {
   const row = document.createElement('label');
@@ -50,10 +49,14 @@ export function openSeriesGatherDialog(series, trigger) {
     const { targets, folders, rule } = preview;
     find('targets').replaceChildren(find('targets').querySelector('legend'), ...targets.map(target => {
       const chosen = target.key === preview.target;
-      const name = target.name || (chosen && preview.folder ? preview.folder.name : '作品のフォルダ');
-      const { row, input } = option('radio', 'gather-target', target.key, place(target.destination, name), [
-        target.rule && `ルールの録画先（${rule.total}件中${rule.matched}件が合います）`,
-        target.count ? `今 ${target.count}件` : chosen && preview.folder?.create ? 'フォルダを新しく作ります' : '',
+      const path = target.path || (chosen && preview.folder ? preview.folder.path : `${target.root}/（作品のフォルダ）`);
+      const { row, input } = option('radio', 'gather-target', target.key, path, [
+        target.destination,
+        // Why it is offered.
+        target.count && `この作品のファイルが${target.count}件あります`,
+        target.rule && `今のルールの録画先です（${rule.total}件中${rule.matched}件）`,
+        !target.count && !target.rule && '登録してある録画先です',
+        chosen && preview.folder?.create && 'フォルダを新しく作ります',
         Number.isFinite(target.freeBytes) && `空き ${formatBytes(target.freeBytes)}`]);
       input.checked = chosen;
       input.addEventListener('change', () => load(target.key));
@@ -64,8 +67,7 @@ export function openSeriesGatherDialog(series, trigger) {
     find('folders').hidden = !sources.length;
     find('folders').replaceChildren(find('folders').querySelector('legend'), ...sources.map(folder => {
       const { row, input } = option('checkbox', 'gather-folder', folder.key,
-        folder.destination ? folder.name ? place(folder.destination, folder.name) : folder.destination + '（フォルダに入っていないもの）' : folder.name,
-        [counts(folder), !folder.destination && '登録した録画先の外にあるため移せません']);
+        folder.path, [folder.destination, counts(folder), !folder.destination && '登録した録画先の外にあるため移せません']);
       input.disabled = !folder.destination;
       input.checked = !input.disabled && !skipped.has(folder.key);
       input.addEventListener('change', () => {
@@ -93,8 +95,10 @@ export function openSeriesGatherDialog(series, trigger) {
     if (preview.blocked) return preview.blocked;
     if (preview.short) return preview.short;
     if (!preview.count) return preview.rows.length ? '移せるファイルがありません。一覧で理由を確認してください。' : '移すファイルはありません。';
-    return `${preview.count}件・${formatBytes(preview.bytes)}を移します。` +
-      (preview.copyBytes ? `うち${formatBytes(preview.copyBytes)}は別のHDDへのコピーになるため、時間がかかります。` : '');
+    const total = `${preview.count}件・${formatBytes(preview.bytes)}`;
+    if (!preview.copyBytes) return `${total}（空き容量は変わりません）`;
+    const part = preview.copyBytes < preview.bytes ? `うち${formatBytes(preview.copyBytes)}を` : '';
+    return `${total}（${part}別のディスクへ移動）`;
   }
   async function load(target) {
     const turn = ++latest;
