@@ -119,6 +119,8 @@ const INPUT_RECONNECT_INTERVAL_MS = 3000;
 const INPUT_RECONNECT_DATA_TIMEOUT_MS = 20000;
 // Mirakurunが正常に閉じたとき、終了時刻までこの時間以内なら番組の終わりとみなす。
 const INPUT_END_MARGIN_MS = 30000;
+// 延長中（台帳の終了時刻が古いまま）に異常な切れ方をしたとき、つなぎ直しを試す時間。固着の掃除より先に終える。
+const INPUT_OVERRUN_RECONNECT_MS = recordingExpireGraceTime - 30000;
 const recordingPriority = config.recordingPriority || 2;
 const storageThresholds = storageLow.resolveStorageThresholds(config);
 const storageLowSpaceThresholdMB = storageThresholds.cleanupThresholdMB;
@@ -4163,23 +4165,24 @@ function doRecord(program, stream) {
 		safeAbortStream(source, 'lost input');
 		if (!inputCut) {
 			const left = program.end - Date.now();
-			if (program._operatorNg || shutdownStarted || left <= (clean ? INPUT_END_MARGIN_MS : 0)) {
+			if (program._operatorNg || shutdownStarted || (clean && left <= INPUT_END_MARGIN_MS)) {
 				if (clean) finalize();
 				else finalizeNg(reason, error);
 				return;
 			}
-			inputCut = { at: Date.now(), clean, reason, error };
+			inputCut = { at: Date.now(), clean, reason, error, overrun: left <= 0 };
 			// 途中で切れたパケットを埋め、続きが188バイトの区切りから始まるようにする。
 			if (receivedBytes % 188) recFile.write(Buffer.alloc(188 - receivedBytes % 188, 0xff));
 			receivedBytes = 0;
 			operatorLog('WARNING: INPUT LOST: ' + (reason ? reason.replace('NG RECORDING: ', '') : 'closed by Mirakurun') + (error ? ' (' + (error.code || error.message) + ')' : '') +
-				', ' + Math.ceil(left / 1000) + 's left, reconnecting: ' + printProgram(program));
+				', ' + (left > 0 ? Math.ceil(left / 1000) + 's left' : 'past the listed end') + ', reconnecting: ' + printProgram(program));
 		}
 		waitToReconnect();
 	}
 
 	function waitToReconnect() {
-		const left = program.end - Date.now();
+		const until = inputCut.overrun ? Math.max(program.end, inputCut.at + INPUT_OVERRUN_RECONNECT_MS) : program.end;
+		const left = until - Date.now();
 		if (left <= 0) {
 			finishWithoutInput(true);
 			return;
