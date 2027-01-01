@@ -134,11 +134,12 @@
   .player-info { grid-template-columns: minmax(0,1fr); }
   .player-channel-name { max-width: none; }
   .player-bar { flex-wrap: wrap; }
-  /* "Next episode" goes to the free end of the volume row, so that the others fit in one row. */
-  .player-bar:has(.player-next-go:not([hidden])) { position: relative; }
-  .player-bar:has(.player-next-go:not([hidden])) .player-bar-group { box-sizing: border-box; width: 100%; }
-  .player-bar:has(.player-next-go:not([hidden])) .player-bar-group:first-child { padding-right: 63px; }
-  .player-stage .player-bar .player-next-go { position: absolute; top: 0; right: 0; }
+  /* "Next episode" goes to the free end of the volume row, so that the others fit in one row.
+     Without the volume slider (iPhone) everything fits in one row as it is. */
+  .player-bar:has(.player-next-go:not([hidden])):has(.player-volume:not([hidden])) { position: relative; }
+  .player-bar:has(.player-next-go:not([hidden])):has(.player-volume:not([hidden])) .player-bar-group { box-sizing: border-box; width: 100%; }
+  .player-bar:has(.player-next-go:not([hidden])):has(.player-volume:not([hidden])) .player-bar-group:first-child { padding-right: 63px; }
+  .player-stage .player-bar:has(.player-volume:not([hidden])) .player-next-go { position: absolute; top: 0; right: 0; }
   .player-header { flex-wrap: wrap; }
   .player-live-progress { order: 3; width: 100%; }
   .player-header > .player-description { order: 4; }
