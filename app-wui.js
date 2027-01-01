@@ -374,9 +374,9 @@ async function repeatRecordings() {
 	const placements = JSON.parse(await seriesService.request('repeatPlacements'));
 	const repeats = require('./lib/repeat-recording').findRepeats({ placements, reserves: reserves || [], recorded: recorded || [] });
 	const files = new Map((recorded || []).map(row => [String(row.id), row.recorded]));
-	const present = await Promise.all(repeats.map(item =>
-		fs.promises.access(require('node:path').resolve(__dirname, files.get(item.recordedId))).then(() => true, () => false)));
-	return JSON.stringify({ schemaVersion: 1, repeats: repeats.filter((item, index) => present[index]) });
+	// Told from the ledger alone: opening the list must not wake the HDDs the recordings are on.
+	const isAway = storageAway();
+	return JSON.stringify({ schemaVersion: 1, repeats: repeats.filter(item => !isAway?.(files.get(item.recordedId))) });
 }
 // The episodes before and after a recording or MP4, for the player.
 async function episodesToPlay(kind, id) {
