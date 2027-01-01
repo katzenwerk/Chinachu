@@ -1,3 +1,14 @@
+# Chinachu 0.10.7-thorn.59
+
+## Web UI
+
+- The Gerbera log can now be viewed under Services and Logs, when the Gerbera integration is on.
+- Added a button to the Mirakurun and Gerbera tabs that opens their own web pages.
+
+## Miscellaneous
+
+- Fixed garbled text when an automatically saved recording history CSV was opened in Excel by double-clicking. Files from past months can be downloaded again from Services and Logs.
+
 # Chinachu 0.10.7-thorn.58
 
 ## API Reference

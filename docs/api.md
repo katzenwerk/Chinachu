@@ -339,6 +339,7 @@ curl -o live.xspf 'http://192.168.0.10:20772/api/channel/ch001/watch.xspf?prefix
 | `config` | GET・PUT | json |
 | `diagnostics` | GET | json |
 | `drama-dictionary` | GET | json |
+| `gerbera` | GET | json |
 | `library` | GET | json |
 | `library/summary` | GET | json |
 | `library/files` | GET | json |
