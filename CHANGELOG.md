@@ -2,6 +2,7 @@
 
 ## Rules
 
+- The recording folder of several rules can now be changed together from the rules page. Reservations follow; files already recorded are not moved.
 - Fixed the rules page showing old settings after a rule was changed in another tab or on another device.
 
 ## Web UI

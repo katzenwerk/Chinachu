@@ -250,7 +250,7 @@
   .series-list-card-summary > span { display: block; }
   .series-list-card-summary > .series-list-card-summary-separator { display: none; }
   .series-list-card-entry .series-item-menu-button { top: auto; bottom: 6px; right: 6px; width: 28px; min-height: 28px !important; font-size: 16px; }
-  .header-heading > :is(.rules-create,.rules-scheduler) { flex: 0 0 auto; min-height: 36px; padding: 4px 6px; font-size: 12px; }
+  .header-heading > :is(.rules-create,.rules-scheduler,.rules-destination) { flex: 0 0 auto; min-height: 36px; padding: 4px 6px; font-size: 12px; }
   .mobile-page-toolbar .rules-shown { display: none; }
   .header-heading > .rules-delete { flex: 0 0 auto; min-height: 36px; padding: 4px 8px; border-color: var(--danger-border); color: var(--danger); font-size: 12px; }
   .rules-list-panel { overflow: visible; }
@@ -394,5 +394,5 @@
   .app-header:has(.header-heading > .rules-scheduler) .mobile-header-actions.is-search-only { margin-right: -6px; }
   .header-heading:has(> .rules-scheduler) { gap: 3px; }
   html:has(#app) .header-heading:has(> .rules-delete:not([hidden])) .header-page-title { display: none; }
-  .header-heading > :is(.rules-create,.rules-scheduler,.rules-delete) { padding: 4px; font-size: 11px; }
+  .header-heading > :is(.rules-create,.rules-scheduler,.rules-destination,.rules-delete) { padding: 4px; font-size: 11px; }
 }

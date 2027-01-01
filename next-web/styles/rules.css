@@ -12,7 +12,7 @@ html:has(.rules-page) { min-width: 0; }
 .header-page-actions .rules-toolbar .button:disabled { border-color: color-mix(in srgb,var(--header-ink) 22%,transparent); background: color-mix(in srgb,var(--header-ink) 14%,transparent); color: color-mix(in srgb,var(--header-ink) 58%,transparent); cursor: not-allowed; opacity: 1; }
 .rules-search input:focus,.rules-status select:focus,.rule-form input:focus,.rule-form select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb,var(--focus) 32%,transparent); }
 .rules-shown { flex: 0 0 auto; color: color-mix(in srgb,var(--header-ink) 86%,transparent); font-size: var(--header-count-font-size); text-align: right; white-space: nowrap; }
-.rules-create,.rules-scheduler,.rules-delete { flex: 0 0 auto; white-space: nowrap; }
+.rules-create,.rules-scheduler,.rules-delete,.rules-destination { flex: 0 0 auto; white-space: nowrap; }
 .rules-toolbar .rules-scheduler { margin-left: 0; }
 .rules-toolbar .rules-status { margin-left: auto; }
 .header-page-actions .rules-toolbar .rules-shown { margin-right: 0; }
@@ -83,6 +83,8 @@ html:has(.rules-page) { min-width: 0; }
 .rules-action-dialog h2 { font-size: 17px; }
 .rules-action-dialog-body { display: grid; align-content: start; gap: 12px; min-height: 0; padding: 18px; overflow: auto; }
 .rules-action-dialog footer { display: flex; justify-content: flex-end; gap: 9px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--panel-subtle); }
+.rules-destination-dialog label { display: grid; gap: 6px; font-size: 12px; }
+.rules-destination-dialog select { min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; }
 .rules-delete-targets { max-height: min(360px,calc(var(--wui-viewport-height) * 0.45)); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
 .rules-delete-targets ul { display: grid; margin: 0; padding: 0; list-style: none; }
 .rules-delete-targets li { display: grid; gap: 3px; padding: 9px 11px; border-bottom: 1px solid var(--border); }

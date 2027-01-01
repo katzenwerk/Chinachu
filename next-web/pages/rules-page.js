@@ -7,10 +7,11 @@ import { buildReservationStorageDisplay, itemMatchesStorage, resolveStorageFilte
 import { retryStorageData, subscribeStorageData } from '../services/storage-store.js';
 import { subscribeReservationNotifications, subscribeRuleNotifications } from '../services/realtime-client.js';
 import {
-  buildRuleChannelMap, buildRuleRows, categoryLabel, filterRuleRows
+  buildRuleChannelMap, buildRuleRows, categoryLabel, filterRuleRows, ruleDestinations
 } from '../services/rule-model.js';
+import { loadConfig } from '../services/config-client.js';
 import {
-  deleteRulesByUid, loadRuleRecordingCounts, loadRulesPageData, runScheduler, setRuleEnabledByUid
+  deleteRulesByUid, loadRuleRecordingCounts, loadRulesPageData, runScheduler, setRuleEnabledByUid, setRulesDestination
 } from '../services/rules-client.js';
 
 function text(value) {
@@ -54,6 +55,8 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   let deleting = false;
   let togglingRule = false;
   let pendingDeleteTargets = [];
+  let changingDestination = false;
+  let destinationTargets = [];
   const selectedRuleUids = new Set();
   const controller = new AbortController();
   const rowByElement = new WeakMap();
@@ -66,6 +69,9 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     <dialog class="rules-action-dialog rules-scheduler-dialog">
       <article><header><h2>スケジューラーの実行</h2></header><div class="rules-action-dialog-body"><p>全てのルールと手動予約から競合を検出し、スケジューリングを行います。</p><p class="rules-scheduler-progress" role="status" aria-live="polite" hidden>スケジューラーを実行しています…</p><p class="rules-action-feedback" role="status" hidden></p></div><footer><button class="button" data-cancel type="button">キャンセル</button><button class="button is-primary" data-confirm type="button">実行</button></footer></article>
     </dialog>
+    <dialog class="rules-action-dialog rules-destination-dialog">
+      <article><header><h2>録画先を変更</h2></header><div class="rules-action-dialog-body"><p class="rules-destination-summary"></p><label>新しい録画先<select></select></label><p>これから録る番組の保存先が変わり、登録済みの予約にも反映されます。録画済みのファイルは移動しません。</p><div class="rules-delete-targets"><ul></ul></div><p class="rules-action-feedback" role="status" hidden></p></div><footer><button class="button" type="button" data-cancel>キャンセル</button><button class="button is-primary" type="button" data-confirm>変更</button></footer></article>
+    </dialog>
     <dialog class="rules-action-dialog rules-delete-dialog">
       <article><header><h2>選択したルールを削除</h2></header><div class="rules-action-dialog-body"><p class="rules-delete-summary"></p><div class="rules-delete-targets"><ul></ul></div><p class="rules-action-feedback" role="status" hidden></p></div><footer><button class="button" data-cancel type="button">キャンセル</button><button class="button is-danger" data-confirm type="button">削除</button></footer></article>
     </dialog>`;
@@ -77,6 +83,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   headerControls.innerHTML = `<summary>ルール操作</summary><div class="rules-toolbar">
     <span class="rules-shown">--</span>
     <button class="button rules-create" type="button">ルール追加</button>
+    <button class="button rules-destination" type="button" disabled>録画先を変更（0）</button>
     <button class="button rules-delete" type="button" disabled>削除（0）</button>
     <button class="button rules-scheduler" type="button">スケジューラー実行</button>
     <label class="rules-status"><select aria-label="ルールの状態"><option value="all">すべて</option><option value="enabled">有効</option><option value="disabled">無効</option></select></label>
@@ -95,6 +102,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   const createButton = headerControls.querySelector('.rules-create');
   const schedulerButton = headerControls.querySelector('.rules-scheduler');
   const deleteButton = headerControls.querySelector('.rules-delete');
+  const destinationButton = headerControls.querySelector('.rules-destination');
   createButton.title = 'ルール追加';
   createButton.setAttribute('aria-label', 'ルール追加');
   schedulerButton.title = 'スケジューラー実行';
@@ -103,17 +111,24 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   const syncHeaderActions = () => {
     const headingHost = document.querySelector('.header-heading');
     if (mobileMedia.matches && headingHost) {
-      for (const button of [createButton, schedulerButton, deleteButton]) {
+      for (const button of [createButton, schedulerButton, destinationButton, deleteButton]) {
         if (button.parentElement !== headingHost) headingHost.append(button);
       }
       createButton.textContent = '追加';
       schedulerButton.textContent = schedulerRunning ? '実行中…' : 'スケジューラー';
       deleteButton.hidden = selectedRuleUids.size === 0;
+      destinationButton.hidden = deleteButton.hidden;
+      // No room for all four on a phone.
+      schedulerButton.hidden = !deleteButton.hidden;
+      destinationButton.textContent = '録画先';
     } else {
-      headerControls.querySelector('.rules-status').before(createButton, deleteButton, schedulerButton);
+      headerControls.querySelector('.rules-status').before(createButton, destinationButton, deleteButton, schedulerButton);
       createButton.textContent = 'ルール追加';
       schedulerButton.textContent = schedulerRunning ? '実行中…' : 'スケジューラー実行';
       deleteButton.hidden = false;
+      destinationButton.hidden = false;
+      schedulerButton.hidden = false;
+      destinationButton.textContent = `録画先を変更（${selectedRuleUids.size}）`;
     }
   };
   mobileMedia.addEventListener('change', syncHeaderActions);
@@ -128,6 +143,8 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   });
   const schedulerDialog = page.querySelector('.rules-scheduler-dialog');
   const deleteDialog = page.querySelector('.rules-delete-dialog');
+  const destinationDialog = page.querySelector('.rules-destination-dialog');
+  const destinationSelect = destinationDialog.querySelector('select');
   searchInput.value = search;
   statusSelect.value = status;
 
@@ -178,6 +195,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     });
     deleteButton.textContent = `削除（${selectedRuleUids.size}）`;
     deleteButton.disabled = selectedRuleUids.size === 0 || deleting;
+    destinationButton.disabled = selectedRuleUids.size === 0 || changingDestination;
     syncHeaderActions();
   }
 
@@ -432,6 +450,40 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     schedulerDialog.showModal();
   }
 
+  function targetItem(row, note = '') {
+    const item = document.createElement('li');
+    const number = document.createElement('strong');
+    const summary = document.createElement('span');
+    number.textContent = `ルール #${row.index + 1}${note}`;
+    summary.textContent = row.summary;
+    item.append(number, summary);
+    return item;
+  }
+
+  async function openDestinationDialog(onlyRuleUid = null) {
+    if (changingDestination || destinationDialog.open) return;
+    const targets = rows.filter(row => row.uid && (onlyRuleUid === null ? selectedRuleUids.has(row.uid) : row.uid === onlyRuleUid));
+    if (!targets.length) return;
+    let destinations;
+    try { destinations = ruleDestinations(await loadConfig(controller.signal)); }
+    catch (error) {
+      if (active) showToast(`録画先の一覧を取得できませんでした: ${error.message}`, 5000, 'error');
+      return;
+    }
+    if (!active || destinationDialog.open) return;
+    destinationTargets = targets.map(row => row.uid);
+    const nameOf = id => destinations.find(item => item.id === (id || ''))?.name || `${id}（現在の設定にない保存先）`;
+    destinationSelect.replaceChildren(new Option('選んでください', '-', true, true), ...destinations.map(item => new Option(item.name, item.id)));
+    destinationSelect.options[0].disabled = true;
+    destinationSelect.disabled = false;
+    destinationDialog.querySelector('.rules-destination-summary').textContent = `${targets.length}件のルールの録画先を変更します。`;
+    destinationDialog.querySelector('ul').replaceChildren(...targets.map(row => targetItem(row, `　今の録画先：${nameOf(text(row.rule.recordedDirId))}`)));
+    resetActionFeedback(destinationDialog);
+    destinationDialog.querySelector('[data-confirm]').disabled = true;
+    destinationDialog.querySelector('[data-cancel]').textContent = 'キャンセル';
+    destinationDialog.showModal();
+  }
+
   function openDeleteDialog(onlyRuleUid = null) {
     if (deleting || (onlyRuleUid === null && selectedRuleUids.size === 0)) return;
     pendingDeleteTargets = rows
@@ -440,15 +492,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     if (pendingDeleteTargets.length === 0) return;
     deleteDialog.querySelector('.rules-delete-summary').textContent = `${pendingDeleteTargets.length}件のルールを削除します。`;
     const targetList = deleteDialog.querySelector('.rules-delete-targets ul');
-    targetList.replaceChildren(...pendingDeleteTargets.map(row => {
-      const item = document.createElement('li');
-      const number = document.createElement('strong');
-      const summary = document.createElement('span');
-      number.textContent = `ルール #${row.index + 1}`;
-      summary.textContent = row.summary;
-      item.append(number, summary);
-      return item;
-    }));
+    targetList.replaceChildren(...pendingDeleteTargets.map(row => targetItem(row)));
     resetActionFeedback(deleteDialog);
     deleteDialog.querySelector('[data-confirm]').disabled = false;
     deleteDialog.querySelector('[data-cancel]').disabled = false;
@@ -502,6 +546,48 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
       confirmButton.textContent = '実行';
       schedulerButton.disabled = false;
       syncHeaderActions();
+    }
+  });
+
+  destinationDialog.addEventListener('cancel', event => { if (changingDestination) event.preventDefault(); });
+  destinationDialog.querySelector('[data-cancel]').addEventListener('click', () => destinationDialog.close());
+  destinationSelect.addEventListener('change', () => { destinationDialog.querySelector('[data-confirm]').disabled = false; });
+  destinationDialog.querySelector('[data-confirm]').addEventListener('click', async () => {
+    if (changingDestination || !destinationTargets.length) return;
+    changingDestination = true;
+    const confirmButton = destinationDialog.querySelector('[data-confirm]');
+    const cancelButton = destinationDialog.querySelector('[data-cancel]');
+    const feedback = resetActionFeedback(destinationDialog);
+    const progress = message => { feedback.textContent = message; feedback.classList.add('is-progress'); feedback.hidden = false; };
+    for (const element of [confirmButton, cancelButton, destinationSelect]) element.disabled = true;
+    let changed = null;
+    try {
+      progress('録画先を変更しています…');
+      ({ changed } = await setRulesDestination(destinationTargets, destinationSelect.value));
+      if (!active) return;
+      if (changed) {
+        progress('予約に反映しています…');
+        await runScheduler();
+        if (!active) return;
+      }
+      progress('ルール一覧を更新しています…');
+      const result = await refresh(true);
+      if (!active) return;
+      destinationDialog.close();
+      showToast(!result.ok ? `録画先は変更しましたが、一覧更新に失敗しました: ${result.error.message}`
+        : changed ? `${changed}件のルールの録画先を変更しました` : '選んだルールは、もうその録画先になっています', 5000, result.ok ? 'activity' : 'error');
+    } catch (error) {
+      if (!active) return;
+      feedback.classList.remove('is-progress');
+      feedback.textContent = changed === null ? error.message
+        : `録画先は変更しましたが、予約には反映できませんでした。スケジューラーを実行してください。（${error.message}）`;
+      feedback.hidden = false;
+      cancelButton.disabled = false;
+      if (changed === null) { confirmButton.disabled = false; destinationSelect.disabled = false; }
+      else { cancelButton.textContent = '閉じる'; await refresh(true); }
+    } finally {
+      changingDestination = false;
+      if (active) updateSelectionControls(listHost.querySelector('.rule-table'), currentFilteredRows());
     }
   });
 
@@ -619,6 +705,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
       location.hash = `#recorded?ruleUid=${encodeURIComponent(row.uid)}&results=recorded%2Cdeleted`;
       return;
     }
+    if (action === 'destination' && row.uid) { void openDestinationDialog(row.uid); return; }
     if (action === 'delete' && row.uid) { openDeleteDialog(row.uid); return; }
     if (action === 'toggle' && row.uid) void toggleRule(row);
   }});
@@ -650,6 +737,7 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
   createButton.addEventListener('click', () => showEditor());
   schedulerButton.addEventListener('click', openSchedulerDialog);
   deleteButton.addEventListener('click', () => openDeleteDialog());
+  destinationButton.addEventListener('click', () => openDestinationDialog());
   const unsubscribeStorage = subscribeStorageData(state => {
     if (!active) return;
     storageError = state.error;
@@ -680,11 +768,13 @@ export function renderRulesPage(container, query = new URLSearchParams(), { setH
     createButton.remove();
     schedulerButton.remove();
     deleteButton.remove();
+    destinationButton.remove();
     setHeaderActions();
     disposeLogos();
     openRuleUid = null;
     openDialog?.close();
     if (schedulerDialog.open) schedulerDialog.close();
     if (deleteDialog.open) deleteDialog.close();
+    if (destinationDialog.open) destinationDialog.close();
   };
 }

@@ -11,6 +11,12 @@
     "types"  : ["json"]
   },
   
+  "/destination": {
+    "script" : "rules-destination",
+    "methods": ["put"],
+    "types"  : ["json"]
+  },
+  
   "/:num/:action": {
     "script" : "rules-rule-action",
     "methods": ["put"],

@@ -40,6 +40,15 @@ function list(value) {
   return Array.isArray(value) ? value.map(text).filter(Boolean) : [];
 }
 
+/** The recording folders a rule can choose, as in the settings. The default one has an empty id. */
+export function ruleDestinations(config) {
+  const named = (Array.isArray(config?.recordedDirs) ? config.recordedDirs : []).map(item => {
+    const id = typeof item?.id === 'string' ? item.id.trim() : '';
+    return { id, name: [item?.name, id, item?.path].find(value => typeof value === 'string' && value.trim())?.trim() || '' };
+  }).filter(item => item.id);
+  return [{ id: '', name: 'デフォルト録画先' }, ...named];
+}
+
 export function ruleSummary(rule) {
   const name = text(rule?.name);
   const titles = list(rule?.reserve_titles);

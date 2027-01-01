@@ -90,6 +90,11 @@ export const setRuleEnabled = (index, enabled, expectedRuleUid = null) => mutate
   expectedRuleUid ? { 'X-Chinachu-Rule-Uid': expectedRuleUid } : {}
 );
 
+/** Changes where the programmes of these rules will be recorded. Reservations follow with the next scheduler run. */
+export const setRulesDestination = (ruleUids, recordedDirId) => mutate(
+  '/api/rules/destination.json', 'PUT', '録画先の変更', { ruleUids, recordedDirId }
+);
+
 async function loadCurrentRules() {
   const response = await fetch('/api/rules.json', {
     method: 'GET',

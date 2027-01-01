@@ -393,6 +393,7 @@ curl -o live.xspf 'http://192.168.0.10:20772/api/channel/ch001/watch.xspf?prefix
 | `reserves/:id/:action` | PUT | json |
 | `rules` | GET・POST | json |
 | `rules/:num` | GET・PUT・DELETE | json |
+| `rules/destination` | PUT | json |
 | `rules/:num/:action` | PUT | json |
 | `schedule` | HEAD・GET | json |
 | `schedule/:chid` | GET | json |

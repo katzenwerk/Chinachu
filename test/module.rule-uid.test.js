@@ -423,6 +423,25 @@ describe('Stable rule UID lifecycle', function() {
 		}
 	});
 
+	it('changes the recording folder of several rules together, or of none', () => {
+		const directory = createCliFixture([
+			{ ruleUid: 'a', reserve_titles: ['A'] }, { ruleUid: 'b', recordedDirId: 'old' }, { ruleUid: 'c', recordedDirId: 'new' }, { ruleUid: 'd' }
+		]);
+		const file = path.join(directory, 'rules.json');
+		const dirs = [{ id: 'old' }, { id: 'new' }];
+		try {
+			assert.equal(ruleStore.setDestination(file, ['a', 'b', 'c'], 'new', dirs).value, 2);
+			assert.deepEqual(readRules(directory).map(rule => rule.recordedDirId), ['new', 'new', 'new', undefined]);
+			assert.deepEqual(readRules(directory)[0].reserve_titles, ['A']);
+			const before = fs.readFileSync(file, 'utf8');
+			assert.throws(() => ruleStore.setDestination(file, ['a', 'gone'], 'old', dirs), { code: 'RULE_TARGET_NOT_FOUND' });
+			assert.throws(() => ruleStore.setDestination(file, ['a'], 'unknown', dirs), { code: 'RULE_TARGET_INVALID' });
+			assert.equal(fs.readFileSync(file, 'utf8'), before);
+			assert.equal(ruleStore.setDestination(file, ['a'], '', dirs).value, 1);
+			assert.equal('recordedDirId' in readRules(directory)[0], false);
+		} finally { fs.rmSync(directory, { recursive: true, force: true }); }
+	});
+
 	it('propagates a persistence failure without changing the previous valid JSON', function() {
 		const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chinachu-rule-uid-atomic-'));
 		const file = path.join(directory, 'rules.json');

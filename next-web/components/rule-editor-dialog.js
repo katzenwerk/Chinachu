@@ -1,6 +1,6 @@
 import { createChannelLogo } from './channel-logo.js';
 import { openChannelSelector } from './channel-selector-dialog.js';
-import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, otherRuleReservations, ruleSummary, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
+import { RULE_CATEGORIES, RULE_FLAGS, RULE_TYPES, buildRuleChannelMap, categoryLabel, otherRuleReservations, ruleDestinations, ruleSummary, ruleTitleMode, ruleHandoffProtected } from '../services/rule-model.js';
 import { createRule, deleteRule, loadRuleEditorData, runScheduler, updateRule } from '../services/rules-client.js';
 import { previewRuleMatches, schedulePrograms } from '../services/rule-match-preview.js';
 import { programState, programTitlePresentation } from '../services/timetable-model.js';
@@ -364,9 +364,9 @@ export function openRuleEditorDialog({ row = null, initialRule = null, title = n
     ));
 
     const storageField = fieldset('録画保存先', '保存先を指定しない場合は、デフォルト録画先を使用します。');
-    const storage = document.createElement('select'); storage.name = 'recordedDirId'; storage.innerHTML = '<option value="">デフォルト録画先</option>';
-    (Array.isArray(editorData.config?.recordedDirs) ? editorData.config.recordedDirs : []).forEach(item => {
-      const option = document.createElement('option'); option.value = text(item?.id); option.textContent = text(item?.name) || text(item?.id) || text(item?.path); option.selected = option.value !== '' && option.value === original.recordedDirId; storage.append(option);
+    const storage = document.createElement('select'); storage.name = 'recordedDirId';
+    ruleDestinations(editorData.config).forEach(item => {
+      const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; option.selected = item.id !== '' && item.id === original.recordedDirId; storage.append(option);
     });
     if (text(original.recordedDirId) && !Array.from(storage.options).some(option => option.value === original.recordedDirId)) {
       const option = document.createElement('option'); option.value = original.recordedDirId; option.textContent = `${original.recordedDirId}（現在の設定にない保存先）`; option.selected = true; storage.append(option);
